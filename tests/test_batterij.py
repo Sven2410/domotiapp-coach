@@ -2299,6 +2299,82 @@ controle("zonder beurt, of al vol: niets te melden",
          bat.vol_lukt_nog(D66.replace(hour=23), thuis66(vol_voor=None), True)
          and bat.vol_lukt_nog(D66.replace(hour=23), thuis66(soc=99.5), True), "")
 
+print("=== 67. niet afgeven en daarna terugkopen: een batterij die zelf nul doet houdt vast (v0.254.0) ===")
+# Een klantwoning op 11-11-2026 (prijzen per kwartier): de batterij stond om 06:30 op 93%, gaf het huis tegen € 0,437
+# en kocht dat om 06:37 terug, en zo vier keer tot 08:00. Wat erin zat was straks € 0,50 tot € 0,56 waard.
+from scenarios import KWARTIER_11_11  # noqa: E402
+
+DAG67 = dt.datetime(2026, 11, 11)
+K67 = [{"start": DAG67 + dt.timedelta(minutes=15 * i), "end": DAG67 + dt.timedelta(minutes=15 * (i + 1)),
+        "price": p, "feed_in": round(p - 0.01815, 5)} for i, p in enumerate(KWARTIER_11_11["2026-11-11"])]
+V67 = verwachting(huis=2.0, dag=DAG67)
+
+
+def accu67(**kw):
+    basis = dict(soc=92.0, capacity_kwh=14.5, max_charge_w=3500.0, max_discharge_w=3500.0, soc_min=5.0,
+                 soc_max=95.0, rte=0.736, zelf_nul=True, vol_vasthouden=True, min_winst=0.0)
+    basis.update(kw)
+    return Batterij(**basis)
+
+
+def tot8(p):
+    return [(u.start.strftime("%H:%M"), u.stand, round(u.net_kwh, 2), round(u.soc)) for u in p.uren
+            if u.start < DAG67.replace(hour=8)]
+
+
+NU67 = DAG67.replace(hour=6, minute=48)
+oud67 = plan_batterij(NU67, K67, Tariff(), V67, accu67(vol_vasthouden=False))
+nieuw67 = plan_batterij(NU67, K67, Tariff(), V67, accu67())
+print(f"  zonder overnemen: {oud67.stand} {oud67.rule} {tot8(oud67)}")
+print(f"  met:              {nieuw67.stand} {nieuw67.rule}: {nieuw67.reason}")
+controle("het plan geeft nu af en laadt daarna weer van het net bij (de zaagtand)",
+         oud67.stand == bat.NUL and bat._terugkopen(NU67, oud67.uren, K67[27]["price"], accu67()) is not None,
+         f"{tot8(oud67)}")
+controle("met een batterij die hij op 0 W kan zetten houdt hij vast, en zegt waarom",
+         nieuw67.stand == bat.STANDBY and nieuw67.rule == "vasthouden" and "laadt hij weer van het net bij"
+         in nieuw67.reason, f"{nieuw67.stand} {nieuw67.rule}")
+controle("zonder stuurgetal (niet over te nemen op 0 W) blijft het nul op de meter",
+         oud67.stand == bat.NUL and oud67.rule == "nul", f"{oud67.stand} {oud67.rule}")
+
+
+def uur67(min_, stand, kwh, net, prijs):
+    van = DAG67.replace(hour=6) + dt.timedelta(minutes=min_)
+    return bat.Uur(van, van + dt.timedelta(minutes=15), stand, kwh, net, 90.0, prijs)
+
+
+T67 = DAG67.replace(hour=6, minute=5)
+af67 = uur67(0, bat.NUL, -0.4, 0.0, 0.47)
+rij67 = [af67, uur67(15, bat.NETLADEN, 0.6, 0.6, 0.448)]
+controle("terugkopen tegen € 0,448 na afgeven tegen € 0,47: met 73,6% rendement € 0,61, dus vasthouden",
+         bat._terugkopen(T67, rij67, 0.47, accu67()) is rij67[1], "")
+controle("terugkopen tegen € 0,30 (gedeeld door het rendement € 0,41): afgeven loont, niet vasthouden",
+         bat._terugkopen(T67, [af67, uur67(15, bat.NETLADEN, 0.6, 0.6, 0.30)], 0.47, accu67()) is None, "")
+ver67 = [af67, uur67(130, bat.NETLADEN, 0.6, 0.6, 0.5)]
+controle("beginnen voor een terugkoop pas na twee uur doet hij niet, doorgaan wel",
+         bat._terugkopen(T67, ver67, 0.47, accu67()) is None
+         and bat._terugkopen(T67, ver67, 0.47, accu67(vorige_stand=bat.STANDBY)) is ver67[1], "")
+controle("geeft hij nu niets af (zon gaat erin), dan niets vast te houden",
+         bat._terugkopen(T67, [uur67(0, bat.NUL, 0.3, 0.0, 0.47), rij67[1]], 0.47, accu67()) is None, "")
+controle("een Growatt houdt vast met zijn laadschema, niet zo",
+         bat._terugkopen(T67, rij67, 0.47, accu67(kan_vasthouden=True)) is None, "")
+controle("een batterij die de coach zelf stuurt kan in de som al stilstaan",
+         bat._terugkopen(T67, rij67, 0.47, accu67(zelf_nul=False)) is None, "")
+controle("zonder rendement geen som, dus niet",
+         bat._terugkopen(T67, rij67, 0.47, accu67(rte=None)) is None, "")
+controle("beginnen alleen als hij tot het terugkopen minstens de ondergrens uitspaart (0,4 kWh, grens 0,38)",
+         bat._terugkopen(T67, rij67, 0.47, accu67(), 0.38) is rij67[1]
+         and bat._terugkopen(T67, rij67, 0.47, accu67(), 0.45) is None, "")
+al67 = accu67(vorige_stand=bat.STANDBY, vorige_op=T67 - dt.timedelta(minutes=1))
+controle("houdt hij al vast, dan gaat hij door zolang terugkopen duurder is, ook onder de grens",
+         bat._terugkopen(T67, rij67, 0.47, al67, 0.45) is rij67[1]
+         and bat._terugkopen(T67, [af67, uur67(15, bat.NETLADEN, 0.6, 0.6, 0.30)], 0.47, al67, 0.45) is None, "")
+stap67 = [uur67(0, bat.NETLADEN, 0.05, 0.05, 0.47), rij67[1]]
+controle("en ook als het plan hier een stap bijlaadt die te klein is om te beginnen (zo houdt de som vast)",
+         bat._terugkopen(T67, stap67, 0.47, al67) is rij67[1] and bat._terugkopen(T67, stap67, 0.47, accu67()) is None,
+         "")
+controle("en koopt het plan niet meer terug, dan stopt het vasthouden",
+         bat._terugkopen(T67, [af67, uur67(15, bat.NUL, -0.4, 0.0, 0.5)], 0.47, al67) is None, "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

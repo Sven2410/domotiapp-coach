@@ -1020,6 +1020,55 @@ def _een_tik(now: datetime, prices: list[dict], tariff: Tariff, forecast: Foreca
     return any(uur.stand == NETLADEN and uur.net_kwh > 1e-3 for uur in lager.uren if uur.start < now + HOUD_KIJK)
 
 
+def _terugkopen(now: datetime, uren: list[Uur], koop: float, b: Batterij, drempel: float = 0.0) -> Uur | None:
+    """Het blok waarin het plan terugkoopt wat de batterij nu aan het huis geeft, of None (v0.254.0).
+
+    Een batterij die zelf nul op de meter doet kan in de som niet stilstaan (`_zelf_toegestaan`). Bovenin past er
+    geen stap van het net meer bij, dus geeft hij het huis uit de batterij, en een paar procent lager laadt het plan
+    weer bij. In een klantwoning op 11-11-2026 liepen de prijzen 's ochtends op van € 0,437 naar € 0,496: om 06:30
+    gaf de batterij het huis 3,5 kW uit een inhoud van 93%, om 06:37 kocht de coach het terug tegen € 0,437, en zo
+    vier keer tot 08:00, elke keer met de batterij naar zijn eigen stand en terug. Wat erin zat was straks € 0,50 tot
+    € 0,56 waard.
+
+    Laadt het plan binnen `HOUD_KIJK` weer van het net, dan kost terugkopen wat het nu aan het huis geeft die prijs
+    gedeeld door het rendement heen en terug. Ligt dat boven de prijs van nu, dan is afgeven en terugkopen alleen het
+    verlies van de omweg: in het virtuele huis (`batterij-zaagtand-zelf`) gaf hij om 06:45 af tegen € 0,473 en kocht
+    hij om 07:00 terug tegen € 0,448, met een rendement van 73,6% € 0,61 per kWh. Dan houdt hij hem vast: de coach neemt hem over op 0 W, zoals bij de
+    volle beurt (`vol_vasthouden`). Alleen een batterij die hij zo kan overnemen; een Growatt houdt vast met zijn
+    laadschema. De som zelf blijft zoals hij is: stilstaan daar overal toestaan liet hem in batterij-kwartier-zelf
+    's middags van het net laden om dat voor de avond en de volgende dag vast te houden, met 18 wissels van de modus
+    in plaats van 8 en over twee dagen niet goedkoper (30-11-2026).
+
+    Beginnen doet hij alleen als hij tot het terugkopen minstens `drempel` kWh uitspaart, dezelfde ondergrens als voor
+    een laadbeurt (`_rustig_vermogen`); houdt hij al vast, dan gaat hij door zolang terugkopen duurder blijft.
+
+    Dat doorgaan geldt ook als het plan in dit blok een stap bijlaadt of aan het eind niets meer doet, en voor een
+    terugkoop verder dan `HOUD_KIJK`. Zonder twijfelde hij 's nachts in batterij-kwartier-voorloper op de rand van het
+    venster en van elk kwartier: 26 wissels van de modus in plaats van 8.
+    """
+    if not (b.zelf_nul and b.vol_vasthouden and not b.kan_vasthouden) or not uren:
+        return None
+    nu = uren[0]
+    houdt = b.vorige_stand == STANDBY
+    # Alleen als hij nu het huis voedt: bij zon over gaat die er gewoon in. Houdt hij al vast, dan ook als het plan
+    # hier een stap bijlaadt die te klein is om mee te beginnen (zo houdt de som zelf vast, `_zelf_toegestaan`), of
+    # in de laatste seconden van het blok niets meer doet.
+    if not nu.start <= now < nu.end or not (
+        nu.stand == NUL and nu.kwh < -0.005 or houdt and nu.stand in (NUL, NETLADEN, STANDBY)
+    ):
+        return None
+    af = max(0.0, -nu.kwh)
+    for uur in uren[1:]:
+        # Beginnen alleen voor een terugkoop binnen `HOUD_KIJK`; houdt hij al vast, dan zolang het plan terugkoopt.
+        if not houdt and uur.start >= now + HOUD_KIJK:
+            return None
+        if uur.stand in (NETLADEN, MAX_LADEN) and uur.net_kwh > 1e-3:
+            duurder = b.rte is not None and uur.price > koop * b.rte + PRICE_MARGIN
+            return uur if duurder and (houdt or af >= drempel) else None
+        af += max(0.0, -uur.kwh)
+    return None
+
+
 # Vasthouden is laden van het net op niets: de regelaar haalt dan niets uit de
 # batterij, en het telt overal als een lopende netlading. Eén watt en geen nul,
 # want nul betekent bij een netlading "het volle vermogen" (`doel_w` in coach.py).
@@ -1801,6 +1850,21 @@ def plan_batterij(
                 auto_weg=auto_weg,
                 inkoop_tot=inkoop, bijladen_winst=te_weinig,
             )
+
+    terug = None if leeg or piek or paal_laadt else _terugkopen(
+        now, uren, koop, b, max(SCHIJF_MINIMUM, 0.01 * (b.capacity_kwh or 0.0), _overname_drempel(som, b)),
+    )
+    if terug is not None:
+        return Besluit(
+            STANDBY,
+            reason=t(
+                "Hij houdt de batterij vast: om {tijd} laadt hij weer van het net bij, tegen {terug}, en met het "
+                "verlies in de batterij is dat duurder dan nu. Het huis haalt zolang van het net, tegen {prijs}.",
+                tijd=_clock(terug.start), terug=_euro(terug.price), prijs=_euro(koop),
+            ),
+            plan=kijk, rule="vasthouden", waarde=eraf, uren=uren, auto_weg=auto_weg,
+            inkoop_tot=inkoop, bijladen_winst=te_weinig,
+        )
 
     if b.zelf_nul or (mag_huis and mag_zon):
         # Doet de batterij het zelf, dan is dit wat hij doet: stilstaan, alleen

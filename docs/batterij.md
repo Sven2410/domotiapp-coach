@@ -2878,3 +2878,60 @@ gerekend 8 MB per dag in de tabel met events. Elke installatie met een batterij 
 Proef 286 in test_coach.py (na het kasboek één event `{}`, de instellingen wel in de opslag en na een herstart nog
 het kasboek van vandaag; nergens meer de instellingen in het event; de lastbewaking met de nieuwe instellingen, de klok
 die doorloopt bij het kasboek en opnieuw begint bij een andere drempel). Niet in het echt beproefd.
+
+
+## Niet afgeven en daarna terugkopen: een accu die zelf nul doet houdt vast (v0.254.0)
+
+In een klantwoning op 11-11-2026 stond een batterij die zelf nul op de meter doet om 06:28 op 93%, na een nacht
+rustig bijladen. De prijzen liepen 's ochtends op van € 0,437 naar € 0,496, en de rest van de dag lagen ze tussen
+€ 0,55 en € 0,68. Van 06:30 tot 08:00 ging het vier keer zo:
+
+| tijd | wat hij deed | prijs |
+|---|---|---|
+| 06:30-06:36 | het huis uit de batterij | € 0,437 |
+| 06:37 | van het net, 3,5 kW | € 0,437 |
+| 06:45-07:04 | het huis uit de batterij | € 0,473 en € 0,448 |
+| 07:05 | van het net | € 0,448 |
+| 07:16-07:25 | het huis uit de batterij | € 0,474 |
+| 07:26 | van het net | € 0,474 |
+| 07:46-07:55 | het huis uit de batterij | € 0,496 |
+| 07:56 | van het net | € 0,496 |
+
+Elke keer ging de batterij naar zijn eigen stand en terug. Wat erin zat was volgens de som € 0,50 tot € 0,56 waard.
+
+Een batterij die zelf nul doet kan in de som niet stilstaan (`_zelf_toegestaan`, v0.102.3): wat hij wel kan is het
+huis voeden, of een stap van het net laden. Bovenin past die stap niet, of loont hij niet, dus kiest de som het huis
+voeden. Een paar procent lager loont een stap weer, en dan koopt hij het terug. De volle beurt had dit al opgelost
+(v0.158.0); op een gewone dag niet.
+
+Nu kijkt `_terugkopen` of het plan na het afgeven binnen `HOUD_KIJK` weer van het net laadt. Kost dat terugkopen,
+gedeeld door het rendement heen en terug, meer dan de prijs van nu, dan houdt hij vast (`vasthouden`, de coach neemt
+hem over op 0 W). Met 73,6% kost een kWh terugkopen tegen € 0,448 € 0,61, dus afgeven tegen € 0,473 is verlies.
+
+- **Beginnen** alleen als hij tot het terugkopen minstens een stap van de som uitspaart: dezelfde ondergrens als voor
+  een laadbeurt.
+- **Doorgaan** zolang het plan nog terugkoopt en dat duurder blijft, ook als het plan in dit blok een kleine stap
+  bijlaadt (zo houdt de som zelf vast) of verder dan `HOUD_KIJK` terugkoopt. Zonder dat twijfelde hij op de randen.
+- **Alleen** voor een batterij die de coach op 0 W kan zetten (`vol_vasthouden`). Een Growatt houdt vast met zijn
+  laadschema, en een batterij die de coach zelf stuurt kon in de som al stilstaan.
+- Niet in de avondpiek van een vast contract, niet als hij leeg is en niet als de paal laadt.
+
+In het virtuele huis, met de prijzen en het huis van die dag (`batterij-zaagtand-zelf`, en met een herstart om 07:10):
+
+| scenario | voor | na |
+|---|---|---|
+| batterij-zaagtand-zelf | € 17,54, 4 wissels van de modus, terugkopen om 07:00 | € 17,32, 2 wissels, niets terug |
+| batterij-kwartier-voorloper, 24 uur | € 2,92, 16 wissels | € 2,70, 2 wissels |
+| batterij-volle-beurt-zelf, 36 uur | € 11,32, 6 wissels | € 11,37, 10 wissels |
+
+De andere batterijscenario's veranderen niet. In volle-beurt-zelf houdt hij 's avonds vast tegen € 0,22 tot € 0,24
+voor een nacht van € 0,19; volgens de som loont dat, in het huis kost het per saldo € 0,05.
+
+**Wat er nog ligt.** Stilstaan overal in de som toestaan (geprobeerd op 30-11-2026) bracht batterij-zaagtand-zelf op
+€ 16,55, vlak bij de optimizer (€ 16,48): hij hield de batterij vol tot de dure avond. Maar in batterij-kwartier-zelf
+laadde hij dan 's middags van het net om dat voor de avond en de volgende dag vast te houden, met 18 wissels in plaats
+van 8, en over twee dagen was dat niet goedkoper (€ 6,15 tegen € 4,95, met 4,5 kWh meer in de batterij). Dat is een
+keus voor de eigenaar; tot dan zit batterij-zaagtand-zelf € 0,84 boven de optimizer en is hij uitgezonderd van die
+grens in test_virtueel.py.
+
+Proef 67 in test_batterij.py.

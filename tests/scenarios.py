@@ -1627,6 +1627,53 @@ batterij_kwartier_voorloper = batterij_kwartier_zelf.kopie(
     prijzen=Prijzen(per_dag=KWARTIER_05_10),
     begin="2026-10-05 22:30:40", duur_uren=12,
 )
+# Een klantwoning op 11-11-2026, all-in per kwartier (03:30 ontbrak en is gelijk aan 03:15), met het huis
+# per uur zoals het die dag was (de meter, het dak en de batterij samen) en een batterij die zelf nul doet.
+# 's Ochtends liepen de prijzen op van € 0,44 naar € 0,54, en de rest van de dag stonden ze nog hoger. Wat
+# er in de batterij zat was straks meer waard dan nu, maar stilstaan kende de som voor zo'n batterij niet:
+# bovenin paste geen stap van het net meer, dus gaf hij het huis uit de batterij, en een paar procent later
+# kocht hij hetzelfde terug. Van 06:30 tot 08:00 vier keer, tegen € 0,437 tot € 0,496.
+KWARTIER_11_11 = {
+    "2026-11-11": [
+        0.40913, 0.39074, 0.37883, 0.37577, 0.38623, 0.38078, 0.3819, 0.37572, 0.37613, 0.37118, 0.3721, 0.3668,
+        0.37133, 0.36709, 0.36709, 0.36299, 0.37021, 0.3682, 0.36973, 0.37377, 0.37295, 0.36888, 0.37895, 0.38959,
+        0.37781, 0.41229, 0.43724, 0.47277, 0.4477, 0.47384, 0.49212, 0.49619, 0.53791, 0.54675, 0.55071, 0.54679,
+        0.57485, 0.55648, 0.55821, 0.54673, 0.58714, 0.56689, 0.54895, 0.54251, 0.571, 0.55957, 0.56686, 0.55696,
+        0.56466, 0.55713, 0.57602, 0.57492, 0.60308, 0.56596, 0.56472, 0.56726, 0.54906, 0.56667, 0.59881, 0.59039,
+        0.58876, 0.5786, 0.58885, 0.5767, 0.59432, 0.614, 0.62376, 0.6396, 0.63911, 0.66651, 0.67375, 0.67667,
+        0.65546, 0.66019, 0.63657, 0.63854, 0.60808, 0.60561, 0.59219, 0.59791, 0.5933, 0.55561, 0.5366, 0.52093,
+        0.52674, 0.49532, 0.46549, 0.44448, 0.45779, 0.43785, 0.42501, 0.40546, 0.41284, 0.3913, 0.38145, 0.37151,
+    ],
+    "2026-11-12": [
+        0.40113, 0.39213, 0.38185, 0.37692, 0.38816, 0.3847, 0.38242, 0.37632, 0.37663, 0.37024, 0.36773, 0.35992,
+        0.34839, 0.35108, 0.35635, 0.35164, 0.34777, 0.34636, 0.34907, 0.34532, 0.35701, 0.36012, 0.35467, 0.35209,
+        0.35632, 0.37705, 0.40011, 0.40719, 0.40056, 0.41815, 0.42419, 0.43144, 0.43509, 0.43146, 0.43391, 0.42651,
+        0.44352, 0.42822, 0.42714, 0.39547, 0.41555, 0.38162, 0.36179, 0.32504, 0.39139, 0.38285, 0.36767, 0.35682,
+        0.35626, 0.3473, 0.34218, 0.34039, 0.33815, 0.33642, 0.32577, 0.32334, 0.33048, 0.33212, 0.33785, 0.34062,
+        0.30605, 0.334, 0.34991, 0.35805, 0.3632, 0.37188, 0.38389, 0.39558, 0.39954, 0.40614, 0.40972, 0.41618,
+        0.41381, 0.40749, 0.41208, 0.40723, 0.41337, 0.40219, 0.39182, 0.37991, 0.37819, 0.36888, 0.36773, 0.36361,
+        0.37169, 0.36442, 0.35433, 0.33884, 0.36617, 0.34019, 0.31701, 0.30092, 0.36021, 0.33831, 0.31985, 0.30107,
+    ],
+}
+HUIS_11_11 = {0: 2196.0, 1: 1530.0, 2: 2467.0, 3: 1678.0, 4: 1608.0, 5: 1304.0, 6: 1358.0, 7: 2324.0, 8: 1553.0,
+              9: 1805.0, 10: 2383.0, 11: 2688.0, 12: 1772.0, 13: 2685.0, 14: 1776.0, 15: 2167.0, 16: 3878.0,
+              17: 2401.0, 18: 3242.0, 19: 2777.0, 20: 2047.0, 21: 3149.0, 22: 3394.0, 23: 1693.0}
+batterij_zaagtand_zelf = Scenario(
+    "batterij-zaagtand-zelf",
+    "11-11-2026, een accu die zelf nul doet bijna vol, en de prijzen lopen 's ochtends op: wat erin zit is straks meer waard, dus hij houdt hem vast in plaats van het huis te voeden en daarna terug te kopen",
+    contract="dynamisch-salderen", zon=Zon(piek_kw=1.2, wolken="bewolkt"),
+    huis=Huis(profiel=HUIS_11_11),
+    batterij=Batterij(soc=88.0, capaciteit_kwh=14.5, max_ontladen_w=3500.0, meter=False, rte_opgegeven=0.736,
+                      eigen_nul=True, zelf_nul=True, knop_weg=True, knop_terug_s=14.0,
+                      sensor_na_s=8.0, sensor_aanloop=True, sensor_echo_s=2.0),
+    prijzen=Prijzen(per_dag=KWARTIER_11_11),
+    begin="2026-11-11 06:00:40", duur_uren=19, **{**ZONDER_AUTO, "stap_seconden": 5},
+)
+batterij_zaagtand_zelf_herstart = batterij_zaagtand_zelf.kopie(
+    naam="batterij-zaagtand-zelf-herstart",
+    uitleg="dezelfde ochtend met een herstart midden in het vasthouden: daarna houdt hij weer vast",
+    gebeurtenissen=[("07:10", "herstart", None)],
+)
 batterij_zonder_rendement = batterij_winter.kopie(
     naam="batterij-rendement-onbekend",
     uitleg="geen kWh-meter en niets opgegeven: alleen nul op de meter, niet van het net laden",
@@ -1653,6 +1700,7 @@ BATTERIJ = [
     batterij_dynamisch_zelf, batterij_netladen_onder, batterij_netladen_uit,
     batterij_dynamisch_zon_zelf, batterij_zelf_wisselend,
     batterij_kwartier_zelf, batterij_kwartier_voorloper, batterij_rendement_leren,
+    batterij_zaagtand_zelf, batterij_zaagtand_zelf_herstart,
 ]
 HERSTART = [herstart_groep, herstart_groep_zonder]
 

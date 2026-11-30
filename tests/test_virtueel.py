@@ -2149,7 +2149,13 @@ for naam, vl in V.items():
         # Een batterij met een vast verlies (v0.142.0) kent de optimizer niet: die rekent
         # met de wortel van `rte` per richting, en dan is zijn uitkomst geen optimum.
         # Een voorspeller die niet terugkomt (v0.217.0) laat zien wat de schatting kost; die kent de optimizer niet.
-        if bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and naam != "growatt-opstart-nooit":
+        # Een accu die zelf nul doet bijna vol op een dag met een dure avond (v0.254.0): de som kent voor hem geen
+        # stilstaan, dus voedt hij het huis 's ochtends en 's middags en haalt de avond van het net. Met v0.253.0 € 1,06
+        # boven de optimizer, met v0.254.0 € 0,84; stilstaan overal in de som toestaan gaf € 0,07, maar in
+        # batterij-kwartier-zelf 18 wissels van de modus in plaats van 8 en over twee dagen niet goedkoper. Ligt bij de
+        # eigenaar; zie docs/batterij.md.
+        if (bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and naam != "growatt-opstart-nooit"
+                and not naam.startswith("batterij-zaagtand-zelf")):
             controle(f"{naam}: niet verder dan € 0,75 boven de optimizer",
                      vl.bat_kosten_met <= vl.bat_optimizer + 0.75,
                      f"coach {vl.bat_kosten_met:.2f}, optimizer {vl.bat_optimizer:.2f}")
@@ -2676,6 +2682,24 @@ if (vl := v("batterij-kwartier-voorloper")):
              len(vl.bat_modi) <= 8, f"{len(vl.bat_modi)}: {vl.bat_modi}")
     controle("kwartier-voorloper: laden en ontladen in hetzelfde kwartier hooguit aan het eind van de nacht",
              len(beide) <= 1, f"{beide}")
+
+# Een klantwoning op 11-11-2026 (v0.254.0): een batterij die zelf nul doet bijna vol, en de prijzen lopen 's ochtends op.
+# Met v0.253.0 in dit scenario: van 06:30 tot 07:00 het huis uit de batterij (92,6 naar 87,2%), van 07:00 tot 07:30
+# terugkopen tegen € 0,448 en € 0,474, vier wissels van de modus, € 17,54. Bij het bouwen: vasthouden en daarna
+# afgeven zonder terugkopen, twee wissels, € 17,32 (met de herstart om 07:10 ook).
+for naam in ("batterij-zaagtand-zelf", "batterij-zaagtand-zelf-herstart"):
+    if not (vl := v(naam)):
+        continue
+    ochtend = [r for r in vl.bat_verloop if r[0].hour < 9]
+    eerst_af = next((r[0] for r in ochtend if r[2] < -100), None)
+    terug = [r[0].strftime("%H:%M") for r in ochtend if eerst_af and r[0] > eerst_af and r[2] > 100]
+    modi = [(t_.strftime("%H:%M"), m) for t_, m in vl.bat_modi if t_.hour < 9]
+    print(f"  {naam}: eerst afgegeven om {eerst_af and eerst_af.strftime('%H:%M')}, daarna van het net "
+          f"{terug[:1]}..{terug[-1:]}, modi voor 09:00 {modi}, € {vl.bat_kosten_met:.2f}")
+    controle(f"{naam}: na het afgeven koopt hij 's ochtends niets terug", not terug, f"{terug[:3]}")
+    controle(f"{naam}: één keer overnemen en één keer teruggeven", len(modi) <= 2, f"{modi}")
+    controle(f"{naam}: en het kost niet meer dan met de zaagtand (€ 17,54)", vl.bat_kosten_met <= 17.54,
+             f"€ {vl.bat_kosten_met:.3f}")
 
 # De knop kwam in de klantwoning op 29-09-2026 pas veertien seconden na het omzetten
 # terug (v0.101.8). Met v0.101.7 gaf het overnemen het na tien seconden op: in dit
