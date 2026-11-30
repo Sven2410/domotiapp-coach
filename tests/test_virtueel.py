@@ -3047,6 +3047,31 @@ if (vo := v("growatt-opstart")) and (vn := v("growatt-opstart-nooit")):
     controle("growatt-opstart: veel minder van het net dan met alleen de schatting",
              vo.bat_afname_kwh < vn.bat_afname_kwh - 5 and vo.bat_kosten_met < vn.bat_kosten_met - 1,
              f"{vo.bat_afname_kwh:.2f} tegen {vn.bat_afname_kwh:.2f}")
+    # Punt 2 (v0.253.0): niets in de Growatt op de schatting zolang de voorspeller eraan komt. Tot v0.252.0 stond er om
+    # 23:00 een vak 05:00-09:00 tot 64% in, een minuut later vervangen.
+    na = [w for w in vo.gw_schrijf if w[0] >= bat_moment(vo, "23:00")]
+    controle("growatt-opstart: na de herstart het eerste schema pas als de voorspeller terug is, om 23:01",
+             na and na[0][0] >= bat_moment(vo, "23:01") and na[0][3] == 32, f"{na[:1]}")
+    na = [w for w in vn.gw_schrijf if w[0] >= bat_moment(vn, "23:00")]
+    controle("growatt-opstart-nooit: komt hij niet, dan na de wachttijd (5 min, geleerd: hij was er meteen) toch een schema",
+             na and bat_moment(vn, "23:05") <= na[0][0] < bat_moment(vn, "23:07") and na[0][3] == 64, f"{na[:1]}")
+
+# Het raster na een herstart (v0.253.0, `OPSTART` in scenarios.py): wachten op de voorspeller kost niets en de
+# klaar-tijd blijft gehaald, met de voorspeller na 5 minuten terug of nooit, in vier vormen.
+for vorm in ("growatt", "batterij", "paal", "vaatwasser"):
+    if not (vz := v(f"opstart-{vorm}-zonder")):
+        continue
+    for later in ("5min", "nooit"):
+        if not (vl := v(f"opstart-{vorm}-{later}")):
+            continue
+        kosten = vl.betaald + vl.bat_kosten_met + vl.vw_betaald
+        zonder = vz.betaald + vz.bat_kosten_met + vz.vw_betaald
+        controle(f"opstart-{vorm}-{later}: niet duurder dan zonder herstart",
+                 kosten <= zonder + 0.02, f"€{kosten:.2f} tegen €{zonder:.2f}")
+        controle(f"opstart-{vorm}-{later}: de klaar-tijd gehaald",
+                 gehaald(vl) and (vl.scenario.vaatwasser is None or (vl.vw_klaar is not None
+                                                                     and vl.vw_klaar <= bat_moment(vl, "17:00"))),
+                 f"{vl.soc_bij_klaar_tijd} {vl.vw_klaar}")
 
 if (vl := v("growatt-zon")):
     print(f"  growatt-zon: {[(f'{t:%a %H:%M}', aan, pct, stop, vak) for t, aan, pct, stop, vak in vl.gw_schrijf]}")

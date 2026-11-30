@@ -2020,6 +2020,48 @@ growatt_opstart_nooit = growatt_opstart.kopie(
     uitleg="hetzelfde, en de zonvoorspeller komt de hele nacht niet: dan de schatting, zoals tot v0.217.0",
     gebeurtenissen=[("23:00", "herstart", None), ("23:00", "voorspeller_weg", 600)],
 )
+# Eerst herstellen, dan sturen, punt 2 en 4 van dezelfde werkbon (v0.253.0): na een herstart rekent de coach met de
+# schatting uit een donkere week en het weerbericht (regen) terwijl de dag helder wordt, en komt de voorspeller na 5
+# minuten terug, of niet. Zolang hij wacht (`_bron_wacht_tot`) plant hij niets van het net in: geen schema in de
+# Growatt, geen netladen van een batterij, en de paal en een programma beginnen niet op prijs. Per vorm een
+# beginstand zonder herstart om tegen te meten. Bij de bouw ook met 1 en 20 minuten, en op de code van v0.252.0: in
+# alle vier de vormen kwam er hetzelfde uit als zonder herstart. De schatting stuurde ze hier niet de verkeerde kant
+# op (de paal wachtte ook op de schatting op de zon van 10:00). Dit raster bewaakt dat wachten niets kost en de
+# klaar-tijd haalt; wat het wachten zelf doet meet proef 288 in test_coach.py, en `growatt-opstart` het schema.
+OPSTART_DONKER = dict(weer="regen", opwek_eerder=0.2)
+
+
+def _opstart_raster(basis: Scenario, naam: str, wanneer: str) -> list[Scenario]:
+    uit = [basis.kopie(naam=f"{naam}-zonder", uitleg=f"{basis.uitleg}; zonder herstart")]
+    for minuten in (5, None):
+        later = "nooit" if minuten is None else f"{minuten}min"
+        uit.append(basis.kopie(
+            naam=f"{naam}-{later}",
+            uitleg=f"{basis.uitleg}; herstart om {wanneer}, de zonvoorspeller "
+                   + ("komt niet terug" if minuten is None else f"{minuten} min later terug"),
+            gebeurtenissen=[*basis.gebeurtenissen, (wanneer, "herstart", None),
+                            (wanneer, "voorspeller_weg", 900 if minuten is None else minuten)],
+        ))
+    return uit
+
+
+OPSTART_GROWATT = _opstart_raster(growatt_zon_onzeker_zonder.kopie(
+    uitleg="Growatt leeg om 21:30, bi-horário, een donkere week en morgen helder", zon=Zon(wolken="helder", piek_kw=2.5),
+    **OPSTART_DONKER), "opstart-growatt", "+1 02:00")
+OPSTART_BATTERIJ = _opstart_raster(batterij_zomer.kopie(
+    uitleg="dynamisch, een batterij die de coach stuurt, op 10% om 21:30, een donkere week en morgen helder",
+    batterij=Batterij(soc=10.0), begin="2026-09-07 21:25", duur_uren=22, **OPSTART_DONKER),
+    "opstart-batterij", "+1 02:00")
+OPSTART_PAAL = _opstart_raster(dyn_zonnig.kopie(
+    uitleg="dynamisch, de bus op 30% om 21:30 erin, klaar om 17:00, een donkere week en morgen helder",
+    begin="2026-09-07 21:25", kabel_erin="21:30", klaar_om="17:00", duur_uren=21, **OPSTART_DONKER),
+    "opstart-paal", "23:30")
+OPSTART_VAATWASSER = _opstart_raster(vaatwasser_zon.kopie(
+    uitleg="vast contract, de vaatwasser om 22:00 vrijgegeven, klaar om 17:00, een donkere week en morgen helder",
+    begin="2026-09-07 21:55", duur_uren=20, vaatwasser_klaar_om="17:00",
+    gebeurtenissen=[("22:00", "vaatwasser_vrijgeven", None)], **OPSTART_DONKER),
+    "opstart-vaatwasser", "23:30")
+OPSTART = [*OPSTART_GROWATT, *OPSTART_BATTERIJ, *OPSTART_PAAL, *OPSTART_VAATWASSER]
 growatt_zon_onzeker = growatt_zon_onzeker_zonder.kopie(
     naam="growatt-zon-onzeker",
     uitleg="hetzelfde, met acht dagen waarop het dak 0,79 tot 2,33 keer de verwachting gaf: minder van het net",
@@ -2307,6 +2349,7 @@ ALLE = [
     batterij_volgt_niet, batterij_volgt_niet_zelf, batterij_volgt_even_niet,
     growatt_levert_niets, growatt_levert, growatt_neemt_niets, growatt_vloer_omhoog, growatt_vloer_van_nul,
     anker_ochtend, anker_ochtend_zonder, anker_ochtend_helder,
+    *OPSTART,
 ]
 
 
