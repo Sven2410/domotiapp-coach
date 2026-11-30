@@ -935,6 +935,16 @@ ZON_VERVERSEN = timedelta(minutes=30)
 # die rekende daardoor een half uur met 6,3 kWh zon in plaats van 31,2, en zette een vak met laden van
 # het net in de Growatt. Zie `_ververs_om`.
 OPSTART_OPNIEUW = timedelta(minutes=1)
+# Waar de paal, de boiler en een programma na de opstart op de voorspeller wachten (v0.253.0, `_bron_wacht_tot`):
+# de besluiten die op prijs kiezen tussen het net nu en de zon straks. De klaar-tijd, snelladen, de zon die
+# hij nu meet en een vast blok kijken niet naar de verwachting.
+# De kortste wachttijd, ook als de voorspeller bij de vorige opstart er meteen was: een herladen van de coach
+# zelf leert 0 s, een herstart van Home Assistant duurt langer. In het virtuele huis (`growatt-opstart-nooit`)
+# schreef hij met 0 s geleerd al na een minuut het vak van de schatting.
+BRON_WACHT_MIN = timedelta(minutes=5)
+BRON_WACHT_PAAL = ("cheap-hour", "easy-pace")
+BRON_WACHT_BOILER = ("cheapest-hour",)
+BRON_WACHT_PROGRAMMA = ("cheapest-start",)
 # Hoeveel uur vooruit de zon uit de eigen opwek gaat (v0.151.0): tot morgenavond.
 ZON_VOORUIT_UREN = 40
 
@@ -6056,6 +6066,11 @@ class ChargerCoach:
             # ten minste zag en niet één opklaring (11-09-2026, METER_VENSTER).
             surplus_w=self._meter_zeker(now),
         )
+        # Na de opstart, op de schatting van de zon terwijl de voorspeller eraan komt: niet op prijs starten
+        # (v0.253.0, `_bron_wacht_tot`); een start is niet terug te draaien. De klaar-tijd gaat voor.
+        wacht = self._bron_wacht_tot(settings, now)
+        if wacht is not None and decision.charge and decision.rule in BRON_WACHT_PROGRAMMA:
+            decision = Decision(False, 0, self._bron_wacht_zin(wacht), plan=decision.plan, rule="bron-wacht")
         if alleen_lezen and decision.rule not in ("running", "finished"):
             decision = Decision(False, 0, t("Alleen uitlezen: de coach start hem niet."), rule="read-only")
         if sessie.pop("knop_melden", False):
@@ -8255,6 +8270,11 @@ class ChargerCoach:
             window, boiler,
             surplus_w=surplus,
         )
+        # Na de opstart, op de schatting van de zon terwijl de voorspeller eraan komt: niet op prijs aanzetten
+        # (v0.253.0, `_bron_wacht_tot`). Staat hij al aan, dan blijft hij aan.
+        wacht = self._bron_wacht_tot(settings, now)
+        if wacht is not None and decision.charge and not aan and decision.rule in BRON_WACHT_BOILER:
+            decision = Decision(False, 0, self._bron_wacht_zin(wacht), plan=decision.plan, rule="bron-wacht")
 
         # Sinds wanneer er warmte bij moest: het ijkpunt voor Bespaard, net als
         # het inpluggen bij een auto en het vrijgeven bij een vaatwasser.
@@ -9492,6 +9512,15 @@ class ChargerCoach:
                     pct=round(voorzichtig * 100),
                 )
                 besluit = ander
+        # Na de opstart, op de schatting van de zon terwijl de voorspeller eraan komt: nog niet van het net
+        # (v0.253.0, `_bron_wacht_tot`). De volle beurt gaat voor. Een Growatt houdt zijn schema (`_async_growatt`).
+        wacht = self._bron_wacht_tot(settings, now)
+        if wacht is not None and not schema and besluit.stand == NETLADEN and besluit.rule == "netladen":
+            ander = await self.hass.async_add_executor_job(partial(
+                plan, forecast=verwachting, b=replace(b, net_laden_vanaf=wacht)))
+            if ander.stand != NETLADEN:
+                ander.reason = f"{ander.reason} {self._bron_wacht_zin(wacht)}"
+                besluit = ander
 
         # Zolang hij vandaag nog niets van het dak gemeten heeft, zegt de kaart dat hij met meer
         # zon rekent dan voorspeld, en waarom (v0.193.0).
@@ -10600,6 +10629,46 @@ class ChargerCoach:
         """Of dit de eerste minuten na de start van de coach zijn (`INTEGRATIE_OPSTART`, v0.217.0)."""
         return self._opstart is not None and now - self._opstart < INTEGRATIE_OPSTART
 
+    def _bron_wacht_tot(self, settings: dict[str, Any], now: datetime) -> datetime | None:
+        """Tot wanneer de coach na de opstart niets van het net inplant op een reservewaarde, of None (v0.253.0).
+
+        Eerst herstellen, dan sturen. Rekent hij met de schatting van de zon (`_zon_geschat`) terwijl er een
+        voorspeller is, dan komt die meestal een paar tellen later. Tot dan, of tot de wachttijd om is, schrijft
+        hij geen laadschema in een Growatt, laadt een batterij niet van het net (`net_laden_vanaf`), en begint
+        hij niet op prijs met de paal, de boiler of een programma. Wat al loopt blijft lopen, en een klaar-tijd
+        gaat voor: die regels raakt dit niet. Zonder voorspeller wacht hij nergens op.
+
+        De wachttijd leert hij per voorspeller uit de vorige opstarts (`startup_learned`, v0.217.0): twee keer
+        de traagste van de laatste vijf, plus een ronde, minstens `BRON_WACHT_MIN` en nooit langer dan
+        `INTEGRATIE_OPSTART`. Kwam hij een keer niet binnen die tijd, of is er nog niets geleerd, dan
+        `INTEGRATIE_OPSTART`. Wachten kost hooguit een kwartier later van het net, en een klaar-tijd gaat voor;
+        niet wachten kan een schema voor de hele nacht zijn. Vandaar de ruime marge.
+
+        In een klantwoning op 12-11-2026 kwam Forecast.Solar anderhalve minuut na de opstart. In het virtuele
+        huis (`growatt-opstart`) schreef de coach in de eerste minuut op de schatting een vak 05:00-09:00 tot 64%
+        in de Growatt, terwijl de voorspeller een minuut later een veel zonniger dag gaf.
+        """
+        if self._opstart is None or not self._zon_geschat or not self._zon_voorspeller:
+            return None
+        wacht = self._zon_wachttijd(settings)
+        return self._opstart + wacht if _tussen(self._opstart, now) < wacht else None
+
+    def _zon_wachttijd(self, settings: dict[str, Any]) -> timedelta:
+        """Hoe lang de voorspeller van deze woning na een opstart nodig heeft, met marge (`_bron_wacht_tot`)."""
+        bron = "zon:" + "+".join(sorted(set(self._zon_voorspeller)))
+        rij = next((r for r in settings.get("startup_learned") or []
+                    if isinstance(r, dict) and r.get("source") == bron), None)
+        metingen = (rij or {}).get("startup") or []
+        if not metingen or any(not isinstance(s, (int, float)) for s in metingen):
+            return INTEGRATIE_OPSTART
+        return min(INTEGRATIE_OPSTART, max(BRON_WACHT_MIN, timedelta(seconds=2 * max(metingen)) + OPSTART_OPNIEUW))
+
+    @staticmethod
+    def _bron_wacht_zin(tot: datetime) -> str:
+        """Wat de kaart zegt zolang `_bron_wacht_tot` hem tegenhoudt."""
+        return t("Na de opstart is de zonverwachting er nog niet. Van het net wacht hij daarop, uiterlijk tot {klok}.",
+                 klok=f"{tot:%H:%M}")
+
     def _growatt_klaar(self, device: dict[str, Any]) -> bool:
         """Of de Growatt-integratie er is: de accustand heeft een waarde (v0.162.0)."""
         entity_id = (device.get("entities") or {}).get("soc")
@@ -10925,6 +10994,16 @@ class ChargerCoach:
             else:
                 await self._async_growatt_kijk(now, device, sessie)
                 return
+
+        # Na de opstart, op de schatting van de zon terwijl de voorspeller eraan komt: niets schrijven (v0.253.0,
+        # `_bron_wacht_tot`). Wat er in de Growatt staat schreef de coach met de echte voorspelling, en een lopend
+        # vak loopt in de Growatt zelf door.
+        wacht = self._bron_wacht_tot(settings, now)
+        if wacht is not None and stuurt and (geschreven is None or wil.wijkt_af(geschreven)):
+            zin = self._bron_wacht_zin(wacht)
+            if zin not in self.state[device_id].get("reason", ""):
+                self.state[device_id]["reason"] = f"{self.state[device_id].get('reason', '')} {zin}".strip()
+            return
 
         laatst = sessie.get("growatt_op")
         if geschreven is None or (not stuurt and wil.wijkt_af(geschreven)) or (verlopen and not wil.net) or (
@@ -11929,6 +12008,16 @@ class ChargerCoach:
                 )
                 if een_fase:
                     car_nu = car_een
+
+        # Na de opstart, op de schatting van de zon terwijl de voorspeller eraan komt: niet op prijs beginnen
+        # (v0.253.0, `_bron_wacht_tot`). Een paal die al laadt blijft laden (een herstart midden in een beurt
+        # hoort hij op te pakken), en de klaar-tijd, snelladen en de zon die hij nu meet raakt dit niet.
+        wacht = self._bron_wacht_tot(settings, now)
+        if (wacht is not None and decision.charge and not charger.charging
+                and decision.rule.split("+")[0] in BRON_WACHT_PAAL):
+            omzetten = None
+            decision = Decision(False, 0, self._bron_wacht_zin(wacht), plan=decision.plan, rule="bron-wacht",
+                                hold_minutes=max(1, -(-int(_tussen(now, wacht).total_seconds()) // 60)))
 
         # Offline: wat hij zou doen bepaalt alleen of er een melding komt (`_async_offline_melden`).
         wil = decision.charge and charger.connected

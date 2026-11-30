@@ -201,6 +201,46 @@ de waarschuwing. Proef 267.
 na de opstart: accumerk na 0 s, omvormermerk sliep, paalmerk na 0 s, stekkermerk was al weg
 ```
 
+## Niets van het net op een reserve, zolang de voorspeller eraan komt (v0.253.0)
+
+Punt 2 en 4 van de werkbon van 12-11-2026. Ook met v0.217.0 rekent de coach in de eerste ronde na een opstart met de
+schatting van de zon, als de voorspeller nog niet geladen is, en wat hij in die ronde schrijft kan blijven staan. In
+het virtuele huis (`growatt-opstart`, herstart om 23:00, de voorspeller een minuut later terug) schreef hij om 23:00 een
+vak 05:00-09:00 tot 64% in de Growatt, op de schatting uit een donkere week. Een minuut later, met de echte voorspelling,
+werd dat 07:00-09:00 tot 32%.
+
+**De regel** (`_bron_wacht_tot` in coach.py): rekent hij na de opstart met de schatting (`_zon_geschat`) terwijl er een
+voorspeller is, dan plant hij niets van het net in tot de voorspeller er is of de wachttijd om is.
+
+| wat | zolang hij wacht | wat gewoon doorgaat |
+|---|---|---|
+| een Growatt | schrijft geen nieuw schema; wat er staat schreef hij met de echte voorspelling | een vak dat loopt, loopt in de Growatt zelf door |
+| een batterij die hij direct stuurt | geen netladen tot de wachttijd om is (`net_laden_vanaf`), het plan rekent opnieuw | de volle beurt |
+| de paal | begint niet op prijs (`cheap-hour`, `easy-pace`; `BRON_WACHT_PAAL`) | een paal die al laadt (een herstart midden in een beurt), de klaar-tijd, snelladen, de zon die hij nu meet |
+| de boiler | zet hem niet aan op prijs (`cheapest-hour`) | een boiler die al aan staat, de klaar-tijd |
+| een programma | start niet op prijs (`cheapest-start`); een start is niet terug te draaien | de klaar-tijd |
+| de airco | niets: die kijkt alleen naar de zon die hij nu meet | |
+
+De kaart zegt het: "Na de opstart is de zonverwachting er nog niet. Van het net wacht hij daarop, uiterlijk tot
+23:15." De besluiten van de paal, de boiler en een programma heten dan `bron-wacht`.
+
+**De wachttijd leert hij** uit `startup_learned` (v0.217.0), de regel `zon:<integratie>`: twee keer de traagste van de
+laatste vijf opstarts plus een ronde, minstens `BRON_WACHT_MIN` (vijf minuten) en hooguit `INTEGRATIE_OPSTART` (een
+kwartier). Niets geleerd, of een keer niet gekomen: een kwartier. De ondergrens is er omdat een herladen van de coach
+zelf 0 s leert, terwijl een herstart van Home Assistant langer duurt; in het virtuele huis schreef hij met 0 s geleerd
+al na een minuut het vak van de schatting. Wachten kost hooguit een kwartier later van het net; niet wachten kan een
+schema voor de hele nacht zijn.
+
+Zonder voorspeller wacht hij nergens op: de schatting is dan wat er is.
+
+**Het raster** (punt 4, `OPSTART` in scenarios.py): een Growatt, een batterij die de coach stuurt, de paal en de
+vaatwasser, elk met een herstart terwijl de schatting uit een donkere week komt en de dag helder wordt, en de
+voorspeller na 5 minuten terug of nooit. Bij de bouw ook met 1 en 20 minuten, en op de code van v0.252.0: in alle vier
+de vormen kwam er hetzelfde uit als zonder herstart. De schatting stuurde ze daar niet de verkeerde kant op; zo wachtte
+de paal ook op de schatting op de zon van 10:00. Het raster bewaakt nu dat wachten niets kost en de klaar-tijd haalt.
+Wat het wachten zelf doet meet proef 288 in test_coach.py, en `growatt-opstart` en `growatt-opstart-nooit` het schema:
+het eerste na de herstart om 23:01 (de voorspeller is er), en zonder voorspeller om 23:05.
+
 ## Wat er nog open staat
 
 Zie de werkbon van 28-10-2026 in de privénotities:

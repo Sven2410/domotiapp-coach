@@ -20474,6 +20474,139 @@ controle("de bron: Snelladen en de klaar-tijd voorbij laden door op de tijdlijn"
 controle("de bron: het ijkpunt reist mee met de bewaarde beurt",
          '"soc_ijk": self._soc_ijk_bewaren(device_id)' in bron287 and "self._soc_ijk_terug(device_id, hervat)" in bron287, "")
 
+print("=== 288. Na de opstart niets van het net op een reservewaarde: wachten op de voorspeller (v0.253.0) ===")
+# Werkbon zon-na-opstart, punt 2: rekent de coach na een opstart met de schatting van de zon terwijl er een voorspeller
+# is, dan schrijft hij geen schema in een Growatt, laadt een batterij niet van het net, en beginnen de paal, de boiler en
+# een programma niet op prijs, tot de voorspeller er is of de geleerde wachttijd om is.
+T288 = dt.datetime(2026, 11, 30, 23, 0)
+inst288 = instellingen()
+_, _, c288 = bouw(huis(), inst288)
+c288._opstart, c288._zon_geschat, c288._zon_voorspeller = T288, True, ["forecast_solar"]
+
+
+def wacht288(minuten, inst=inst288):
+    return c288._bron_wacht_tot(inst, T288 + dt.timedelta(minutes=minuten))
+
+
+controle("niets geleerd: hooguit een kwartier",
+         wacht288(0) == T288 + dt.timedelta(minutes=15) and wacht288(14.9) is not None and wacht288(15) is None,
+         f"{wacht288(0)} {wacht288(15)}")
+c288._zon_geschat = False
+controle("met de echte voorspelling wacht hij nergens op", wacht288(1) is None)
+c288._zon_geschat, c288._zon_voorspeller = True, []
+controle("zonder voorspeller ook niet: de schatting is dan wat er is", wacht288(1) is None)
+c288._zon_voorspeller = ["forecast_solar"]
+
+
+def geleerd288(*seconden, bron="zon:forecast_solar"):
+    inst = dict(inst288, startup_learned=[{"source": bron, "startup": list(seconden)}])
+    return c288._zon_wachttijd(inst)
+
+
+print(f"  geleerd 90 en 40 s: {geleerd288(90, 40)}, 400 s: {geleerd288(400)}, 0 s: {geleerd288(0)}, "
+      f"een keer niet: {geleerd288(90, None)}")
+controle("geleerd 90 s: twee keer dat plus een ronde, maar minstens vijf minuten",
+         geleerd288(90, 40) == dt.timedelta(minutes=5), f"{geleerd288(90, 40)}")
+controle("geleerd 400 s: 860 s", geleerd288(400) == dt.timedelta(seconds=860), f"{geleerd288(400)}")
+controle("geleerd 600 s: nooit langer dan een kwartier", geleerd288(600) == dt.timedelta(minutes=15))
+controle("er meteen (een herladen van de coach zelf): toch vijf minuten", geleerd288(0) == dt.timedelta(minutes=5))
+controle("een keer niet gekomen: een kwartier", geleerd288(90, None) == dt.timedelta(minutes=15))
+controle("een andere voorspeller geleerd: een kwartier", geleerd288(90, bron="zon:solcast") == dt.timedelta(minutes=15))
+inst288l = dict(inst288, startup_learned=[{"source": "zon:forecast_solar", "startup": [100]}])
+controle("met wat hij leerde: tot vijf minuten na de opstart",
+         wacht288(4, inst288l) == T288 + dt.timedelta(minutes=5) and wacht288(5, inst288l) is None)
+
+# De paal: een besluit op prijs wacht, een paal die al laadt of een klaar-tijd niet.
+oud288 = coachmod.decide
+regel288 = {"rule": "cheap-hour"}
+coachmod.decide = lambda *a, **k: coachmod.Decision(True, 16, "Dit uur is goedkoop.", plan="tot 06:00",
+                                                    rule=regel288["rule"])
+try:
+    def paal288(status="awaiting_start", minuten=1, regel="cheap-hour", voorspeller=True):
+        regel288["rule"] = regel
+        inst = instellingen()
+        _, _, coach = bouw(huis(status=status), inst)
+        coach._opstart, coach._zon_geschat = T288, True
+        coach._zon_voorspeller = ["forecast_solar"] if voorspeller else []
+        besluit, verstuurd = asyncio.run(ronde(coach, inst, T288 + dt.timedelta(minutes=minuten)))
+        return besluit, verstuurd
+
+    b288, v288 = paal288()
+    print(f"  {b288.get('rule')} {b288.get('amps')} A: {b288.get('reason')}")
+    controle("de paal begint niet op prijs zolang hij op de voorspeller wacht",
+             b288.get("rule") == "bron-wacht" and not b288.get("charge") and "uiterlijk tot 23:15" in b288.get("reason", ""),
+             f"{b288.get('rule')} {b288.get('reason')}")
+    controle("en geeft de paal geen stroom", not any(d[1] == "set_charger_dynamic_limit" and d[2].get("current", 0) >= 6
+                                                    for d in v288), f"{v288}")
+    controle("na de wachttijd wel", paal288(minuten=15)[0].get("rule") == "cheap-hour")
+    controle("ook rustig aan op een vlak tarief wacht", paal288(regel="easy-pace")[0].get("rule") == "bron-wacht")
+    controle("een paal die al laadt blijft laden (een herstart midden in een beurt)",
+             paal288(status="charging")[0].get("rule") == "cheap-hour")
+    controle("de klaar-tijd gaat voor", paal288(regel="deadline")[0].get("rule") == "deadline")
+    controle("snelladen ook", paal288(regel="boost")[0].get("rule") == "boost")
+    controle("zonder voorspeller wacht hij niet", paal288(voorspeller=False)[0].get("rule") == "cheap-hour")
+finally:
+    coachmod.decide = oud288
+
+# De batterij: netladen op de schatting wacht; met `net_laden_vanaf` rekent het plan het opnieuw.
+oud288b = coachmod.plan_batterij
+gezien288 = []
+
+
+def nep288(now, prijzen, tarief, b=None, forecast=None, **k):
+    gezien288.append(b.net_laden_vanaf)
+    if b.net_laden_vanaf is not None and now < b.net_laden_vanaf:
+        return coachmod.Besluit(coachmod.NUL, reason="Nul op de meter.", rule="nul")
+    return coachmod.Besluit(coachmod.NETLADEN, power_w=2000.0, reason="Goedkoop van het net.", rule=regel288["bat"])
+
+
+coachmod.plan_batterij = nep288
+try:
+    def bat288(minuten, regel="netladen"):
+        regel288["bat"] = regel
+        inst = instellingen(devices=[LAADPAAL, BATTERIJ])
+        hass, _, coach = bouw(huis75(), inst)
+
+        async def geen_zon(settings, now):
+            return None
+
+        coach._async_zonkromme = geen_zon
+        coach._opstart, coach._zon_geschat, coach._zon_voorspeller = T288, True, ["forecast_solar"]
+        gezien288.clear()
+        return asyncio.run(ronde75(hass, coach, T288 + dt.timedelta(minutes=minuten)))
+
+    b288b = bat288(1)
+    print(f"  batterij: {b288b.get('mode')} {b288b.get('rule')}: {b288b.get('reason')}; vanaf {gezien288}")
+    controle("de batterij laadt niet van het net zolang hij op de voorspeller wacht",
+             b288b.get("mode") == "nul" and "uiterlijk tot 23:15" in (b288b.get("reason") or "")
+             and gezien288[-1] == T288 + dt.timedelta(minutes=15), f"{b288b.get('mode')} {gezien288}")
+    b288c = bat288(16)
+    controle("na de wachttijd wel", b288c.get("mode") == "netladen" and gezien288 and gezien288[-1] is None,
+             f"{b288c.get('mode')} {gezien288}")
+    controle("de volle beurt gaat voor", bat288(1, regel="volle-beurt").get("mode") == "netladen")
+finally:
+    coachmod.plan_batterij = oud288b
+
+# De boiler en een programma: dezelfde regel, en de namen van de besluiten bestaan echt in de planner.
+bron288 = (BRONMAP / "coach.py").read_text(encoding="utf-8")
+plan288 = (BRONMAP / "planner.py").read_text(encoding="utf-8")
+
+
+def stuk288(begin, eind):
+    return bron288[bron288.index(begin):bron288.index(eind, bron288.index(begin) + len(begin))]
+
+
+controle("de boiler wacht ook, en niet als hij al aan staat",
+         "decision.charge and not aan and decision.rule in BRON_WACHT_BOILER" in stuk288("async def _one_boiler",
+                                                                                         "async def "))
+controle("een programma ook",
+         "decision.rule in BRON_WACHT_PROGRAMMA" in stuk288("async def _one_programma", "async def _one_boiler"))
+controle("de Growatt schrijft niets zolang hij wacht",
+         "self._bron_wacht_tot(settings, now)" in stuk288("async def _async_growatt(", "async def _async_growatt_vreemd"))
+regels288 = [*coachmod.BRON_WACHT_PAAL, *coachmod.BRON_WACHT_BOILER, *coachmod.BRON_WACHT_PROGRAMMA]
+controle("elk besluit waarop hij wacht bestaat in de planner",
+         all(f'rule="{r}"' in plan288 for r in regels288), f"{[r for r in regels288 if f'rule={chr(34)}{r}{chr(34)}' not in plan288]}")
+
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
 # van proef 264, na de herstart daar.
