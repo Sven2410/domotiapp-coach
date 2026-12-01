@@ -1970,6 +1970,21 @@ growatt_vloer_van_nul = growatt_vloer_omhoog.kopie(
     batterij_stand={"growatt_in_w": 3200, "growatt_uit_w": 6000, "growatt_vloer": 0},
     gebeurtenissen=[],
 )
+# De vloer zakt niet mee met een accu die stil leegloopt (v0.255.0). In een klantwoning stopte de Growatt op 21%, en in de
+# nacht van 29 op 30-11-2026 liep hij daar stil van 21 naar 18%, met 0 tot 6 W eruit: ~130 W die hij zelf gebruikt en die
+# in geen van zijn sensoren staat. De coach leerde 20, 19 en 18 als vloer, terwijl de Growatt op 21 bleef stoppen.
+growatt_vloer_wegzakken = growatt_vloer_omhoog.kopie(
+    naam="growatt-vloer-wegzakken",
+    uitleg="dezelfde Growatt, de coach kent zijn vloer op 21%, en stil op zijn vloer gebruikt hij zelf 130 W",
+    batterij=Batterij(**{**GROWATT_SPH, "soc": 45.0, "soc_min": 21.0}, eigen_w=130.0), duur_uren=30,
+    batterij_stand={"growatt_in_w": 3200, "growatt_uit_w": 6000, "growatt_vloer": 21},
+    gebeurtenissen=[],
+)
+growatt_vloer_wegzakken_herstart = growatt_vloer_wegzakken.kopie(
+    naam="growatt-vloer-wegzakken-herstart",
+    uitleg="hetzelfde, met een herstart om 23:00, als hij al een punt onder zijn vloer zit",
+    gebeurtenissen=[("23:00", "herstart", None)],
+)
 # Een Growatt die niets opneemt (v0.228.0), zoals in een klantwoning in de nacht van 16 op 17-11-2026: het netlaadvak
 # liep, de accu stond op 0%, en er ging niets in. De melding kwam daar nooit, want een ronde van Home Assistant duurt
 # net iets langer dan een minuut, en het venster raakte zo nooit vol (v0.235.0).
@@ -2395,7 +2410,7 @@ ALLE = [
     growatt_zon_onzeker_zonder, growatt_zon_onzeker, growatt_zon_te_hoog,
     growatt_ochtend, growatt_ochtend_zonder_grens, growatt_herstart, growatt_weigert, growatt_terug_100,
     batterij_volgt_niet, batterij_volgt_niet_zelf, batterij_volgt_even_niet,
-    growatt_levert_niets, growatt_levert, growatt_neemt_niets, growatt_vloer_omhoog, growatt_vloer_van_nul,
+    growatt_levert_niets, growatt_levert, growatt_neemt_niets, growatt_vloer_omhoog, growatt_vloer_van_nul, growatt_vloer_wegzakken, growatt_vloer_wegzakken_herstart,
     anker_ochtend, anker_ochtend_zonder, anker_ochtend_helder,
     *OPSTART,
 ]

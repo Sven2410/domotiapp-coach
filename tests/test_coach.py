@@ -20124,12 +20124,14 @@ for m in range(0, 60):
 controle("vasthouden in een vak, een volle accu, een accu die levert of een huis zonder net: geen vloer",
          bewaard284 == [] and rij284["growatt_vloer"] == 0, f"{bewaard284}")
 
-# 4. Omlaag ook pas na een half uur, en een herstart halverwege begint het half uur opnieuw.
+# 4. Omlaag ook pas na een half uur, en een herstart halverwege begint het half uur opnieuw. Sinds v0.255.0 eerst
+# ontladen tot 15: onder de bewaarde vloer begint er alleen na ontladen een kandidaat, en dat overleeft de herstart.
 rij284["growatt_vloer"] = 21
 s284 = {}
+leer284(s284, -1, 16.0, laden_kw=2.0)
 for m in range(0, 20):
     leer284(s284, m, 15.0)
-s284 = {}  # herstart: de sessie is leeg, de vloer staat in de opslag
+s284 = {"growatt_ontladen": True} if s284.get("growatt_ontladen") else {}  # herstart: zoals `_batterij_sessie`
 tussen284 = [leer284(s284, m, 15.0) for m in range(20, 50)]
 na284 = leer284(s284, 50, 15.0)
 controle("omlaag ook pas na een half uur, en na een herstart halverwege een nieuw half uur",
@@ -20606,6 +20608,109 @@ controle("de Growatt schrijft niets zolang hij wacht",
 regels288 = [*coachmod.BRON_WACHT_PAAL, *coachmod.BRON_WACHT_BOILER, *coachmod.BRON_WACHT_PROGRAMMA]
 controle("elk besluit waarop hij wacht bestaat in de planner",
          all(f'rule="{r}"' in plan288 for r in regels288), f"{[r for r in regels288 if f'rule={chr(34)}{r}{chr(34)}' not in plan288]}")
+
+print("=== 289. de vloer van een Growatt zakt niet mee met een accu die stil leegloopt (v0.255.0) ===")
+# De klantwoning in de nacht van 29 op 30-11-2026: de Growatt stopte op 21% en liep daar stil leeg, 21, 20, 19, 18, met 0
+# tot 6 W eruit. De coach leerde 20 om 20:43, 19 om 00:03 en 18 om 02:18 als vloer; de Growatt bleef op 21 stoppen.
+bewaard284.clear()
+
+
+def nacht289(sessie, begin, standen, net=3903.0):
+    """Stil, het huis op het net, en de stand per uur zoals in `standen` (elke minuut een ronde)."""
+    for uur, soc in enumerate(standen):
+        for m in range(60):
+            leer284(sessie, begin + uur * 60 + m, soc, net=net, laden_kw=0.006 if m % 7 == 0 else 0.0)
+
+
+# 1. Hij ontlaadt tot 21 en stopt; daarna zakt hij stil in zes uur naar 18. De vloer blijft 21.
+rij284["growatt_vloer"] = 0
+s289 = {}
+for m in range(0, 10):
+    leer284(s289, m, 24.0 - m * 0.3, laden_kw=2.0)
+nacht289(s289, 10, [21.0, 21.0, 20.0, 20.0, 19.0, 19.0, 18.0])
+vloer289 = [r.get("growatt_vloer") for r in bewaard284]
+print(f"  stopt op 21, zakt naar 18: bewaard {vloer289}, nu {rij284['growatt_vloer']}")
+controle("ontladen tot 21 en stil leeglopen tot 18: de vloer wordt 21 en blijft 21",
+         vloer289 == [21] and rij284["growatt_vloer"] == 21, f"{vloer289}")
+# Zoals in de klantwoning: de vloer kende hij al (21), en het huis haalt 's nachts even weinig van het net. Daarna
+# begint er onder de vloer geen nieuwe kandidaat, ook niet op 20 binnen de marge.
+bewaard284.clear()
+s289 = {}
+nacht289(s289, 0, [21.0, 20.0])
+nacht289(s289, 120, [20.0], net=80.0)
+nacht289(s289, 180, [20.0, 19.0, 19.0, 18.0, 18.0])
+controle("de vloer kent hij al: met een nacht waarin het huis weinig haalt zakt hij nog steeds niet mee",
+         bewaard284 == [] and rij284["growatt_vloer"] == 21 and not s289.get("growatt_vloer_kandidaat"),
+         f"{bewaard284} {s289.get('growatt_vloer_kandidaat')}")
+
+# 2. De installateur zet hem lager: hij ontlaadt tot 10 en stopt daar. De vloer wordt 10.
+bewaard284.clear()
+s289 = {}
+for m in range(0, 30):
+    leer284(s289, m, 21.0 - m * 0.37, laden_kw=2.0)
+nacht289(s289, 30, [10.0])
+controle("ontladen tot 10 en daar stil: de vloer wordt 10", [r.get("growatt_vloer") for r in bewaard284] == [10],
+         f"{bewaard284}")
+
+# 3. Stil op 21, wegzakken naar 19, dan een kwartier 2 kW ontladen tot 15 en stil: de vloer wordt 15.
+rij284["growatt_vloer"] = 21
+bewaard284.clear()
+s289 = {}
+nacht289(s289, 0, [21.0, 20.0, 19.0])
+for m in range(180, 195):
+    leer284(s289, m, 19.0 - (m - 180) * 0.27, laden_kw=2.0)
+nacht289(s289, 195, [15.0])
+controle("stil op 21, weg naar 19, een kwartier ontladen tot 15 en stil: de vloer wordt 15",
+         [r.get("growatt_vloer") for r in bewaard284] == [15], f"{bewaard284}")
+
+# 4. Een accu die snel leegloopt: al in het eerste half uur van 21 naar 20. De vloer wordt 21, waar hij stopte.
+rij284["growatt_vloer"] = 0
+bewaard284.clear()
+s289 = {}
+leer284(s289, 0, 25.0, laden_kw=2.0)
+for m in range(1, 60):
+    leer284(s289, m, 21.0 if m < 15 else 20.0)
+controle("stopt op 21 en zit na een kwartier al op 20: de vloer wordt 21", [r.get("growatt_vloer") for r in bewaard284] == [21],
+         f"{bewaard284}")
+
+# 5. Een herstart, echt: wat de coach heeft gezien (ontladen) gaat mee in de opslag, zodat een vloer onder de
+# bewaarde ook na een herstart geleerd wordt; en een herstart midden in het wegzakken leert geen lagere vloer.
+asyncio.run(coach284._async_geheugen_laden())
+rij284["growatt_vloer"] = 21
+bewaard284.clear()
+s289 = coach284._batterij_sessie("dev-growatt")
+for m in range(0, 30):
+    leer284(s289, m, 21.0 - m * 0.37, laden_kw=2.0)
+leer284(s289, 30, 10.0)
+coach284._batterij_onthouden("dev-growatt")
+oud289 = coach284
+coach284 = herstart213(hass284)
+coach284._async_batterij_bewaren = _bewaren284
+asyncio.run(coach284._async_geheugen_laden())
+s289 = coach284._batterij_sessie("dev-growatt")
+ontladen289 = bool(s289.get("growatt_ontladen"))
+nacht289(s289, 35, [10.0])
+controle("ontladen tot 10, herstart, en daar stil: de vloer wordt 10 (wat hij zag overleeft de herstart)",
+         ontladen289 and [r.get("growatt_vloer") for r in bewaard284] == [10], f"{ontladen289} {bewaard284}")
+coach284._batterij_onthouden("dev-growatt")
+rij284["growatt_vloer"] = 21
+bewaard284.clear()
+coach284 = herstart213(hass284)
+coach284._async_batterij_bewaren = _bewaren284
+asyncio.run(coach284._async_geheugen_laden())
+s289 = coach284._batterij_sessie("dev-growatt")
+nacht289(s289, 200, [19.0, 19.0, 18.0])
+controle("een herstart midden in het wegzakken, op 19 met vloer 21: geen lagere vloer",
+         not s289.get("growatt_ontladen") and bewaard284 == [] and rij284["growatt_vloer"] == 21, f"{bewaard284}")
+coach284 = oud289
+
+# 6. Op 19 met vloer 21 zegt de coach niet dat de accu niets levert.
+b289 = types.SimpleNamespace(soc=19.0, soc_min=21.0, reserve=None)
+geen289 = coach284._levert_niet(eind284, inst284, dict(venster284), nul284, b289, 0.0, 3903.0, False)
+controle("op 19% met vloer 21: geen 'levert niets'", not geen289, f"{geen289}")
+controle("de bron schrijft de stand van de kandidaat, niet die van nu",
+         'vloer = round(kandidaat["soc"])' in (BRONMAP / "coach.py").read_text()
+         and "nieuw[\"growatt_vloer\"] = round(soc)" not in (BRONMAP / "coach.py").read_text())
 
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
