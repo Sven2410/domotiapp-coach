@@ -283,7 +283,7 @@ class DomotiAppCoachPanel extends DacElement {
 
   async berichtGelezen_(id) {
     try {
-      this.zetBerichten_(await this.hass_.callWS({ type: "domotiapp_coach/berichten/read", ...(id ? { id } : {}) }));
+      this.zetBerichten_(await this.hass_.callWS({ type: "domotiapp_coach/berichten/read", ...(id ? { bericht: id } : {}) }));
     } catch (error) {
       console.warn("[COACH] kon het bericht niet als gelezen markeren", error);
     }

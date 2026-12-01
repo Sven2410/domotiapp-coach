@@ -1562,8 +1562,9 @@ async def async_berichten_list(
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "domotiapp_coach/berichten/read",
-        # Leeg of weggelaten is alles.
-        vol.Optional("id"): vol.Any(None, str),
+        # Leeg of weggelaten is alles. Tot v0.256.0 heette dit `id`, en dat is het nummer van het websocketbericht zelf:
+        # Home Assistant zet daar zijn eigen getal, en het schema weigerde het. Geen enkel bericht raakte zo gelezen.
+        vol.Optional("bericht"): vol.Any(None, str),
     }
 )
 @websocket_api.async_response
@@ -1575,7 +1576,7 @@ async def async_berichten_read(
     """Een bericht, of alles, als gelezen markeren (v0.130.0)."""
     from .storage import async_get_berichten
 
-    items = await async_get_berichten(hass).async_read(msg.get("id") or None)
+    items = await async_get_berichten(hass).async_read(msg.get("bericht") or None)
     hass.bus.async_fire(EVENT_BERICHTEN, {"items": items})
     connection.send_result(msg["id"], items)
 

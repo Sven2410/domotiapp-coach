@@ -45,7 +45,7 @@ via `domotiapp_coach/subscribe` met `berichten`), en naar de telefoon en de gesc
 `_async_tell`: het laat iemand iets doen, en dat is wat er naast het verslag naar de
 telefoon mag (de eigenaar op 06-09-2026).
 
-Websocket, voor iedereen: `berichten/list`, `berichten/read` (een id, of alles zonder id),
+Websocket, voor iedereen: `berichten/list`, `berichten/read` (een bericht in `bericht`, of alles zonder; tot v0.256.0 heette dat veld `id`, zie onderaan),
 en `reminders/set` voor de herinnering; die zet de bewoner zelf onder Meldingen.
 
 In het paneel een belletje in de kop met het aantal ongelezen berichten (`ongelezen` in
@@ -365,3 +365,17 @@ metingen kost twee tot tien minuten, en in die tijd zag de klant niets.
 De kaart van Coach Assist in DomotiApp Lovelace leest hetzelfde veld, en `venster/klantenbot.py` zet `busy` zodra er
 een vraag binnenkomt. Proef 281 in test_coach.py en de proef "Coach Assist bezig" in test_rapport.mjs. Niet op een
 echt scherm bekeken.
+
+## Een bericht als gelezen markeren werkt (v0.256.0)
+
+In een klantwoning stond op 01-12-2026 om 09:14 in het systeemlog: `expected None or str at 'id'. Got 71
+(invalid_format)`. `berichten/read` nam het bericht in het veld `id`, en `id` is het nummer van het websocketbericht
+zelf: Home Assistant zet daar zijn eigen getal overheen (`BASE_COMMAND_MESSAGE_SCHEMA`). Het schema weigerde dat getal,
+dus elke aanroep mislukte, met en zonder bericht. Sinds v0.130.0 raakte geen enkel bericht in het belletje gelezen, en
+"alles gelezen" deed ook niets. De kaarten van lovelace roepen het commando niet aan; de aanroeper was het paneel
+(`berichtGelezen_` in domotiapp-coach-panel.js).
+
+Het veld heet nu `bericht`. Proef 290 in test_coach.py roept het commando aan zoals Home Assistant het doorgeeft (met
+zijn eigen nummer in `id`), en leest websocket.py: geen enkel commando heeft nog een eigen `id` bovenaan zijn schema.
+Genest, in een auto, apparaat of groep, mag het wel. Niet in het echt beproefd.
+

@@ -2337,6 +2337,53 @@ proef("water hoort erbij: prijs per dag, meterstand, formulier en de lekmelding"
   assert.deepEqual(el.meters_().water, ["sensor.water"]);
 });
 
+// De eigenaar op 01-12-2026: "als ik hover over water verbruik dan hovert hij niet goed op wat ik hover met de muis dat
+// gaat wel goed bij energasverbruik". Een uur zonder verbruik krijgt geen balk, en het oplichten nam de n-de balk in
+// plaats van die van de n-de periode (v0.256.0).
+proef("water en gas: de muis midden op een periode licht de balk van die periode op, ook met uren zonder", () => {
+  for (const soort of ["water", "gas"]) {
+    const el = Object.create(Historie.prototype);
+    el.period_ = "day";
+    const begin = new Date(2026, 11, 1, 0, 0);
+    const waarden = [0, 0, 0.12, 0, 0.3, 0, 0, 0.05, 0.2, 0, 0, 0.4];
+    el.rows_ = { [soort]: waarden.map((value, i) => ({ start: new Date(begin.getTime() + i * 3600e3), value })) };
+    const kop = { textContent: "" };
+    const kaart = { hidden: true };
+    let balken = [];
+    const svg = {
+      handlers: {},
+      getBoundingClientRect: () => ({ left: 0, width: W }),
+      addEventListener(naam, f) { this.handlers[naam] = f; },
+      querySelectorAll: (k) => (k === ".b" ? balken : []),
+      querySelector: (k) => balken.find((b) => k === `.b[data-index="${b.index}"]`) ?? null,
+    };
+    const W = 600;
+    const stage = {
+      getBoundingClientRect: () => ({ width: W }),
+      set innerHTML(html) {
+        balken = [...html.matchAll(/<path class="b gas" data-index="(\d+)"/g)].map(([, i]) => {
+          const klassen = new Set();
+          return { index: Number(i), classList: { add: (c) => klassen.add(c), remove: (c) => klassen.delete(c),
+                                                    has: (c) => klassen.has(c) } };
+        });
+      },
+      querySelector: () => svg,
+    };
+    el.$ = (k) => ({ [`#${soort}-card`]: kaart, [`#${soort}-total`]: kop, [`#${soort}-stage`]: stage })[k] ?? null;
+    el.paintVolume_(soort, "titel");
+    assert.equal(balken.length, waarden.filter((w) => w > 0).length, `${soort}: alleen balken voor uren met verbruik`);
+    const colW = Math.min(W / waarden.length, 64);
+    const inset = (W - colW * waarden.length) / 2;
+    for (const [i, w] of waarden.entries()) {
+      if (!w) continue;
+      svg.handlers.pointermove({ pointerType: "mouse", clientX: inset + (i + 0.5) * colW });
+      const aan = balken.filter((b) => !b.classList.has("dim")).map((b) => b.index);
+      assert.deepEqual(aan, [i], `${soort}: de muis op periode ${i} licht balk ${aan} op`);
+      assert.ok(kop.textContent.includes(`${String(i).padStart(2, "0")}:00`), `${soort}: de kop noemt uur ${i}: ${kop.textContent}`);
+    }
+  }
+});
+
 proef("Historie opent op vandaag, de eerste knop van de rij (22-09-2026)", () => {
   const bron = Historie.toString();
   assert.ok(/this\.period_ = "day";/.test(bron), "de constructor begint op day");

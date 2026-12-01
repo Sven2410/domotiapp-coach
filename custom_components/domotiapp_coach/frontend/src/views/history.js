@@ -3298,7 +3298,7 @@ class DacViewHistory extends DacElement {
         const height = (row.value / (top * 1.05)) * (BOTTOM - 8);
         if (height <= 0.4) return "";
         const x = inset + index * colW + (colW - barW) / 2;
-        return `<path class="b gas" d="${block(x, barW, BOTTOM - height, height, Math.min(4, barW / 2))}"/>`;
+        return `<path class="b gas" data-index="${index}" d="${block(x, barW, BOTTOM - height, height, Math.min(4, barW / 2))}"/>`;
       })
       .join("");
 
@@ -3341,7 +3341,9 @@ class DacViewHistory extends DacElement {
       if (!row) return;
       this.$(`#${soort}-total`).textContent = t("{m3} m³ op {wanneer}", { m3: getal(row.value, 1), wanneer: bucketTitle(this.period_, row.start) });
       for (const bar of svg.querySelectorAll(".b")) bar.classList.add("dim");
-      svg.querySelectorAll(".b")[index]?.classList.remove("dim");
+      // Op de plek, niet op de volgorde: een uur zonder verbruik krijgt geen balk, en dan was de n-de balk een latere
+      // dan de n-de periode. Bij water, met veel uren zonder, lichtte zo een balk rechts van de muis op (v0.256.0).
+      svg.querySelector(`.b[data-index="${index}"]`)?.classList.remove("dim");
     };
 
     svg.addEventListener("pointerdown", (event) => {
