@@ -967,6 +967,9 @@ class Batterij:
     # En een die helemaal niets opneemt (v0.228.0), zoals de Growatt in een klantwoning vanaf 13-11-2026, en weer in
     # de nacht van 16 op 17-11-2026: een netlaadvak tot 100% waar niets in ging.
     neemt_niet: bool = False
+    # Wat hij zelf gebruikt, in watt, ook stil op zijn vloer, en dat in geen van zijn sensoren staat (v0.255.0). De Growatt
+    # in een klantwoning liep in de nacht van 29 op 30-11-2026 zo in zes uur van 21 naar 18%, met 0 tot 6 W eruit.
+    eigen_w: float = 0.0
     # --- een Growatt (v0.150.0) ---
     # Een SPH op het API-token: geen stuurgetal, wel een laadschema met drie vakken,
     # een vermogen in procent, een accustand om te stoppen en of hij van het net mag
@@ -1104,6 +1107,8 @@ class Batterij:
         else:
             self.soc += kwh / eta / self.capaciteit_kwh * 100
             self.teller_uit += -kwh
+        if self.eigen_w:
+            self.soc -= self.eigen_w / 1000 * seconden / 3600 / self.capaciteit_kwh * 100
         self.soc = max(0.0, min(100.0, self.soc))
         return w
 
@@ -1501,6 +1506,8 @@ class Verloop:
     # die alles vooraf wist, per kwartier; zie `bat_optimizer`.
     bat_optimizer: float | None = None
     bat_stand: dict = field(default_factory=dict)
+    # De vloer van een Growatt zoals de coach hem bewaarde, bij elke wijziging (tijd, vloer); v0.255.0.
+    bat_vloeren: list = field(default_factory=list)
     # Een Growatt (v0.150.0): elke schrijfactie (tijd, mains, vermogen, stop, vakken), en
     # hoeveel er faalden omdat ze te snel na de vorige kwamen.
     gw_schrijf: list = field(default_factory=list)
@@ -3123,6 +3130,11 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 zonder = netto - wereld.bat_w
                 stand = (coach.state.get("batterij") or {}).get("mode", "")
                 verloop.bat_verloop.append((nu, netto, wereld.bat_w, wereld.batterij.soc, stand))
+                if wereld.batterij.growatt:
+                    vloer = next((r.get("growatt_vloer") for r in inst.get("battery_state") or []
+                                  if isinstance(r, dict) and r.get("device") == "batterij"), None)
+                    if not verloop.bat_vloeren or verloop.bat_vloeren[-1][1] != vloer:
+                        verloop.bat_vloeren.append((nu, vloer))
                 kaart = (coach.state.get("batterij") or {}).get("earned") or {}
                 verloop.bat_kaart.append((nu, kaart.get("euro"), kaart.get("stock_euro")))
                 verloop.bat_stappen.append((zonder, prijs, terug))

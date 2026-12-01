@@ -2091,8 +2091,12 @@ for naam, vl in V.items():
                  wissels_b <= max(6, uren / 2), f"{wissels_b} in {uren:.0f} uur")
     # De laadgrens mag hoger staan als de coach hem voor de volle beurt schreef.
     hoogste = max([bat.soc_max] + [g for _, g in vl.bat_grenzen])
+    # Een batterij die zelf iets gebruikt dat in geen sensor staat (`eigen_w`, v0.255.0) zakt stil onder zijn vloer; dat
+    # is wat die scenario's laten zien. De coach ziet het niet, dus ook het kasboek, de vergelijking zonder batterij en
+    # de optimizer rekenen zonder die 130 W (in 30 uur 3,9 kWh, met de coach van v0.254.0 net zo duur: € 7,08).
+    eigen = bool(bat.eigen_w)
     controle(f"{naam}: de accustand blijft tussen zijn eigen grenzen",
-             all(bat.soc_min - 0.5 <= r[3] <= hoogste + 0.5 for r in vl.bat_verloop),
+             all((eigen or bat.soc_min - 0.5 <= r[3]) and r[3] <= hoogste + 0.5 for r in vl.bat_verloop),
              f"{min(r[3] for r in vl.bat_verloop):.1f} tot {max(r[3] for r in vl.bat_verloop):.1f}%")
     # De wekelijkse volle beurt is de uitzondering: die is er voor de cellen en
     # niet voor de rekening, en kost dus geld.
@@ -2105,7 +2109,7 @@ for naam, vl in V.items():
     # 's nachts tot 76% voor een ochtend die maar 400 W vraagt (€ 21,90 tegen € 19,64; met de code van voor v0.221.0
     # € 21,77): elke puls wekt een ronde die hem ziet. Dat staat open; zonder de puls klopt het (€ 19,49 tegen 19,56).
     zon_fout = zon_fout or naam == "uitschieter-hele-amps"
-    if bat.wekelijks_vol_dag is None and not nalopen and not zon_fout:
+    if bat.wekelijks_vol_dag is None and not nalopen and not zon_fout and not eigen:
         controle(f"{naam}: de batterij maakt de dag niet duurder",
                  vl.bat_kosten_met <= vl.bat_kosten_zonder + 0.02,
                  f"{vl.bat_kosten_met:.2f} tegen {vl.bat_kosten_zonder:.2f}")
@@ -2116,9 +2120,10 @@ for naam, vl in V.items():
     # elke batterij die hij niet stuurt.
     if bat.growatt and not bat.growatt_vinkje:
         continue
-    controle(f"{naam}: het kasboek klopt met wat de dag werkelijk scheelde",
-             abs(geboekt - (vl.bat_kosten_zonder - vl.bat_kosten_met)) <= 0.10,
-             f"geboekt {geboekt:.2f}, werkelijk {vl.bat_kosten_zonder - vl.bat_kosten_met:.2f}")
+    if not eigen:
+        controle(f"{naam}: het kasboek klopt met wat de dag werkelijk scheelde",
+                 abs(geboekt - (vl.bat_kosten_zonder - vl.bat_kosten_met)) <= 0.10,
+                 f"geboekt {geboekt:.2f}, werkelijk {vl.bat_kosten_zonder - vl.bat_kosten_met:.2f}")
     # Laden is inkopen (v0.107.0): opgeleverd min wat er nog in zit is het kasboek,
     # en "Opgeleverd" op de kaart zakt niet terwijl de batterij laadt. De eigenaar
     # op 05-10-2026: "dat geld fluctueert telkens en klopt niet."
@@ -2152,9 +2157,9 @@ for naam, vl in V.items():
         # Een accu die zelf nul doet bijna vol op een dag met een dure avond (v0.254.0): de som kent voor hem geen
         # stilstaan, dus voedt hij het huis 's ochtends en 's middags en haalt de avond van het net. Met v0.253.0 € 1,06
         # boven de optimizer, met v0.254.0 € 0,84; stilstaan overal in de som toestaan gaf € 0,07, maar in
-        # batterij-kwartier-zelf 18 wissels van de modus in plaats van 8 en over twee dagen niet goedkoper. Ligt bij de
-        # eigenaar; zie docs/batterij.md.
-        if (bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and naam != "growatt-opstart-nooit"
+        # batterij-kwartier-zelf 18 wissels van de modus in plaats van 8 en over twee dagen niet goedkoper. De eigenaar
+        # koos op 01-12-2026 om dat niet te doen; zie docs/batterij.md.
+        if (bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and not eigen and naam != "growatt-opstart-nooit"
                 and not naam.startswith("batterij-zaagtand-zelf")):
             controle(f"{naam}: niet verder dan € 0,75 boven de optimizer",
                      vl.bat_kosten_met <= vl.bat_optimizer + 0.75,
@@ -2311,6 +2316,16 @@ if (vl := v("growatt-vloer-van-nul")):
     print(f"  growatt-vloer-van-nul: stil op 21% vanaf {stil_vn}, vloer {vl.bat_stand.get('growatt_vloer')}, {niets_vn}")
     controle("growatt-vloer-van-nul: van vloer 0 naar 21, en op die eerste avond geen melding dat hij niets levert",
              stil_vn is not None and vl.bat_stand.get("growatt_vloer") == 21 and not niets_vn, f"{stil_vn} {niets_vn}")
+# Een accu die stil op zijn vloer leegloopt (v0.255.0): de vloer zakt niet mee, ook niet met een herstart halverwege.
+for naam_wz in ("growatt-vloer-wegzakken", "growatt-vloer-wegzakken-herstart"):
+    if (vl := v(naam_wz)):
+        laagste_wz = min(soc for _nu, _n, _w, soc, _s in vl.bat_verloop)
+        vloeren_wz = [(f"{t:%d %H:%M}", w) for t, w in vl.bat_vloeren]
+        print(f"  {naam_wz}: laagste stand {laagste_wz:.1f}%, vloeren {vloeren_wz}, kosten {vl.bat_kosten_met:.3f}")
+        controle(f"{naam_wz}: hij zakt stil onder zijn vloer van 21%, en de vloer blijft 21",
+                 laagste_wz < 19.5 and {w for _t, w in vl.bat_vloeren} == {21}, f"{laagste_wz} {vloeren_wz}")
+        controle(f"{naam_wz}: zonder melding dat hij niets levert",
+                 not [m for _t, m in vl.meldingen if "levert niets" in m], f"{vl.meldingen}")
 # Geen Growatt leert een vloer die hij niet heeft (v0.249.0): een losse waarde of een vak telt niet.
 scheef_vo = []
 for sc_vo in gekozen:

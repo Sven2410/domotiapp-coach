@@ -11351,19 +11351,31 @@ class ChargerCoach:
         # want daar staat hij ook stil als hij vol is. Sinds v0.249.0 pas na `GROWATT_VLOER_DUUR` op
         # dezelfde stand, en dan ook omhoog. Het half uur staat in de sessie: na een herstart begint
         # het opnieuw, en de vloer zelf staat al in de opslag.
+        # Sinds v0.255.0 is de vloer de stand waar hij stopte met ontladen, niet waar hij daarna heen zakt. Een accu
+        # die stil op zijn vloer staat loopt langzaam leeg: in de klantwoning in de nacht van 29 op 30-11-2026 van 21
+        # naar 18% in zes uur, met 0 tot 6 W eruit, en de coach leerde 20, 19 en 18 terwijl de Growatt op 21 bleef
+        # stoppen. Dus: de stand waarop hij stil kwam te staan (de kandidaat), ook als hij in het half uur daarna al
+        # wegzakt. En onder de bewaarde vloer begint er alleen een kandidaat na echt ontladen (`growatt_ontladen`, die
+        # een herstart overleeft): wegzakken is geen nieuwe vloer.
         net_w, _ = self._net_nu(settings)
         kandidaat = sessie.get("growatt_vloer_kandidaat")
+        vloer_nu = rij.get("growatt_vloer")
+        if laden_w is not None and -laden_w >= GROWATT_VLOER_STIL_W:
+            sessie["growatt_ontladen"] = True
         if (
             soc is not None and laden_w is not None and abs(laden_w) < GROWATT_VLOER_STIL_W and net_w is not None
             and net_w > GROWATT_VLOER_NET_W and soc < 50.0
             and not (geschreven is not None and geschreven.net and self._growatt_in_vak(geschreven, now))
         ):
             if kandidaat is None or abs(soc - kandidaat["soc"]) > GROWATT_VLOER_MARGE:
-                sessie["growatt_vloer_kandidaat"] = {"soc": soc, "sinds": now}
-            elif (_tussen(kandidaat["sinds"], now) >= GROWATT_VLOER_DUUR
-                  and (rij.get("growatt_vloer") is None or round(soc) != round(float(rij["growatt_vloer"])))):
-                _LOGGER.info("%s: de vloer is nu %d%% (was %s)", device_id, round(soc), rij.get("growatt_vloer"))
-                nieuw["growatt_vloer"] = round(soc)
+                if sessie.get("growatt_ontladen") or vloer_nu is None or round(soc) >= round(float(vloer_nu)):
+                    sessie["growatt_vloer_kandidaat"] = {"soc": soc, "sinds": now}
+            elif _tussen(kandidaat["sinds"], now) >= GROWATT_VLOER_DUUR:
+                sessie.pop("growatt_ontladen", None)
+                vloer = round(kandidaat["soc"])
+                if vloer_nu is None or vloer != round(float(vloer_nu)):
+                    _LOGGER.info("%s: de vloer is nu %d%% (was %s)", device_id, vloer, vloer_nu)
+                    nieuw["growatt_vloer"] = vloer
         else:
             sessie["growatt_vloer_kandidaat"] = None
         # Zonder panelen is er geen zon, en dat is iets anders dan een omvormer die zwijgt.
@@ -18719,7 +18731,7 @@ class ChargerCoach:
     # van een Growatt weigerde. Zonder dit nam de coach hem na een herstart meteen weer over,
     # en kwam dezelfde kritieke melding opnieuw.
     _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat")
-    _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld")
+    _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld", "growatt_ontladen")
 
     def _batterij_sessie(self, device_id: str) -> dict[str, Any]:
         """De sessie van een batterij, bij de eerste keer met wat er voor de herstart stond."""

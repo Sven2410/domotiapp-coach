@@ -2844,6 +2844,48 @@ accu, een accu die levert, omlaag, een herstart halverwege, en `_levert_niet` op
 192 (die nu het half uur laat lopen), en in het virtuele huis `growatt-vloer-omhoog` (de coach kent 10%, de
 installateur zet 20%) en `growatt-vloer-van-nul` (de coach kent 0%, hij stopt op 21%: geen melding).
 
+### De vloer zakt niet mee met een accu die stil leegloopt (v0.255.0)
+
+Een accu die stil op zijn vloer staat, loopt langzaam leeg: de Growatt gebruikt zelf wat, en dat staat in geen van zijn
+sensoren. In de klantwoning stopte hij op 21%, en in de nacht van 29 op 30-11-2026 liep hij daar in zes uur stil naar
+18%, met 0 tot 6 W eruit (~130 W). De coach leerde dat weglopen als een nieuwe vloer:
+
+| tijd (UTC) | stand | vloer van de coach |
+|---|---|---|
+| 29-11 12:00 | 21 | 21 |
+| 20:41 | 20 | 20 (om 20:43) |
+| 23:31 | 19 | 19 (om 00:03) |
+| 30-11 02:16 | 18 | 18 (om 02:18) |
+
+Twee dingen deden dat. Na het half uur schreef hij de stand van nú (`round(soc)`), niet die van de kandidaat; binnen de
+marge van een procent werd 20 zo de vloer. En was de stand meer dan een procent onder de kandidaat, dan begon er een
+nieuwe. Het plan van de volgende avond rekende zo met drie punten (~0,7 kWh) die er niet uitkomen, net als de waarde van
+wat erin zit en de keuze om 's nachts van het net te laden. Een accu die dagen stil staat, zakte verder, en de vloer zakte
+mee.
+
+Nu is de vloer de stand waar hij stopte met ontladen:
+
+- **Hij schrijft de stand van de kandidaat**: waar hij stil kwam te staan, ook als hij in het half uur daarna al een
+  punt wegzakt (in het virtuele huis, met 130 W op 12,5 kWh, ging hij binnen dat half uur van 21 naar 20).
+- **Onder de bewaarde vloer begint er alleen een kandidaat na echt ontladen**, minstens `GROWATT_VLOER_STIL_W` eruit
+  (`growatt_ontladen` in de sessie). Wegzakken is geen ontladen. Een echt lagere vloer leert hij nog steeds: de
+  installateur zet 10%, de accu ontlaadt tot 10 en stopt, en na een half uur is de vloer 10. Op of boven de bewaarde
+  vloer begint er een zoals altijd, dus ook omhoog blijft het werken.
+- **Dat hij ontlaadde overleeft een herstart** (`_BATTERIJ_VLAGGEN`). Een herstart midden in het wegzakken leert dus geen
+  lagere vloer, en een herstart net nadat hij tot een lagere vloer ontlaadde, leert die wel. Het half uur zelf begint na
+  een herstart opnieuw, zoals sinds v0.249.0.
+- `_levert_niet` blijft zoals hij was: op 19% met een vloer van 21 komt er geen melding.
+
+Wat er nog kan: stopt de Growatt terwijl het huis even niets van het net haalt, en zakt hij daarna meer dan een punt
+voor het huis weer haalt, dan begint de kandidaat op de lagere stand. Dat vraagt twee punten wegzakken op een stil huis;
+gezien is het niet.
+
+Proeven: 289 in test_coach.py (ontladen tot 21 en in zes uur stil naar 18: vloer 21; dezelfde nacht met een uur weinig
+van het net; ontladen tot 10; wegzakken naar 19 en daarna ontladen tot 15; een accu die al in het eerste half uur een punt zakt; een echte
+herstart na ontladen en midden in het wegzakken; `_levert_niet` op 19), 284 (omlaag nu na ontladen), en in het virtuele
+huis `growatt-vloer-wegzakken` en `-herstart`: een Growatt die op zijn vloer 130 W zelf gebruikt (`eigen_w` in
+virtueel.py).
+
 
 ## Het kasboek niet meer over de bus: het event zegt alleen dat er iets veranderde (v0.251.0)
 
