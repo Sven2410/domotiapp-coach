@@ -881,3 +881,16 @@ lang niet antwoordt, wordt nog steeds na een dag opgegeven.
 
 Proef 13 in test_archive.py: de start, een stekker 2 dagen en 16 uur later, een recorder die steeds faalt, en daarna
 nog een sensor.
+
+## Aanwijzen bij water en gas wijst de goede balk aan (v0.256.0)
+
+De eigenaar op 01-12-2026: "als ik hover over water verbruik dan hovert hij niet goed op wat ik hover met de muis dat
+gaat wel goed bij energasverbruik". De kop boven de grafiek noemde wel de goede periode, maar de balk die oplichtte was
+een andere. `paintVolume_` tekent geen balk voor een periode zonder verbruik (minder dan 0,4 px hoog), en lichtte de
+n-de balk op in plaats van die van de n-de periode. Bij water zijn de meeste uren nul, dus daar lichtte bijna altijd
+een balk rechts van de muis op; bij gas in de winter zelden, maar het zat er net zo in. Elke balk draagt nu zijn
+periode (`data-index`), en het oplichten zoekt hem daarop. De stroomgrafiek deed dat al goed.
+
+Proef in test_rapport.mjs: voor water en gas, met uren zonder verbruik, licht de muis midden op elke periode precies de
+balk van die periode op, en noemt de kop dat uur.
+

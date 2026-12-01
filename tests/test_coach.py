@@ -20712,6 +20712,39 @@ controle("de bron schrijft de stand van de kandidaat, niet die van nu",
          'vloer = round(kandidaat["soc"])' in (BRONMAP / "coach.py").read_text()
          and "nieuw[\"growatt_vloer\"] = round(soc)" not in (BRONMAP / "coach.py").read_text())
 
+print("=== 290. een bericht als gelezen markeren: geen eigen `id` in een websocketcommando (v0.256.0) ===")
+# Een klantwoning, 01-12-2026 09:14: "expected None or str at 'id'. Got 71 (invalid_format)". `berichten/read` had zijn
+# bericht in `id`, en dat is het nummer van het websocketbericht zelf: Home Assistant zet daar zijn eigen getal. Geen
+# enkel bericht raakte zo ooit gelezen, ook niet met "alles gelezen".
+inst290 = instellingen()
+inst290["reminders"] = {"meter_date": "2026-10-19", "meter_repeat": "month"}
+inst290["contract"] = {**inst290["contract"], "end": "2026-11-10", "reminder_days": 30}
+hass290, _, coach290 = bouw(huis(), inst290)
+asyncio.run(coach290._async_berichten(inst290, dt.datetime(2026, 10, 19, 8, 0)))
+items290 = asyncio.run(box170(hass290).async_list())
+v290 = _Verbinding264("u-1", "Bewoner")
+asyncio.run(ws139.async_berichten_read(hass290, v290, {"id": 71, "type": "domotiapp_coach/berichten/read",
+                                                       "bericht": items290[0]["id"]}))
+een290 = v290.resultaten[-1] if v290.resultaten else (None, None)
+controle("met het nummer van Home Assistant in id en het bericht in bericht: alleen dat ene gelezen, antwoord op 71",
+         len(items290) == 2 and een290[0] == 71 and [i["read"] for i in een290[1]] == [True, False], f"{een290}")
+asyncio.run(ws139.async_berichten_read(hass290, v290, {"id": 72, "type": "domotiapp_coach/berichten/read"}))
+alles290 = v290.resultaten[-1]
+controle("zonder bericht: alles gelezen", alles290[0] == 72 and all(i["read"] for i in alles290[1]), f"{alles290}")
+# Voor elk commando: `id` staat nooit bovenaan in zijn eigen schema (genest, in een apparaat of een auto, mag wel).
+eigen290 = []
+for blok in _re.split(r"\n@websocket_api\.websocket_command\(\n    \{", bron49)[1:]:
+    schema = blok.split("\n    }\n)")[0]
+    soort = _re.search(r'"type"\): "([^"]+)"', schema)
+    if _re.search(r'^        vol\.(?:Required|Optional)\("id"', schema, _re.M):
+        eigen290.append(soort.group(1) if soort else schema[:60])
+print(f"  commando's met een eigen id bovenaan: {eigen290}")
+controle("geen enkel websocketcommando heeft een eigen id bovenaan zijn schema", not eigen290 and len(namen49) >= 40,
+         f"{eigen290} {len(namen49)}")
+paneel290 = (BRONMAP / "frontend" / "domotiapp-coach-panel.js").read_text(encoding="utf-8")
+controle("het paneel stuurt het bericht als bericht", '"domotiapp_coach/berichten/read", ...(id ? { bericht: id }' in paneel290
+         and "...(id ? { id } : {})" not in paneel290)
+
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
 # van proef 264, na de herstart daar.
