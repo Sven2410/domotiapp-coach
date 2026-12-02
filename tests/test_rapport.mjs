@@ -2011,6 +2011,15 @@ proef("een nieuwe paal onder vaste goedkope tijden: Zonder accustand, in de goed
   assert.match(bron, /goedkoop_blok: vasteGoedkopeTijden\(this\.draft_\?\.contract\),/, "een nieuwe paal neemt het contract");
 });
 
+// De volle beurt mag drie dagen schuiven (v0.262.0): "vandaag" alleen op de laatste dag, anders "uiterlijk <dag>".
+proef("de volle beurt in woorden: vandaag op de laatste dag, anders uiterlijk die dag", async () => {
+  const { volleBeurtTekst } = await import("../custom_components/domotiapp_coach/frontend/src/battery.js");
+  const maandag = new Date(2026, 10, 16, 9, 0);
+  assert.equal(volleBeurtTekst("2026-11-17T00:00:00", maandag), "vandaag een keer helemaal vol, voor het balanceren van de cellen");
+  const later = volleBeurtTekst("2026-11-20T00:00:00", maandag);
+  assert.ok(later.startsWith("uiterlijk donderdag") && later.includes("goedkope nacht"), later);
+});
+
 proef("een nieuwe paal begint op zon, en de kaart heeft Continu en Zon naast Snel", () => {
   const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/devices.js", import.meta.url), "utf-8");
   assert.match(bron, /charge_mode: "zon",\s*continuous_amps: 6,/);

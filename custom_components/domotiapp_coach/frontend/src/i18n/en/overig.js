@@ -85,6 +85,7 @@ export const OVERIG = {
   "{van} tot {tot}, ongeveer {kwh} kWh": "{van} to {tot}, about {kwh} kWh",
   "Volle beurt": "Full charge",
   "vandaag een keer helemaal vol, voor het balanceren van de cellen": "fully charged once today, to balance the cells",
+  "uiterlijk {dag} een keer helemaal vol, voor het balanceren van de cellen; eerder als de zon of een goedkope nacht het kan": "fully charged once by {dag} at the latest, to balance the cells; earlier if the sun or a cheap night allows it",
   "Vakantiestand": "Holiday mode",
   "hij houdt de batterij onder {grens}%, en de wekelijkse volle beurt slaat hij over":
     "it keeps the battery below {grens}% and skips the weekly full charge",

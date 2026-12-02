@@ -1209,12 +1209,32 @@ batterij_negatief = Scenario(
     prijzen=Prijzen(per_dag={"2026-09-07": [0.24] * 12 + [-0.02, -0.04, -0.01] + [0.26] * 9}),
     begin="2026-09-07 10:55", duur_uren=6, **ZONDER_AUTO,
 )
+# Sinds v0.262.0 mag de beurt drie dagen schuiven (`VOL_RUIMTE`). Deze maandag is de laatste dag van het venster (de
+# gekozen dag is vrijdag), dus moet hij vandaag voor middernacht, zoals altijd.
 batterij_volle_beurt = Scenario(
     "batterij-volle-beurt",
-    "dynamisch, bewolkte maandag met de wekelijkse volle beurt: voor middernacht een keer aan de laadgrens",
+    "dynamisch, bewolkte maandag, de laatste dag voor de wekelijkse volle beurt: voor middernacht een keer aan de laadgrens",
     contract="dynamisch", zon=Zon(wolken="bewolkt"),
-    batterij=Batterij(soc=35.0, wekelijks_vol_dag=0),
+    batterij=Batterij(soc=35.0, wekelijks_vol_dag=4),
     begin="2026-09-07 00:05", duur_uren=24, **ZONDER_AUTO,
+)
+# De beurt schuift naar de zon (v0.262.0): de gekozen dag is maandag, maandag en dinsdag zijn bewolkt, woensdag is helder.
+batterij_volle_beurt_schuift = Scenario(
+    "batterij-volle-beurt-schuift",
+    "dynamisch, de volle beurt vanaf een bewolkte maandag, woensdag helder: hij wacht op de zon in plaats van maandag van het net",
+    contract="dynamisch", zon=Zon(wolken="bewolkt", wolken_per_dag={2: "helder"}),
+    batterij=Batterij(soc=35.0, wekelijks_vol_dag=0),
+    begin="2026-09-07 00:05", duur_uren=96, **ZONDER_AUTO,
+)
+batterij_volle_beurt_vast = batterij_volle_beurt_schuift.kopie(
+    naam="batterij-volle-beurt-vast",
+    uitleg="dezelfde vier dagen, maar maandag is de laatste dag van het venster: dan van het net op maandag, zoals tot v0.261.0",
+    batterij=Batterij(soc=35.0, wekelijks_vol_dag=4),
+)
+batterij_volle_beurt_donker = batterij_volle_beurt_schuift.kopie(
+    naam="batterij-volle-beurt-donker",
+    uitleg="vier dagen zonder zon: op de laatste dag gaat hij vol, van het net",
+    zon=Zon(wolken="geen"),
 )
 batterij_paal = Scenario(
     "batterij-paal-laadt",
@@ -1575,6 +1595,7 @@ KWARTIER_30_09 = {
 UREN_25_10 = [0.15] * 16 + [0.15, 0.235, 0.291, 0.26, 0.236, 0.22, 0.194, 0.169]
 UREN_26_10 = [0.179, 0.168, 0.155, 0.15, 0.165, 0.192, 0.324, 0.467, 0.43, 0.371, 0.314, 0.264,
               0.241, 0.273, 0.306, 0.341, 0.375, 0.421, 0.438, 0.411, 0.365, 0.322, 0.285, 0.256]
+# De gekozen dag is donderdag (v0.262.0): dan is deze zondag de laatste dag van het venster, zoals de zondag toen.
 batterij_volle_beurt_zelf = Scenario(
     "batterij-volle-beurt-zelf",
     "dynamisch, de zondag van de volle beurt met een accu die zelf nul doet: eenmaal bovenin blijft hij vol tot de beurt geboekt is, in plaats van elk kwartier om te slaan",
@@ -1582,15 +1603,16 @@ batterij_volle_beurt_zelf = Scenario(
     huis=Huis(profiel={u: 1500.0 for u in range(24)}),
     batterij=Batterij(soc=5.0, capaciteit_kwh=14.5, max_laden_w=3500.0, max_ontladen_w=3500.0, soc_max=100.0,
                       meter=False, rte_opgegeven=0.736, eigen_nul=True, zelf_nul=True, knop_weg=True,
-                      knop_terug_s=14.0, wekelijks_vol_dag=6, **ANKER_SENSOR),
+                      knop_terug_s=14.0, wekelijks_vol_dag=3, **ANKER_SENSOR),
     prijzen=Prijzen(per_dag={"2026-10-25": UREN_25_10, "2026-10-26": UREN_26_10}),
     begin="2026-10-25 09:30:40", duur_uren=12.5, **ZONDER_AUTO,
 )
 # De eigen woning, zondag 22-11-2026 (v0.246.0): de wekelijkse volle beurt met laden uit het net uit. In november
 # geeft het dak een paar procent; de beurt kwam er van 04-10 tot 23-11 niet een keer. Nu mag hij die dag van het net.
+# Ook hier is de gekozen dag donderdag, dus deze zondag de laatste dag van het venster (v0.262.0).
 VOL_ZONDER_NET = dict(soc=5.0, capaciteit_kwh=14.4, max_laden_w=2400.0, max_ontladen_w=2400.0, soc_max=95.0,
                       meter=False, rte_opgegeven=0.82, eigen_nul=True, zelf_nul=True, knop_weg=True,
-                      knop_terug_s=14.0, net_laden=False, wekelijks_vol_dag=6, **ANKER_SENSOR)
+                      knop_terug_s=14.0, net_laden=False, wekelijks_vol_dag=3, **ANKER_SENSOR)
 batterij_volle_beurt_zonder_net = Scenario(
     "batterij-volle-beurt-zonder-net",
     "vast, een grijze zondag in november met de volle beurt en laden uit het net uit: hij laadt die dag van het net, niet in de avondpiek, en is voor middernacht vol",
@@ -1606,7 +1628,8 @@ batterij_volle_beurt_zonder_net_herstart = batterij_volle_beurt_zonder_net.kopie
 )
 batterij_volle_beurt_zonder_net_zaterdag = batterij_volle_beurt_zonder_net.kopie(
     naam="batterij-volle-beurt-zonder-net-zaterdag",
-    uitleg="de zaterdag ervoor: geen beurt, dus niets van het net",
+    uitleg="de zaterdag ervoor, met zondag als gekozen dag: geen beurt, dus niets van het net",
+    batterij=Batterij(**{**VOL_ZONDER_NET, "wekelijks_vol_dag": 6}),
     begin="2026-11-21 00:00:40", duur_uren=23.5,
 )
 batterij_volle_beurt_te_traag = batterij_volle_beurt_zonder_net.kopie(
@@ -1724,7 +1747,8 @@ batterij_rendement_leren = batterij_winter.kopie(
 
 BATTERIJ = [
     batterij_vast_zon, batterij_zonder_terug, batterij_vast_salderen, batterij_winter, batterij_zomer, batterij_handelen, batterij_handelen_krap, batterij_handelen_krap_zonder,
-    batterij_reserve, batterij_negatief, batterij_volle_beurt, batterij_volle_beurt_zelf, batterij_volle_beurt_zonder_net,
+    batterij_reserve, batterij_negatief, batterij_volle_beurt, batterij_volle_beurt_schuift, batterij_volle_beurt_vast,
+    batterij_volle_beurt_donker, batterij_volle_beurt_zelf, batterij_volle_beurt_zonder_net,
     batterij_volle_beurt_zonder_net_herstart, batterij_volle_beurt_zonder_net_zaterdag, batterij_volle_beurt_te_traag, batterij_paal, batterij_paal_stopt, batterij_sprong,
     batterij_meter_weg, batterij_herstart, batterij_anker_sensor, batterij_uurlast,
     batterij_klapperlast, batterij_wisselende_last, batterij_zonder_rendement,

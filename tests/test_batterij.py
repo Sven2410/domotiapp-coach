@@ -154,8 +154,9 @@ controle("het plan komt voor middernacht aan zijn laadgrens", max(eind8) >= 94.0
 b8c = plan_batterij(DAG.replace(hour=2, minute=5), prijzen(VLAKKIG, terug=0.05), Tariff(),
                     verwachting(huis=0.4), anker(soc=50.0))
 controle("zonder die beurt laadt hij hier niet", b8c.stand != NETLADEN, b8c.stand)
-controle("vol_voor: alleen op de gekozen dag",
-         bat.vol_voor(DAG.replace(hour=8), True, DAG.weekday(), None) == MIDDERNACHT
+# Sinds v0.262.0 mag hij tot drie dagen na de gekozen dag (`VOL_RUIMTE`); zie proef 70.
+controle("vol_voor: vanaf de gekozen dag, tot drie dagen erna",
+         bat.vol_voor(DAG.replace(hour=8), True, DAG.weekday(), None) == MIDDERNACHT + bat.VOL_RUIMTE
          and bat.vol_voor(DAG.replace(hour=8), True, (DAG.weekday() + 1) % 7, None) is None)
 controle("vol_voor: niet als hij deze week al vol was",
          bat.vol_voor(DAG.replace(hour=8), True, DAG.weekday(), DAG - dt.timedelta(days=2)) is None)
@@ -2431,6 +2432,47 @@ helpt69 = anker(soc=80.0, auto_boven=40.0)
 helpt69.kan_vasthouden = True
 controle("helpt hij de auto boven de grens van de bewoner, dan blijft dat zo, ook met een laadschema",
          bat.met_paal(bat.Besluit(bat.NUL, reason="nul", rule="nul"), True, helpt69, 20.0).rule == "auto-helpen", "")
+
+print("=== 70. de wekelijkse volle beurt mag drie dagen schuiven (v0.262.0) ===")
+# Uit het kostenverslag van 10-11-2026: de beurt op een vaste dag kostte € 0,52 tot € 0,66 per keer. De eigenaar op
+# 12-11-2026, op "ja, met hoogstens drie dagen": "5. ja."
+D70 = dt.datetime(2026, 11, 16, 8, 0)          # een maandag
+EIND70 = dt.datetime(2026, 11, 20)               # middernacht na donderdag
+controle("de gekozen dag en de drie dagen erna: vol voor middernacht na de derde",
+         all(bat.vol_voor(D70 + dt.timedelta(days=n), True, 0, None) == EIND70 for n in range(4)), "")
+controle("de vierde dag erna: niet meer (volgende week weer)",
+         bat.vol_voor(D70 + dt.timedelta(days=4), True, 0, None) is None, "")
+controle("deze week al vol: niets", bat.vol_voor(D70 + dt.timedelta(days=1), True, 0, D70 - dt.timedelta(days=1)) is None, "")
+# Vorige week laat vol (op donderdag), dan gaat deze week pas zes dagen later open, en blijft het eind donderdag.
+laat70 = dt.datetime(2026, 11, 12, 18, 0)
+controle("vorige week laat vol: open na zes dagen, het eind blijft middernacht na donderdag",
+         bat.vol_voor(D70, True, 0, laat70) is None
+         and bat.vol_voor(D70 + dt.timedelta(days=2, hours=12), True, 0, laat70) == EIND70, "")
+# Nooit langer dan negen dagen: vol op dinsdag de week ervoor, dan uiterlijk middernacht na donderdag van deze week.
+vroeg70 = dt.datetime(2026, 11, 10, 7, 0)
+controle("nooit langer dan zes plus drie dagen na de vorige keer vol",
+         bat.vol_voor(D70, True, 0, vroeg70) == dt.datetime(2026, 11, 20), f"{bat.vol_voor(D70, True, 0, vroeg70)}")
+vroeger70 = dt.datetime(2026, 11, 8, 9, 0)
+controle("is dat al eerder om, dan voor middernacht van vandaag, zoals tot nu toe",
+         bat.vol_voor(D70, True, 0, vroeger70) == dt.datetime(2026, 11, 18), f"{bat.vol_voor(D70, True, 0, vroeger70)}")
+lang70 = dt.datetime(2026, 10, 1)
+controle("al weken niet vol: vandaag nog", bat.vol_voor(D70, True, 0, lang70) == dt.datetime(2026, 11, 17), "")
+# Of het nog lukt, met de avondpieken van elke dag ertussen als die dicht zijn.
+# Laadt hij voor de beurt terwijl de laatste dag morgen is, dan zegt de kaart "uiterlijk morgen", niet "vandaag".
+TWEE70 = [0.22, 0.21, 0.18, 0.19, 0.22] + [0.23] * 19 + [0.24] * 24
+morgen70 = plan_batterij(DAG.replace(hour=2, minute=5), prijzen(TWEE70, terug=0.05), Tariff(), verwachting(huis=0.4),
+                         anker(soc=50.0, vol_voor=MIDDERNACHT + dt.timedelta(days=1)))
+vandaag70 = plan_batterij(DAG.replace(hour=2, minute=5), prijzen(TWEE70, terug=0.05), Tariff(), verwachting(huis=0.4),
+                          anker(soc=50.0, vol_voor=MIDDERNACHT))
+print(f"  {morgen70.stand} {morgen70.rule}: {morgen70.reason}")
+controle("de laatste dag is morgen: 'Uiterlijk morgen', en op de laatste dag zelf 'Vandaag'",
+         morgen70.rule == "volle-beurt" and morgen70.reason.startswith("Uiterlijk morgen")
+         and vandaag70.rule == "volle-beurt" and vandaag70.reason.startswith("Vandaag"), f"{morgen70.reason}")
+# 25,2 kWh tekort op 1 kW is ruim 29 uur. Woensdag 16:00 tot donderdag middernacht is 32 uur, min twee avondpieken 28.
+b70 = anker(soc=10.0, capacity_kwh=30.0, max_charge_w=1000.0, vol_voor=EIND70)
+controle("vol_lukt_nog telt de avondpiek van elke dag tot het eind, niet alleen die van vandaag",
+         bat.vol_lukt_nog(dt.datetime(2026, 11, 18, 16, 0), b70, True) is False
+         and bat.vol_lukt_nog(dt.datetime(2026, 11, 18, 16, 0), b70, False) is True, "")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")
