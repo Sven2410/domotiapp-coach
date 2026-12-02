@@ -21000,6 +21000,24 @@ controle("een antwoord na een herstart: de stand gezet en de vraag weg",
                                             for dom, _s, d in hass293d.services.verstuurd if dom == "notify"),
          f"{hass293d.services.verstuurd}")
 
+print("=== 294. de verwachting van de komende dag, voor de marge per soort dag (v0.260.0) ===")
+_, _, c294 = bouw(huis(), instellingen())
+VANDAAG294 = dt.date(2026, 11, 9)
+c294._zon_kwh = {dt.datetime(2026, 11, 9, u): kwh for u, kwh in ((7, 0.0), (8, 1.0), (12, 4.0), (16, 1.5), (17, 0.0))}
+c294._zon_kwh |= {dt.datetime(2026, 11, 10, u): kwh for u, kwh in ((8, 2.0), (12, 8.0), (16, 3.0))}
+nacht294 = c294._zon_komend(dt.datetime(2026, 11, 9, 5, 30), False)
+dag294 = c294._zon_komend(dt.datetime(2026, 11, 9, 11, 0), True)
+avond294 = c294._zon_komend(dt.datetime(2026, 11, 9, 22, 0), False)
+print(f"  05:30 {nacht294}, 11:00 met zon gemeten {dag294}, 22:00 {avond294}")
+controle("voor zonsopkomst vandaag; met zon gemeten, of 's avonds, morgen",
+         nacht294 == 6.5 and dag294 == 13.0 and avond294 == 13.0, f"{nacht294} {dag294} {avond294}")
+c294._zon_kwh = {}
+controle("zonder verwachting: niets", c294._zon_komend(dt.datetime(2026, 11, 9, 5, 30), False) is None, "")
+bron294 = (BRONMAP / "coach.py").read_text(encoding="utf-8")
+controle("de marge en de voorzichtige zon krijgen de komende dag mee",
+         "zon_marge(rij.get(\"zon_dagen\") or [], *(vergissing or (None, None)), komend)" in bron294
+         and "zon_voorzichtig(rij.get(\"zon_dagen\") or [], komend)" in bron294, "")
+
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
 # van proef 264, na de herstart daar.

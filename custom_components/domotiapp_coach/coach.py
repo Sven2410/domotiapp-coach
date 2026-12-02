@@ -4464,6 +4464,25 @@ class ChargerCoach:
         _LOGGER.info("zon van %s: verwacht %.2f kWh, gemeten %.2f kWh", dag["dag"], dag["verwacht"], dag["gemeten"])
         return [dag["dag"], round(dag["verwacht"], 2), round(dag["gemeten"], 2)]
 
+    def _zon_vandaag_voorbij(self, now: datetime) -> bool:
+        """Of er vandaag geen uur met verwachte zon meer komt (v0.260.0)."""
+        return not any(u + timedelta(hours=1) > now for u, kwh in self._zon_kwh.items()
+                       if u.date() == now.date() and kwh > 0)
+
+    def _zon_komend(self, now: datetime, vandaag_gemeten: bool) -> float | None:
+        """De verwachte zon van de komende dag waarop nog niets gemeten is, in kWh, of None (v0.260.0).
+
+        Vandaag zolang er nog niets van het dak gemeten is, anders morgen: de dag waarvoor hij 's nachts van het net
+        laadt. Dezelfde som als wat `_zon_dag_bijhouden` per dag als verwachting bewaart, de hele dag.
+        """
+        dagen = sorted({u.date() for u, kwh in self._zon_kwh.items() if kwh > 0 and u.date() >= now.date()})
+        for dag in dagen:
+            # Vandaag niet als er al zon gemeten is, of als de zon van vandaag voorbij is.
+            if dag == now.date() and (vandaag_gemeten or self._zon_vandaag_voorbij(now)):
+                continue
+            return round(sum(kwh for u, kwh in self._zon_kwh.items() if u.date() == dag and kwh > 0), 3)
+        return None
+
     async def _async_zon_dag_bewaren(self, settings: dict[str, Any], klaar: list) -> None:
         """Een gemeten dag bij elke batterij, want die rekent ermee (`zon_marge`)."""
         for apparaat in settings.get("devices") or []:
@@ -9504,7 +9523,9 @@ class ChargerCoach:
             rij = self._batterij_rij(settings, device_id)
         gemeten_nu = self._zon_gemeten(now)
         vergissing = zon_vergissing(now, prijzen, tarief, Forecast(solar_kwh=self._zon_kwh), b)
-        marge = zon_marge(rij.get("zon_dagen") or [], *(vergissing or (None, None)))
+        # De dagen met een verwachting als die van de komende dag (v0.260.0, `ZON_SOORT_DEEL`).
+        komend = self._zon_komend(now, gemeten_nu is not None)
+        marge = zon_marge(rij.get("zon_dagen") or [], *(vergissing or (None, None)), komend)
         verwachting = Forecast(
             solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh, estimated=self._zon_geschat,
             solar_factor=gemeten_nu, solar_day=now.date(), solar_prior=marge,
@@ -9521,7 +9542,7 @@ class ChargerCoach:
         besluit = await self.hass.async_add_executor_job(partial(plan, forecast=verwachting))
         # Vóór er vandaag zon gemeten is, en alleen als het laden van het net met een voorzichtige zon wegvalt: dan
         # was de ruil met de zon de reden, en daar wacht hij op (v0.219.0). Zie `ZON_VOORZICHTIG` in batterij.py.
-        voorzichtig = zon_voorzichtig(rij.get("zon_dagen") or []) if gemeten_nu is None else None
+        voorzichtig = zon_voorzichtig(rij.get("zon_dagen") or [], komend) if gemeten_nu is None else None
         if voorzichtig is not None and besluit.stand == NETLADEN and besluit.rule == "netladen":
             ander = await self.hass.async_add_executor_job(partial(plan, forecast=replace(
                 verwachting, solar_prior=voorzichtig)))
@@ -9544,12 +9565,25 @@ class ChargerCoach:
 
         # Zolang hij vandaag nog niets van het dak gemeten heeft, zegt de kaart dat hij met meer
         # zon rekent dan voorspeld, en waarom (v0.193.0).
-        if marge is not None and gemeten_nu is None and besluit.rule not in ("uit", "geen-prijs"):
-            besluit.reason = f"{besluit.reason} " + t(
-                "Hij rekent met {pct}% meer zon dan voorspeld: de voorspelling zat de afgelopen {dagen} "
-                "dagen vaak te laag.",
-                pct=round((marge - 1.0) * 100), dagen=len(zon_verhoudingen(rij.get("zon_dagen") or [])),
-            )
+        # Sinds v0.260.0 ook 's avonds, als de zon van vandaag voorbij is: dan rekent hij voor morgen, en dat is wanneer
+        # hij beslist of hij 's nachts van het net laadt.
+        marge_zin = ""
+        if (marge is not None and (gemeten_nu is None or self._zon_vandaag_voorbij(now))
+                and besluit.rule not in ("uit", "geen-prijs")):
+            soortgenoten = len(zon_verhoudingen(rij.get("zon_dagen") or [], komend))
+            if soortgenoten < len(zon_verhoudingen(rij.get("zon_dagen") or [])):
+                marge_zin = t(
+                    "Hij rekent met {pct}% meer zon dan voorspeld: op de {dagen} dagen met een verwachting als deze "
+                    "zat de voorspelling vaak te laag.",
+                    pct=round((marge - 1.0) * 100), dagen=soortgenoten,
+                )
+            else:
+                marge_zin = t(
+                    "Hij rekent met {pct}% meer zon dan voorspeld: de voorspelling zat de afgelopen {dagen} "
+                    "dagen vaak te laag.",
+                    pct=round((marge - 1.0) * 100), dagen=soortgenoten,
+                )
+            besluit.reason = f"{besluit.reason} {marge_zin}"
 
         vakantie = self._vakantie(device)
         if vakantie is not None:
@@ -9732,6 +9766,9 @@ class ChargerCoach:
                 besluit, sessie.get("growatt_geschreven") if stuurt else wil_nu, now, b,
                 balans_kwh(now, verwachting, b, besluit.auto_weg), wil=wil_nu,
             )
+            # De zin over de marge hoort er ook bij een Growatt bij (v0.260.0): daar viel hij tot nu toe weg.
+            if marge_zin and marge_zin not in besluit.reason:
+                besluit.reason = f"{besluit.reason} {marge_zin}".strip()
 
         # Het hele plan, voor de vooruitblik op het overzicht (v0.133.0): de
         # toestand neemt er 48 blokken van, met kwartierprijzen maar twaalf uur.

@@ -2162,6 +2162,20 @@ growatt_zon_onzeker = growatt_zon_onzeker_zonder.kopie(
     uitleg="hetzelfde, met acht dagen waarop het dak 0,79 tot 2,33 keer de verwachting gaf: minder van het net",
     batterij_stand={**growatt_ochtend.batterij_stand, "zon_dagen": ZON_DAGEN_KLANT},
 )
+# Een marge per soort dag (v0.260.0). Een klantwoning in november 2026: op bewolkt voorspelde dagen gaf het dak vaak twee
+# keer de verwachting, op helder voorspelde minder. Hier zes bewolkte dagen (5 kWh verwacht, het dak gaf 2,0 tot 2,6
+# keer zoveel) en twaalf heldere (20 kWh verwacht, 0,75 tot 0,95 keer). Morgen is bewolkt voorspeld (5,2 kWh) en helder.
+ZON_DAGEN_SOORT = [
+    [f"2026-11-{1 + i:02d}", v, round(v * r, 2)]
+    for i, (v, r) in enumerate([(5.0, 2.3), (20.0, 0.8), (20.0, 0.9), (5.5, 2.0), (21.0, 0.85), (19.0, 0.75),
+                                (4.8, 2.6), (20.0, 0.95), (22.0, 0.8), (5.2, 2.2), (20.5, 0.9), (19.5, 0.85),
+                                (5.0, 2.4), (21.0, 0.8), (20.0, 0.9), (4.9, 2.1), (20.0, 0.85), (21.5, 0.8)])
+]
+growatt_zon_soort = growatt_zon_onzeker_zonder.kopie(
+    naam="growatt-zon-soort",
+    uitleg="hetzelfde, met zes bewolkt voorspelde dagen die twee keer zoveel gaven en twaalf heldere die minder gaven",
+    batterij_stand={**growatt_ochtend.batterij_stand, "zon_dagen": ZON_DAGEN_SOORT},
+)
 growatt_zon_te_hoog = growatt_zon_onzeker_zonder.kopie(
     naam="growatt-zon-te-hoog",
     uitleg="hetzelfde, met acht dagen waarop de verwachting te hoog zat: hij laadt niet minder dan zonder",
@@ -2439,7 +2453,7 @@ ALLE = [
     planning_auto_eerst, planning_accu_eerst,
     *HERSTART,
     growatt_bihorario, growatt_zon, growatt_vreemd, growatt_opstart, growatt_opstart_nooit, growatt_eigen_zon, growatt_schaduw, growatt_vasthouden,
-    growatt_zon_onzeker_zonder, growatt_zon_onzeker, growatt_zon_te_hoog,
+    growatt_zon_onzeker_zonder, growatt_zon_onzeker, growatt_zon_te_hoog, growatt_zon_soort,
     growatt_ochtend, growatt_ochtend_zonder_grens, growatt_herstart, growatt_weigert, growatt_terug_100,
     batterij_volgt_niet, batterij_volgt_niet_zelf, batterij_volgt_even_niet,
     growatt_levert_niets, growatt_levert, growatt_neemt_niets, growatt_vloer_omhoog, growatt_vloer_van_nul, growatt_vloer_wegzakken, growatt_vloer_wegzakken_herstart,

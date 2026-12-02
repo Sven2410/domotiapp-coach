@@ -3023,3 +3023,40 @@ herstart nog zo; terug op de eigen stand; Terug naar het plan met Custom Mode no
 stand niet aankomt; zonder gebruiker de oude weg; loslaten met en zonder gebruiker). Het harnas kent nu `context` op een toestand. In het virtuele huis de
 gebeurtenis `bewoner_modus` en de scenario's `batterij-handkeuze` en `-herstart`. Niet in het echt beproefd.
 
+## Een marge per soort dag (v0.260.0)
+
+Uit het kostenverslag van 10-11-2026 (de eigenaar op 12-11-2026: "2. Ja."). In een
+klantwoning met een Growatt, bi-horário en € 0 voor teruglevering zat de zonverwachting twee kanten op fout:
+
+| verwacht | gaf het dak |
+|---|---|
+| bewolkt, ~10 kWh | vaak 2,2 tot 2,5 keer zoveel (03-11 16,6 tegen 36,0; 09-11 10,5 tegen 26,5), soms minder (11-11 10,0 tegen 4,5) |
+| helder, ~48 kWh | ~20% minder (02-11 48,5 tegen 38,6; 04-11 49,4 tegen 39,8) |
+
+`zon_marge` (v0.194.0) nam één kwantiel over alle bewaarde dagen. Op een bewolkte voorspelling was dat te weinig: op
+09-11 laadde de coach van 05:30 tot 08:00 naar 100%, en ging er 8,84 kWh zon voor niets het net op.
+
+Nu kijkt hij naar de dagen met een verwachting als die van de komende dag (`zon_verhoudingen` met `verwacht`): de
+dichtstbijzijnde op een logaritmische schaal, de helft van de bruikbare dagen (`ZON_SOORT_DEEL`) en minstens
+`ZON_DAGEN_MIN`. Geen grens tussen bewolkt en helder: die zou per dak en per seizoen anders moeten. De komende dag is
+vandaag zolang er nog niets van het dak gemeten is, en anders morgen (`_zon_komend`). Dezelfde keuze geldt voor de
+voorzichtige zon van v0.219.0 (`zon_voorzichtig`): op een helder voorspelde dag rekent hij met de heldere dagen.
+
+Nagerekend met de 30 bewaarde dagen van die woning (02-11 tot 01-12), elke dag met de dagen ervoor, als de vergissing
+van de krantenjongen (te veel zon aangenomen: de kWh die er niet is; te weinig: de kWh die voor niets van het net kwam;
+hooguit een volle accu): met alle dagen samen € 18,05, met de helft als soortgenoten € 14,50, met de zeven
+dichtstbijzijnde € 15,31, zonder marge € 30,02 (rendement 0,81). Een ruwe maat, geen rekening: hij zegt welke keuze
+beter is, niet hoeveel het oplevert.
+
+**De zin op de kaart** zegt nu ook op welke dagen hij het baseert ("op de 9 dagen met een verwachting als deze"), en
+staat er sinds deze versie ook 's avonds, als de zon van vandaag voorbij is: dan beslist hij over de nacht. Bij een
+Growatt viel hij tot nu toe altijd weg, want daar komt de reden uit het laadschema (`growatt_besluit`); nu staat hij
+erachter.
+
+In het virtuele huis `growatt-zon-soort`: zes bewolkt voorspelde dagen die twee keer zoveel gaven en twaalf heldere die
+minder gaven, en morgen bewolkt voorspeld en helder. Met v0.259.0 laadde hij 's nachts 3,58 kWh van het net (€ 1,235),
+nu 3,09 kWh (€ 1,082). Proef 68 in test_batterij.py en 294 in test_coach.py.
+
+Wat er van de werkbon nog ligt: (c) elke dag de eigen nacht nakijken en een cijfer op de kaart, en (b) het huis in
+dezelfde som (de fout van zon min huis). Niet in het echt beproefd.
+

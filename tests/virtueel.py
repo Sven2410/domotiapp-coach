@@ -1515,6 +1515,8 @@ class Verloop:
     # die alles vooraf wist, per kwartier; zie `bat_optimizer`.
     bat_optimizer: float | None = None
     bat_stand: dict = field(default_factory=dict)
+    # De reden op de kaart van de batterij, bij elke wijziging (tijd, reden); v0.260.0.
+    bat_redenen: list = field(default_factory=list)
     # De vloer van een Growatt zoals de coach hem bewaarde, bij elke wijziging (tijd, vloer); v0.255.0.
     bat_vloeren: list = field(default_factory=list)
     # Een Growatt (v0.150.0): elke schrijfactie (tijd, mains, vermogen, stop, vakken), en
@@ -3173,6 +3175,9 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 zonder = netto - wereld.bat_w
                 stand = (coach.state.get("batterij") or {}).get("mode", "")
                 verloop.bat_verloop.append((nu, netto, wereld.bat_w, wereld.batterij.soc, stand))
+                reden_b = (coach.state.get("batterij") or {}).get("reason", "")
+                if not verloop.bat_redenen or verloop.bat_redenen[-1][1] != reden_b:
+                    verloop.bat_redenen.append((nu, reden_b))
                 if wereld.batterij.growatt:
                     vloer = next((r.get("growatt_vloer") for r in inst.get("battery_state") or []
                                   if isinstance(r, dict) and r.get("device") == "batterij"), None)
