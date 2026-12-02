@@ -20789,6 +20789,155 @@ controle("een Alfen zonder kabel: de paal zegt los, en geen melding over een her
          coach291._echt_los.get("dev-alfen") is True and not alfen291 and "dev-alfen" not in coach291._herstart_melden,
          f"{coach291._echt_los} {alfen291}")
 
+print("=== 292. een bedrijfsmodus die de bewoner zelf koos: laten staan, en zeggen (v0.258.0) ===")
+# De eigenaar op 29-11-2026: hij zette de Anker in Home Assistant zelf op Third Party Control en daarna op Custom Mode.
+# Hij wil dat de coach "een handkeuze laat staan en meldt als hij loslaat of terugneemt".
+NU292 = dt.datetime(2026, 11, 29, 19, 40)
+HAND292 = {"user_id": "u-bewoner", "id": "ctx-hand-1"}
+
+
+def bouw292(batterij=BATTERIJ106, modus="self_consumption"):
+    hass, store, coach = bouw(huis75(modus=modus), instellingen(devices=[LAADPAAL, batterij]))
+    anker = Anker112(hass)
+    hass.services = anker
+    anker.knop()
+    asyncio.run(coach._async_geheugen_laden())
+    return hass, store, coach, anker
+
+
+def ronde292(hass, coach, anker, minuten):
+    klok112.utcnow = lambda: NU292 + dt.timedelta(minutes=minuten)
+    try:
+        b = asyncio.run(ronde75(hass, coach, NU292 + dt.timedelta(minutes=minuten)))
+        asyncio.run(coach._async_regel_tik())
+        asyncio.run(hass.afmaken())
+        volg75(hass)
+        anker.knop()
+        return b
+    finally:
+        klok112.utcnow = echte_klok112
+
+
+def meldingen292(hass):
+    return [(m["message"], m.get("kind")) for m in asyncio.run(hass.data["domotiapp_coach"]["meldingen"].async_list())]
+
+
+hass292, store292, coach292, anker292 = bouw292()
+for m in (0, 1, 2):
+    ronde292(hass292, coach292, anker292, m)
+controle("eerst doet hij het zelf, en de coach stuurt", coach292._batterij["dev-batterij"].get("stuurt") is True, "")
+hass292.services.verstuurd.clear()
+hass292.states.zet("select.batterij_modus", {"state": "custom_mode", "context": HAND292})
+anker292.knop()
+hand292 = ronde292(hass292, coach292, anker292, 3)
+eerst292 = [m for m, _k in meldingen292(hass292) if "zelf op custom_mode" in m]
+print(f"  de bewoner koos custom_mode: hand {hand292.get('hand')}, applied {hand292.get('applied')}, {eerst292}")
+controle("de bewoner zet hem zelf om: de coach laat hem staan, zegt het één keer, en schrijft niets",
+         hand292.get("hand") == "custom_mode" and hand292.get("applied") is False and len(eerst292) == 1
+         and zet75(hass292) == ([], [], []), f"{hand292.get('hand')} {eerst292} {zet75(hass292)}")
+controle("geen kritieke melding: het is een keuze, geen storing",
+         not [m for m, k in meldingen292(hass292) if k == "kritiek" or "Iets anders stuurt" in m], f"{meldingen292(hass292)}")
+for m in range(4, 64, 5):
+    ronde292(hass292, coach292, anker292, m)
+uur292 = coach292.state["dev-batterij"]
+controle("een uur later: nog steeds zijn keuze, niets geschreven, geen tweede melding",
+         uur292.get("hand") == "custom_mode" and zet75(hass292) == ([], [], [])
+         and len([m for m, _k in meldingen292(hass292) if m.startswith("Je zette")]) == 1, f"{zet75(hass292)}")
+# Een herstart halverwege: de keuze staat in de opslag. Na de herstart herstelt Home Assistant de toestand van de select
+# met een nieuwe context, zonder gebruiker. De klok van de proef loopt mee, anders is de opslag van 29-11 ouder dan
+# `GEHEUGEN_MAX_UREN`.
+klok112.utcnow = lambda: NU292 + dt.timedelta(minutes=64)
+try:
+    coach292._batterij_onthouden("dev-batterij")
+    hass292.states.zet("select.batterij_modus", "custom_mode")
+    coach292 = herstart213(hass292)
+    asyncio.run(coach292._async_geheugen_laden())
+finally:
+    klok112.utcnow = echte_klok112
+for m in range(65, 125, 5):
+    na292 = ronde292(hass292, coach292, anker292, m)
+print(f"  na de herstart: hand {na292.get('hand')}, applied {na292.get('applied')}, geschreven {zet75(hass292)}")
+controle("na een herstart: nog steeds zijn keuze, niets geschreven, geen melding over iets anders dat stuurt",
+         na292.get("hand") == "custom_mode" and zet75(hass292) == ([], [], [])
+         and not [m for m, _k in meldingen292(hass292) if "Iets anders stuurt" in m], f"{zet75(hass292)}")
+# Hij zet hem terug op de eigen stand: de coach stuurt weer, en zegt het.
+hass292.states.zet("select.batterij_modus", {"state": "self_consumption", "context": {"user_id": "u-bewoner", "id": "ctx-2"}})
+anker292.knop()
+terug292 = ronde292(hass292, coach292, anker292, 126)
+ronde292(hass292, coach292, anker292, 127)
+weer292 = [m for m, _k in meldingen292(hass292) if m.startswith("De coach stuurt") and m.endswith("weer.")]
+print(f"  terug: hand {terug292.get('hand')}, stuurt {coach292._batterij['dev-batterij'].get('stuurt')}, {weer292}")
+controle("terug op de eigen stand: de coach stuurt weer en zegt het",
+         terug292.get("hand") is None and coach292._batterij["dev-batterij"].get("stuurt") is True and len(weer292) == 1,
+         f"{terug292.get('hand')} {weer292}")
+
+# Terug naar het plan: ook met Custom Mode nog op de select neemt de coach hem weer over.
+hass292b, _, coach292b, anker292b = bouw292()
+for m in (0, 1, 2):
+    ronde292(hass292b, coach292b, anker292b, m)
+hass292b.states.zet("select.batterij_modus", {"state": "custom_mode", "context": HAND292})
+anker292b.knop()
+ronde292(hass292b, coach292b, anker292b, 3)
+hass292b.services.verstuurd.clear()
+coach292b.async_hand_los("dev-batterij")
+plan292 = ronde292(hass292b, coach292b, anker292b, 4)
+geschreven292 = zet75(hass292b)
+for m in (5, 6):
+    plan292 = ronde292(hass292b, coach292b, anker292b, m)
+print(f"  terug naar het plan: hand {plan292.get('hand')}, geschreven {geschreven292}, foreign {plan292.get('foreign')}")
+controle("Terug naar het plan: de coach neemt hem weer over, ook met Custom Mode nog op de select",
+         plan292.get("hand") is None and coach292b._batterij["dev-batterij"].get("stuurt") is True
+         and geschreven292[0] == ["self_consumption"] and not plan292.get("foreign"), f"{plan292.get('hand')} {geschreven292}")
+# Komt de eigen stand na Terug naar het plan niet aan (de select blijft op Custom Mode, van de bewoner), dan is dat
+# geen nieuwe keuze: geen tweede melding. (Blijft hij terugkomen terwijl de select bereikbaar is, dan is dat na twee
+# ronden een andere sturing, zoals sinds v0.199.0.)
+hass292e, _, coach292e, anker292e = bouw292()
+for m in (0, 1, 2):
+    ronde292(hass292e, coach292e, anker292e, m)
+hass292e.states.zet("select.batterij_modus", {"state": "custom_mode", "context": HAND292})
+anker292e.knop()
+ronde292(hass292e, coach292e, anker292e, 3)
+coach292e.async_hand_los("dev-batterij")
+opnieuw292 = []
+for m in (4, 5, 6):
+    ronde292(hass292e, coach292e, anker292e, m)
+    opnieuw292 += zet75(hass292e)[0]
+    hass292e.states.zet("select.batterij_modus", {"state": "custom_mode", "context": HAND292})
+    anker292e.knop()
+twee292 = [m for m, _k in meldingen292(hass292e) if m.startswith("Je zette")]
+print(f"  Terug naar het plan, de stand komt niet aan: {len(twee292)} keer 'Je zette', geschreven {opnieuw292}")
+controle("na Terug naar het plan telt de oude keuze niet opnieuw als keuze, ook als de stand niet aankomt",
+         len(twee292) == 1 and opnieuw292[:1] == ["self_consumption"], f"{twee292} {opnieuw292}")
+controle("en de knop Terug naar het plan doet dat", "coach.async_hand_los(self._device_id)" in
+         (BRONMAP / "button.py").read_text(encoding="utf-8"))
+
+# Zonder gebruiker (evcc, een automatisering) blijft het een andere sturing, zoals altijd.
+hass292c, _, coach292c, anker292c = bouw292()
+for m in (0, 1, 2):
+    ronde292(hass292c, coach292c, anker292c, m)
+for m in (3, 4, 5, 6):
+    hass292c.states.zet("select.batterij_modus", "custom_mode")
+    anker292c.knop()
+    vreemd292 = ronde292(hass292c, coach292c, anker292c, m)
+controle("zonder gebruiker: geen handkeuze, maar na twee ronden 'iets anders stuurt'",
+         vreemd292.get("hand") is None and vreemd292.get("foreign") is True
+         and any("Iets anders stuurt" in m for m, _k in meldingen292(hass292c)), f"{meldingen292(hass292c)}")
+
+# Mag sturen gaat uit vlak nadat de bewoner de modus zelf koos: het loslaten schrijft er niet overheen (29-11, 19:48:46).
+for gebruiker, verwacht in ((HAND292, []), ({}, ["self_consumption"])):
+    hass292d, store292d, coach292d, anker292d = bouw292(batterij=BATTERIJ, modus="third_party_control")
+    for m in (0, 1):
+        ronde292(hass292d, coach292d, anker292d, m)
+    hass292d.states.zet("select.batterij_modus", {"state": "custom_mode", "context": gebruiker})
+    anker292d.knop()
+    hass292d.services.verstuurd.clear()
+    inst292d = store292d.instellingen
+    inst292d["devices"] = [dict(d, controllable=False) if d.get("id") == "dev-batterij" else d for d in inst292d["devices"]]
+    asyncio.run(ronde75(hass292d, coach292d, NU292 + dt.timedelta(minutes=2)))
+    controle(f"loslaten met de modus {'door de bewoner' if gebruiker else 'zonder gebruiker'} gezet: "
+             f"{'niets geschreven' if not verwacht else 'zijn eigen stand terug'}",
+             zet75(hass292d)[0] == verwacht, f"{zet75(hass292d)}")
+
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
 # van proef 264, na de herstart daar.

@@ -1458,6 +1458,20 @@ batterij_zelf_nul = batterij_paal.kopie(
     uitleg="vast contract, de accu doet zelf nul op de meter; de bus laadt na 20:00: dan neemt de coach het over, daarna weer zelf",
     batterij=Batterij(soc=80.0, eigen_nul=True, zelf_nul=True),
 )
+# De eigenaar op 29-11-2026 (v0.258.0): hij zet de Anker in Home Assistant zelf op Custom Mode. De coach laat die keuze
+# staan, zegt het één keer, en stuurt weer als de bewoner hem terugzet.
+batterij_handkeuze = batterij_zelf_nul.kopie(
+    naam="batterij-handkeuze",
+    uitleg="de accu doet zelf nul; om 19:48 zet de bewoner hem zelf op Custom Mode, om 21:30 weer terug",
+    duur_uren=5, **ZONDER_AUTO,
+    gebeurtenissen=[("19:48", "bewoner_modus", "custom_mode"), ("21:30", "bewoner_modus", "self_consumption")],
+)
+batterij_handkeuze_herstart = batterij_handkeuze.kopie(
+    naam="batterij-handkeuze-herstart",
+    uitleg="hetzelfde, met een herstart om 20:30, midden in de keuze van de bewoner",
+    gebeurtenissen=[("19:48", "bewoner_modus", "custom_mode"), ("20:30", "herstart", None),
+                    ("21:30", "bewoner_modus", "self_consumption")],
+)
 # De Anker van de eigenaar (28-09-2026): in zijn eigen stand is de stuurknop weg,
 # dus de 0 W van vóór het overnemen kwam nooit aan. In het register staat nog de
 # laatste opdracht van de sturing die er daarvoor was: 2500 W ontladen (v0.100.2).
@@ -1707,7 +1721,7 @@ BATTERIJ = [
     batterij_volle_beurt_zonder_net_herstart, batterij_volle_beurt_zonder_net_zaterdag, batterij_volle_beurt_te_traag, batterij_paal, batterij_paal_stopt, batterij_sprong,
     batterij_meter_weg, batterij_herstart, batterij_anker_sensor, batterij_uurlast,
     batterij_klapperlast, batterij_wisselende_last, batterij_zonder_rendement,
-    batterij_zelf_nul, batterij_zelf_knop_weg, batterij_zelf_knop_traag, batterij_knop_traag_start,
+    batterij_zelf_nul, batterij_handkeuze, batterij_handkeuze_herstart, batterij_zelf_knop_weg, batterij_zelf_knop_traag, batterij_knop_traag_start,
     batterij_dynamisch_zelf, batterij_netladen_onder, batterij_netladen_uit,
     batterij_dynamisch_zon_zelf, batterij_zelf_wisselend,
     batterij_kwartier_zelf, batterij_kwartier_voorloper, batterij_rendement_leren,

@@ -1085,6 +1085,10 @@ class Batterij:
             self.vermogen_w = klaar[-1]
             self.wachtrij = [(t, w) for t, w in self.wachtrij if t > nu]
         w = max(-self.max_ontladen_w, min(self.max_laden_w, self.vermogen_w))
+        if self.modus not in ("self_consumption", "third_party_control"):
+            # Een stand die de bewoner zelf koos (v0.258.0), zoals Custom Mode van de Anker zonder schema: niets. Bij de
+            # eigenaar op 29-11-2026 gaf de Anker daarin 26 minuten 0 W, op 75%.
+            w = 0.0
         if (w > 0 and self.soc >= self.soc_max) or (w < 0 and self.soc <= self.soc_min):
             w = 0.0
         if self.eigenwijs and self.eigenwijs[0] <= nu.strftime("%H:%M") < self.eigenwijs[1] and self.soc < 100.0:
@@ -1990,6 +1994,8 @@ class Wereld:
         self.paal = dataclasses.replace(s.paal, ontvangen=[])
         self.prijzen = dataclasses.replace(s.prijzen)
         self.nu = dt.datetime.fromisoformat(s.begin)
+        # Wie de bedrijfsmodus van de batterij het laatst zette, als dat een bewoner was (v0.258.0).
+        self.modus_door: dict | None = None
         # De locatie en de kabel van de gekozen auto (v0.208.0): sinds wanneer ze zo staan.
         self.plek_weg = False
         self.plek_sinds: dt.datetime | None = None
@@ -2244,7 +2250,8 @@ class Wereld:
             z(E["bat_laag"], w(f"{bat.soc_min:.0f}", "%"))
             z(E["bat_in"], w(f"{bat.teller_in:.3f}", "kWh"))
             z(E["bat_uit"], w(f"{bat.teller_uit:.3f}", "kWh"))
-            z(E["bat_modus"], bat.modus)
+            # Met wie hem zette (v0.258.0): een bewoner in Home Assistant, of niemand (de coach, een integratie).
+            z(E["bat_modus"], {"state": bat.modus, "context": self.modus_door} if self.modus_door else bat.modus)
             self.bat_knoppen(hass)
         if self.s.groep_amps is not None:
             # De meter van de groep: de paal op zijn fasen, en de rest van de
@@ -2517,6 +2524,11 @@ class Wereld:
                 self.auto.soc = float(arg)
                 self.auto.klaar = False
             return f"een gastauto aan de paal op {self.auto.soc:.0f}%"
+        if actie == "bewoner_modus":
+            # De bewoner zet de bedrijfsmodus van de batterij zelf om, in Home Assistant (v0.258.0).
+            self.batterij.zet_modus(str(arg), self.nu)
+            self.modus_door = {"user_id": "u-bewoner", "id": f"ctx-{self.nu:%H%M%S}"}
+            return f"de bewoner zet de batterij zelf op {arg}"
         if actie == "stekker_eruit":
             # De bewoner trekt de stekker eruit: eerst stopt de auto de sessie, `arg` seconden later is de kabel los.
             self.paal.sessie_gestopt = True
@@ -2777,6 +2789,7 @@ class Diensten:
             self.hass.states.zet(E["bat_richting"], {"state": data.get("option"),
                                                      "attributes": {"options": ["charge", "discharge"]}})
         elif data.get("entity_id") == E["bat_modus"] and dienst == "select_option":
+            self.wereld.modus_door = None
             self.wereld.batterij.zet_modus(data.get("option"), self.wereld.nu)
             self.verloop.bat_modi.append((self.wereld.nu, data.get("option")))
             self.hass.states.zet(E["bat_modus"], data.get("option"))
@@ -3066,6 +3079,8 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                     # onverwachte herstarten."
                     coach = nieuwe_coach()
                     klokken.clear()
+                    # Home Assistant herstelt de toestanden met een nieuwe context, zonder gebruiker.
+                    wereld.modus_door = None
                     laatste_ronde = None
                     tekst = "Home Assistant herstart: de coach begint met een leeg geheugen"
                     if s.paal_cache_min and wereld.paal.uit:

@@ -97,3 +97,5 @@ class BatterijKnop(AccuBediening, CoachEntiteit, ButtonEntity):
         else:
             coach.async_boost(self._device_id, False)
             coach.async_drain(self._device_id, None)
+            # En een modus die de bewoner zelf koos telt niet meer (v0.258.0).
+            coach.async_hand_los(self._device_id)

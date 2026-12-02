@@ -2977,3 +2977,49 @@ keus voor de eigenaar; tot dan zit batterij-zaagtand-zelf € 0,84 boven de opti
 grens in test_virtueel.py.
 
 Proef 67 in test_batterij.py.
+
+## Een bedrijfsmodus die de bewoner zelf kiest: laten staan, en zeggen (v0.258.0)
+
+De eigenaar op 29-11-2026, thuis, met de Anker op nul op de meter (75%):
+
+| tijd | modus van de Anker | wie |
+|---|---|---|
+| 19:48:18 | `third_party_control` | de eigenaar, in Home Assistant |
+| 19:48:46 | `self_consumption` | de coach |
+| 19:49:36 | `custom_mode` | de eigenaar |
+| 20:15:46 | `self_consumption` | de coach |
+
+Tussen 19:48 en 20:15 stond de batterij niet in de stand van de coach, en leverde ze 0 W terwijl het huis ~1 kW van het
+net haalde. Wat de coach deed, staat in de stand die hij om de vijf minuten liet zien: om 19:44:53 met de batterij erin,
+om 19:49:54 zonder. Dat gebeurt alleen als de batterij niet meer bij de batterijen hoort die hij stuurt: "mag sturen"
+ging uit. Het loslaten (`_async_batterij_loslaten`) zet de batterij dan terug op zijn eigen stand, en dat was de
+`self_consumption` van 19:48:46, over de keuze van de eigenaar van 28 s eerder heen. Om 20:15:46 stond "mag sturen"
+weer aan, en nam de coach hem over. De coach zet "mag sturen" nooit zelf uit.
+
+De eigenaar wil dat de coach "een handkeuze laat staan en meldt als hij loslaat of terugneemt". Home Assistant zegt bij
+elke toestand wie hem zette (`context.user_id`); de coach schrijft zelf zonder gebruiker (`_door_wie`). Nu:
+
+- **Zet een mens de modus om naar iets anders dan de coach wil**, dan is dat een keuze, geen modus die niet aankwam
+  (v0.199.0) en geen andere sturing (`VREEMD_RONDEN`). De coach laat hem meteen staan, schrijft niets, en zegt het één
+  keer (geen kritiek): "Je zette Batterij zelf op custom_mode. De coach stuurt hem niet tot je hem terugzet, of op Terug
+  naar het plan drukt." De batterij blijft in de stand, met `hand` en een besluit "zou op ... staan, maar je zette hem
+  zelf op ...".
+- **Terug** is: de bewoner zet de modus op een van de twee van de coach (zijn eigen stand of de externe), of hij drukt
+  op Terug naar het plan (de knop van de kaart, `async_hand_los`). Dan zegt de coach "De coach stuurt Batterij weer."
+  en neemt hij hem over. Wat er na Terug naar het plan nog op de select staat, telt niet meer als keuze
+  (`hand_genegeerd`, het id van die context). Niet vanzelf na een tijd: dat is aan de bewoner.
+- **Het overleeft een herstart** (`hand` in `_BATTERIJ_MOMENTEN`, `hand_modus` en `hand_genegeerd` ernaast). Na een
+  herstart herstelt Home Assistant de toestand zonder gebruiker; zonder dit telde Custom Mode dan als een andere
+  sturing, met een kritieke melding.
+- **Loslaten schrijft niet over een modus die een mens zette**, ook niet als "mag sturen" uitgaat: precies wat er om
+  19:48:46 misging.
+- Zonder gebruiker (evcc, een automatisering, de app van de fabrikant buiten Home Assistant om) blijft het zoals het
+  was: twee ronden, dan "iets anders stuurt".
+
+Of de coach ook iets moet zeggen als "mag sturen" uit of aan gaat, ligt bij de eigenaar (de afvinklijst, 02-12-2026).
+
+Proeven: 292 in test_coach.py (Custom Mode met een gebruiker: één melding, niets geschreven, een uur later en na een
+herstart nog zo; terug op de eigen stand; Terug naar het plan met Custom Mode nog op de select, ook als zijn eigen
+stand niet aankomt; zonder gebruiker de oude weg; loslaten met en zonder gebruiker). Het harnas kent nu `context` op een toestand. In het virtuele huis de
+gebeurtenis `bewoner_modus` en de scenario's `batterij-handkeuze` en `-herstart`. Niet in het echt beproefd.
+

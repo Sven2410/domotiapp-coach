@@ -2949,6 +2949,16 @@ if (vl := v("snelladen-stekker-eruit")):
     print(f"  snelladen-stekker-eruit: {stekker_se}")
     controle("snelladen-stekker-eruit: geen melding over een herstart, wel dat hij afgekoppeld is",
              not meldingen(vl, "opnieuw gestart") and len(meldingen(vl, "afgekoppeld")) == 1, f"{stekker_se}")
+for naam_hk in ("batterij-handkeuze", "batterij-handkeuze-herstart"):
+    if (vl := v(naam_hk)):
+        # De bewoner zet de Anker zelf op Custom Mode (v0.258.0): laten staan, één keer zeggen, en weer als hij terugzet.
+        zelf_hk = meldingen(vl, "zelf op custom_mode")
+        weer_hk = meldingen(vl, "stuurt Thuisbatterij weer")
+        tussen_hk = [(t, m) for t, m in vl.bat_modi if t.strftime("%H:%M") >= "19:48" and t.strftime("%H:%M") < "21:30"]
+        print(f"  {naam_hk}: {len(zelf_hk)} keer 'zelf op', {len(weer_hk)} keer 'weer', geschreven ertussen {tussen_hk}")
+        controle(f"{naam_hk}: de keuze van de bewoner blijft staan, één melding, en hij zegt het als hij weer stuurt",
+                 len(zelf_hk) == 1 and len(weer_hk) == 1 and not tussen_hk
+                 and not meldingen(vl, "Iets anders stuurt"), f"{[m[:60] for _t, m in vl.meldingen]} {tussen_hk}")
 if (vl := v("auto-neemt-minder")):
     limieten = [(t, d.get("current")) for t, dienst, d in vl.opdrachten if dienst == "set_charger_dynamic_limit"]
     print(f"  neemt minder: limieten {[(f'{t:%H:%M:%S}', a) for t, a in limieten]}")

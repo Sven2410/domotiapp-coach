@@ -1306,6 +1306,23 @@ def _uit_geheugen(tekst: Any) -> datetime | None:
         return None
 
 
+def _door_wie(staat: Any) -> str | None:
+    """De gebruiker van Home Assistant die deze toestand zette, of None (een integratie, de coach, een automatisering).
+
+    De coach schrijft zelf zonder gebruiker, dus wat hij zelf zette telt hier nooit (v0.258.0).
+    """
+    context = getattr(staat, "context", None)
+    wie = getattr(context, "user_id", None)
+    return wie if isinstance(wie, str) and wie else None
+
+
+def _context_id(staat: Any) -> str | None:
+    """Het id van de context van deze toestand: dezelfde wijziging, ook na een herstart van de coach."""
+    context = getattr(staat, "context", None)
+    i = getattr(context, "id", None)
+    return i if isinstance(i, str) and i else None
+
+
 def _regelklok(moment: datetime | None = None) -> datetime:
     """De klok van de regelaar van de thuisbatterij: UTC, zonder tijdzone erbij (v0.139.1).
 
@@ -9452,6 +9469,9 @@ class ChargerCoach:
             # Een Growatt heeft geen stuurgetal: het schema is de opdracht, en het vinkje
             # zegt of de coach dat mag schrijven (v0.150.0).
             stuurt = mag and level not in (LEVEL_READ, LEVEL_ADVISE) and bool(device.get("controllable"))
+        # Een bedrijfsmodus die de bewoner zelf koos (v0.258.0, `_async_hand`): de coach stuurt niet tot hij hem terugzet.
+        if sessie.get("hand") is not None and not schema and await self._async_hand(now, device, sessie, naam):
+            stuurt = False
 
         # De wekelijkse volle beurt gaat tot honderd procent, want daar is hij
         # voor: het balanceren van de cellen. De laadgrens van de batterij is
@@ -9772,7 +9792,10 @@ class ChargerCoach:
         if self._besluit_genoteerd.get(device_id) != kern:
             self._besluit_genoteerd[device_id] = kern
             kop = t(STAND_NAMEN.get(besluit.stand, besluit.stand)).lower()
-            if not stuurt:
+            if not stuurt and sessie.get("hand") is not None:
+                kop = t("zou op {stand} staan, maar je zette hem zelf op {modus}", stand=kop,
+                        modus=sessie.get("hand_modus") or "")
+            elif not stuurt:
                 kop = t("zou op {stand} staan, maar de coach stuurt nu niet", stand=kop)
             await self._async_noteer(f"{naam}: {kop}. {besluit.reason}".strip(), now, {
                 "device": device_id, "mode": besluit.stand, "rule": besluit.rule, "applied": stuurt,
@@ -9808,7 +9831,29 @@ class ChargerCoach:
             # telde dat als een andere sturing: een kritieke melding om kwart voor vier en een uur niet gestuurd.
             # Kwam de modus niet aan, dan schrijft hij hem opnieuw; pas als hij na `VREEMD_RONDEN` keer
             # opnieuw schrijven nog niet blijft staan, telt het.
-            if bool(wil) and staat is not None and staat.state == wil:
+            # Zette een mens hem om, in Home Assistant of de app van de batterij via HA (v0.258.0): dat is een keuze, geen
+            # modus die niet aankwam en geen andere sturing. De eigenaar op 29-11-2026 zette de Anker zelf op Custom
+            # Mode; hij wil dat de coach "een handkeuze laat staan en meldt als hij loslaat of terugneemt".
+            door = _door_wie(staat)
+            if anders and door is not None and _context_id(staat) != sessie.get("hand_genegeerd"):
+                sessie["hand"] = now
+                sessie["hand_modus"] = staat.state
+                sessie["stuurt"] = False
+                sessie["regelaar"] = Regelaar()
+                sessie["modus_anders"] = 0
+                sessie["modus_opnieuw"] = 0
+                stuurt = False
+                _LOGGER.info("%s: de bewoner zette de modus op %s; de coach laat hem staan", device_id, staat.state)
+                await self._async_tell(
+                    t(
+                        "Je zette {naam} zelf op {modus}. De coach stuurt hem niet tot je hem terugzet, of op "
+                        "Terug naar het plan drukt.",
+                        naam=naam, modus=staat.state,
+                    ),
+                    plek=self._plek(device),
+                )
+                anders = False
+            elif bool(wil) and staat is not None and staat.state == wil:
                 sessie["modus_gezien"] = True
                 sessie["modus_opnieuw"] = 0
             elif anders and not sessie.get("modus_gezien", True) and sessie.get("modus_opnieuw", 0) < VREEMD_RONDEN:
@@ -9841,6 +9886,8 @@ class ChargerCoach:
                 sessie.pop("vreemd", None)
         self.state[device_id]["applied"] = stuurt
         self.state[device_id]["foreign"] = sessie.get("vreemd") is not None
+        # De modus die de bewoner zelf koos, of None (v0.258.0).
+        self.state[device_id]["hand"] = sessie.get("hand_modus") if sessie.get("hand") is not None else None
         if stuurt and not schema:
             await self._async_volle_beurt_wacht(now, device, sessie, b, piek_dicht(prijzen))
 
@@ -11828,6 +11875,41 @@ class ChargerCoach:
             moment += timedelta(minutes=15)
         return kwartieren, ""
 
+    async def _async_hand(self, now: datetime, device: dict[str, Any], sessie: dict[str, Any], naam: str) -> bool:
+        """Of de bedrijfsmodus nog de keuze van de bewoner is (v0.258.0); zo niet, dan stuurt de coach weer.
+
+        Terug is: de bewoner zet de modus op een van de twee van de coach (zijn eigen stand of de externe), of hij drukt
+        op Terug naar het plan (`async_hand_los`). Een andere modus die een mens kiest wordt de nieuwe keuze, zonder
+        nieuwe melding. Niet vanzelf na een tijd: dat is aan de bewoner. Het overleeft een herstart (`hand` in
+        `_BATTERIJ_MOMENTEN`).
+        """
+        accu = device.get("battery") or {}
+        modi = {m for m in ((accu.get("idle_mode") or "").strip(), (accu.get("control_mode") or "").strip()) if m}
+        entity = (device.get("entities") or {}).get("mode")
+        staat = self.hass.states.get(entity) if entity else None
+        nu = staat.state if staat is not None and staat.state not in ("unknown", "unavailable") else None
+        los = bool(sessie.pop("hand_los", False))
+        if not los and nu is not None and nu != sessie.get("hand_modus"):
+            if nu in modi:
+                los = True
+            elif _door_wie(staat) is not None:
+                sessie["hand_modus"] = nu
+        if not los:
+            return True
+        # Wat er nu staat is niet meer zijn keuze: ook als het nog dezelfde toestand is (na Terug naar het plan).
+        sessie["hand_genegeerd"] = _context_id(staat)
+        sessie.pop("hand", None)
+        sessie.pop("hand_modus", None)
+        sessie["modus_anders"] = 0
+        await self._async_tell(t("De coach stuurt {naam} weer.", naam=naam), plek=self._plek(device))
+        return False
+
+    def async_hand_los(self, device_id: str) -> None:
+        """Terug naar het plan: een modus die de bewoner zelf koos telt niet meer (v0.258.0)."""
+        sessie = self._batterij.get(device_id)
+        if sessie is not None and sessie.get("hand") is not None:
+            sessie["hand_los"] = True
+
     async def _async_batterij_loslaten(self, device: dict[str, Any], herstart: bool = False) -> None:
         """De batterij teruggeven: vermogen op nul, en zijn eigen stand terug.
 
@@ -11862,6 +11944,13 @@ class ChargerCoach:
             # de externe stand: "bij herstart accu op 0 en dan pas kijken" (de
             # eigenaar, 24-09-2026). Na de herstart kiest de coach opnieuw.
             await self._async_overnemen_op_nul(device)
+            return
+        # Zette een mens de modus zelf, dan blijft die staan (v0.258.0). Bij de eigenaar op 29-11-2026 zette hij de Anker
+        # om 19:48:18 op Third Party Control, ging 'mag sturen' uit, en schreef het loslaten om 19:48:46 er zijn eigen
+        # stand overheen.
+        entity = (device.get("entities") or {}).get("mode")
+        if not herstart and entity and _door_wie(self.hass.states.get(entity)) is not None:
+            _LOGGER.info("%s: de modus is door de bewoner gezet; de coach laat hem staan", device.get("id"))
             return
         await self._async_batterij_zetten(device, 0.0)
         if not herstart:
@@ -18738,7 +18827,7 @@ class ChargerCoach:
     # stuurt (dan laat de coach hem een uur los), of hij de coach niet volgt, en wat de cloud
     # van een Growatt weigerde. Zonder dit nam de coach hem na een herstart meteen weer over,
     # en kwam dezelfde kritieke melding opnieuw.
-    _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat")
+    _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat", "hand")
     _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld", "growatt_ontladen")
 
     def _batterij_sessie(self, device_id: str) -> dict[str, Any]:
@@ -18756,6 +18845,9 @@ class ChargerCoach:
                 sessie[sleutel] = True
         if isinstance(data.get("vol_mislukt"), str):
             sessie["vol_mislukt"] = data["vol_mislukt"]
+        for sleutel in ("hand_modus", "hand_genegeerd"):
+            if isinstance(data.get(sleutel), str):
+                sessie[sleutel] = data[sleutel]
         sinds = _uit_geheugen(data.get("volgt_niet"))
         if sinds is not None:
             sessie["volgt_niet"] = (sinds, bool(data.get("volgt_niet_opnieuw")))
@@ -18795,6 +18887,9 @@ class ChargerCoach:
                 data[sleutel] = True
         if sessie.get("vol_mislukt"):
             data["vol_mislukt"] = sessie["vol_mislukt"]
+        for sleutel in ("hand_modus", "hand_genegeerd"):
+            if sessie.get(sleutel):
+                data[sleutel] = sessie[sleutel]
         if sessie.get("volgt_niet"):
             data["volgt_niet"] = _naar_geheugen(sessie["volgt_niet"][0])
             data["volgt_niet_opnieuw"] = bool(sessie["volgt_niet"][1])
