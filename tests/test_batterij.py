@@ -2413,6 +2413,25 @@ controle("de voorzichtige zon ook per soort: op een heldere voorspelling wel (da
          voorz_helder68 is not None and 0.7 <= voorz_helder68 < 0.9 and voorz_bewolkt68 is None,
          f"{voorz_helder68} {voorz_bewolkt68}")
 
+print("=== 69. de laadpaal laadt, bij een batterij met een laadschema: de zin zegt wat er gebeurt (v0.261.0) ===")
+# Een klantwoning op 05-11-2026 van 13:25 tot 14:59: "De laadpaal laadt, dus de batterij geeft niets af", terwijl de
+# Growatt 3 tot 4 kW in de auto ontlaadde. De eigenaar op 12-11-2026 koos: de zin eerlijk maken, niet het gedrag.
+schema69 = anker(soc=80.0)
+schema69.kan_vasthouden = True
+s69 = bat.met_paal(bat.Besluit(bat.NUL, reason="nul", rule="nul"), True, schema69, 20.0)
+print(f"  met een laadschema: {s69.stand} {s69.rule}: {s69.reason}")
+controle("met een laadschema: de batterij helpt zelf mee, en de coach kan dat niet tegenhouden",
+         s69.rule == "paal-laadt" and "laadschema" in s69.reason and "geeft niets af" not in s69.reason, f"{s69.reason}")
+controle("het gedrag blijft: dezelfde stand als zonder laadschema",
+         s69.stand == bat.met_paal(bat.Besluit(bat.NUL, reason="nul", rule="nul"), True, anker(soc=80.0), 20.0).stand, "")
+recht69 = bat.met_paal(bat.Besluit(bat.NUL, reason="nul", rule="nul"), True, anker(soc=80.0), 20.0)
+controle("een batterij die de coach rechtstreeks stuurt: de oude zin, want daar klopt hij",
+         recht69.rule == "paal-laadt" and "geeft niets af" in recht69.reason, f"{recht69.reason}")
+helpt69 = anker(soc=80.0, auto_boven=40.0)
+helpt69.kan_vasthouden = True
+controle("helpt hij de auto boven de grens van de bewoner, dan blijft dat zo, ook met een laadschema",
+         bat.met_paal(bat.Besluit(bat.NUL, reason="nul", rule="nul"), True, helpt69, 20.0).rule == "auto-helpen", "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

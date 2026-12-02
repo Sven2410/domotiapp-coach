@@ -3060,3 +3060,18 @@ nu 3,09 kWh (€ 1,082). Proef 68 in test_batterij.py en 294 in test_coach.py.
 Wat er van de werkbon nog ligt: (c) elke dag de eigen nacht nakijken en een cijfer op de kaart, en (b) het huis in
 dezelfde som (de fout van zon min huis). Niet in het echt beproefd.
 
+## De laadpaal laadt, bij een batterij met een laadschema: de zin zegt wat er gebeurt (v0.261.0)
+
+In een klantwoning op 05-11-2026 zei de kaart van 13:25 tot 14:59, 28 keer: "De laadpaal laadt, dus de batterij geeft
+niets af." De Growatt ontlaadde intussen 3 tot 4 kW in de auto, van 96 naar 62%, en het laadverslag van 16:09 zei dat
+4,7 kWh van die beurt uit de thuisbatterij kwam. Een batterij met een laadschema houdt de coach alleen in een vak van dat
+schema vast; daarbuiten doet hij zelf nul op de meter, ook met de auto erbij (v0.186.0).
+
+De eigenaar koos op 12-11-2026 voor de zin, niet voor het gedrag (geen vasthouden schrijven zolang de paal laadt). Bij
+zo'n batterij (`kan_vasthouden` in `_met_paal`) staat er nu: "De laadpaal laadt. Buiten de vakken van zijn laadschema
+helpt de batterij de auto zelf mee; dat kan de coach niet tegenhouden." Bij een batterij die de coach rechtstreeks stuurt
+blijft de oude zin, want daar klopt hij. Helpt hij de auto boven de grens van de bewoner, dan blijft die zin.
+
+Proef 69 in test_batterij.py, en in het virtuele huis `growatt-paal-laadt` (de Growatt op 96%, de auto om 13:20 op
+Snel). Niet in het echt beproefd.
+
