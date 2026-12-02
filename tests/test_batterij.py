@@ -2474,6 +2474,34 @@ controle("vol_lukt_nog telt de avondpiek van elke dag tot het eind, niet alleen 
          bat.vol_lukt_nog(dt.datetime(2026, 11, 18, 16, 0), b70, True) is False
          and bat.vol_lukt_nog(dt.datetime(2026, 11, 18, 16, 0), b70, False) is True, "")
 
+print("=== 71. een batterij die zon oplaadt is geen laadbeurt van het net, en de terugleverprijs in de zin (v0.263.0) ===")
+# In het virtuele huis (`batterij-volle-beurt-vast`) wisselde de batterij op een heldere ochtend elke minuut tussen
+# nul op de meter en ontladen. Hij laadde zon op, het blok verwachtte nog een klein tekort, en dan gold dat als een
+# lopende beurt van het net die `_bijladen_loont` niet toetst; stil een minuut later wel. Nu telt de meter.
+def bij71(**kw):
+    return plan_batterij(NU56, P56, Tariff(), ochtend56(3.3), accu56(min_winst=0.05, **kw))
+
+
+stil71, zon71, net71, blind71 = bij71(power_w=0.0, net_w=300.0), bij71(power_w=1000.0, net_w=-20.0), \
+    bij71(power_w=1000.0, net_w=1300.0), bij71(power_w=1000.0)
+print(f"  bijladen_winst stil {stil71.bijladen_winst}, zon {zon71.bijladen_winst}, net {net71.bijladen_winst}, "
+      f"zonder meter {blind71.bijladen_winst}")
+controle("laadt hij zon op met de meter op nul, dan toetst hij de beurt van het net zoals stil",
+         zon71.bijladen_winst is not None and zon71.bijladen_winst == stil71.bijladen_winst
+         and zon71.stand == stil71.stand, f"{zon71.bijladen_winst} {stil71.bijladen_winst}")
+controle("haalt het huis het van het net terwijl hij laadt, dan loopt er een beurt en maakt hij die af",
+         net71.bijladen_winst is None, f"{net71.bijladen_winst}")
+controle("zonder meter zoals tot nu toe: laden in een blok zonder zon over is een lopende beurt",
+         blind71.bijladen_winst is None, f"{blind71.bijladen_winst}")
+controle("een meter die net iets afneemt (onder LOOPT_W) is geen beurt van het net",
+         bij71(power_w=1000.0, net_w=bat.LOOPT_W - 1.0).bijladen_winst is not None, "")
+# De zin noemt de terugleverprijs, niet € 0,000 (die naam werd overschreven door `_terugkopen`).
+terug71 = plan_batterij(DAG.replace(hour=11, minute=5), prijzen([0.30] * 48, terug=0.25), Tariff(),
+                        verwachting(ZON, huis=0.3), anker(soc=50.0))
+print(f"  {terug71.stand} {terug71.rule}: {terug71.reason}")
+controle("niet opslaan: de zin noemt de terugleverprijs van nu",
+         terug71.rule == "niet-opslaan" and "€ 0,250" in terug71.reason, terug71.reason)
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

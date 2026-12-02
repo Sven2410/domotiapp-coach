@@ -2093,11 +2093,9 @@ for naam, vl in V.items():
     # bij, en zakt de wens van de batterij soms net onder `STOP_W`: dan staat hij stil tot er weer `BEGIN_W` over
     # is. Met rondes van precies 60 s viel dat zo dat het nooit gebeurde; met rondes die een fractie uitlopen,
     # zoals in Home Assistant (v0.235.0), 16 keer aan en uit tussen 09:05 en 10:40, bij evenveel opdrachten.
-    # `batterij-volle-beurt-vast` (v0.262.0) laat op de heldere woensdag om 08:30, op 40% en met € 0 voor terugleveren,
-    # elke minuut een wissel zien tussen nul op de meter en ontladen ("Terugleveren brengt nu € 0,000 op, meer dan
-    # opslaan oplevert"): 34 wissels die dag. Dat zit in de som en niet in de volle beurt (woensdag ligt buiten het
-    # venster); het staat open als eigen punt (notities, waar-gebleven 02-12-2026).
-    if not nalopen and naam != "batterij-volle-beurt-vast":
+    # `batterij-volle-beurt-vast` liet tot v0.263.0 op de heldere woensdag om 08:30 elke minuut een wissel zien tussen nul
+    # op de meter en ontladen: zon opladen gold als een lopende beurt van het net (`_laadt_van_net` in batterij.py).
+    if not nalopen:
         wissels_b = vl.bat_richtingen() if naam.startswith("voorrang-") else vl.bat_wissels()
         controle(f"{naam}: hooguit een richtingwissel per twee uur",
                  wissels_b <= max(6, uren / 2), f"{wissels_b} in {uren:.0f} uur")
