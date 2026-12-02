@@ -1683,6 +1683,14 @@ if (vl := v("klantwoning-prijzen-laat")):
     controle("prijzen laat: geen opdracht per minuut in het laatste uur",
              len(laatste_uur) <= 8, f"{len(laatste_uur)} opdrachten na 04:00")
 
+if (vl := v("klantwoning-geen-accustand-antwoord")) and (basis := v("klantwoning")):
+    # De bewoner geeft de stand door in de melding (v0.232.0); de vraag gaat dan van elke telefoon weg (v0.259.0).
+    print(f"  klantwoning-geen-accustand-antwoord: € {vl.kosten:.2f} tegen € {basis.kosten:.2f} met een accustand")
+    controle("geen accustand, antwoord in de melding: dezelfde beurt als met een accustand, zonder vangnet",
+             abs(vl.kosten - basis.kosten) < 0.10 and gehaald(vl) and not meldingen(vl, "nog steeds niet doorgegeven"),
+             f"{vl.kosten:.2f} {basis.kosten:.2f}")
+    controle("en de vraag gaat van de telefoons weg", len(meldingen(vl, "clear_notification")) == 1,
+             f"{[m[:40] for _t, m in vl.meldingen]}")
 if (vl := v("klantwoning-geen-accustand")):
     controle("geen accustand: vraagt erom", bool(meldingen(vl, "weet niet hoe vol")), "")
     controle("geen accustand: en laadt op tijd toch vol via het vangnet", gehaald(vl), f"{vl.soc_bij_klaar_tijd}")

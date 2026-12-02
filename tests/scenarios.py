@@ -524,6 +524,13 @@ klant_geen_soc = klantwoning.kopie(
     naam="klantwoning-geen-accustand", uitleg="hetzelfde, de Ford meldt zijn accustand niet",
     auto=replace(FORD, meldt_soc=False),
 )
+# De eigenaar op 12-11-2026: de coach moet de accustand weten, en de bewoner geeft hem door vanuit de melding
+# (v0.232.0). In het verslag van 10-11 kostte dezelfde beurt zonder stand € 18,10 en met € 7,77 (v0.259.0).
+klant_geen_accustand_antwoord = klantwoning.kopie(
+    naam="klantwoning-geen-accustand-antwoord",
+    uitleg="hetzelfde, de Ford meldt zijn accustand niet, en de bewoner geeft hem om 19:20 door in de melding",
+    auto=replace(FORD, meldt_soc=False), gebeurtenissen=[("19:20", "melding_antwoord", "echt")],
+)
 # De eigenaar op 04-09-2026, laat: "ook onverwachte herstarten, en wat als een sensor
 # ineens niet meer beschikbaar is. Dat moet wel gemeld worden."
 klant_herstart = klantwoning.kopie(
@@ -571,7 +578,7 @@ klant_prijzen_weg_13 = klantwoning.kopie(
     gebeurtenissen=[("12:50", "prijzen_weg", 50)],
 )
 KLANTWONING = [klantwoning, klant_bewolkt, klant_geen_zon, klant_dure_zondag, klant_wekken,
-               klant_koken, klant_p1_weg, klant_prijzen_laat, klant_geen_soc,
+               klant_koken, klant_p1_weg, klant_prijzen_laat, klant_geen_soc, klant_geen_accustand_antwoord,
                klant_herstart, klant_soc_weg, klant_soc_weg_zonder_auto, klant_status_weg, klant_zon_weg, klant_equalizer_weg,
                klant_prijzen_weg_13]
 

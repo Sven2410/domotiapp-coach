@@ -15932,6 +15932,26 @@ class ChargerCoach:
         self._typed_ijk[device_id] = (None, eigen)
         # En de laatste stand van de sensor telt niet meer als de sensor zwijgt: deze is nieuwer (v0.252.0).
         self._soc_ijk.pop(device_id, None)
+        # Vroeg de coach erom, dan gaat die vraag van elke telefoon weg (v0.259.0): wie hem beantwoordt, via de knop in de
+        # melding, de kaart of het paneel, doet dat voor het hele huis, en een tweede bewoner hoeft niet nog eens.
+        if device_id in self._soc_asked or f"{device_id}:deadline" in self._soc_asked:
+            self.hass.async_create_task(self._async_vraag_weg(device_id))
+
+    async def _async_vraag_weg(self, device_id: str) -> None:
+        """De vraag naar de accustand van deze paal weghalen op elke telefoon die hem kreeg (`clear_notification`)."""
+        try:
+            settings = await async_get_store(self.hass).async_load()
+        except Exception:  # noqa: BLE001 - dan blijft hij staan, en dat is alles
+            return
+        for target in ontvangers(settings, "kritiek"):
+            try:
+                await self.hass.services.async_call(
+                    "notify", target,
+                    {"message": "clear_notification", "data": {"tag": f"coach-accustand-{device_id}"}},
+                    blocking=False,
+                )
+            except Exception:  # noqa: BLE001 - één slechte ontvanger is niet alle
+                _LOGGER.exception("kon de vraag naar de accustand niet weghalen bij notify.%s", target)
 
     def _typed_staart(self, device_id: str, entry: dict[str, Any], meter: float, since: float) -> float:
         """Wat er na de laatste stap van de teller nog in ging, sinds de opgegeven stand (v0.234.0).

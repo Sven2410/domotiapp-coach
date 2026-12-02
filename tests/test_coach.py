@@ -20938,6 +20938,68 @@ for gebruiker, verwacht in ((HAND292, []), ({}, ["self_consumption"])):
              f"{'niets geschreven' if not verwacht else 'zijn eigen stand terug'}",
              zet75(hass292d)[0] == verwacht, f"{zet75(hass292d)}")
 
+print("=== 293. de vraag naar de accustand gaat van elke telefoon weg als iemand hem beantwoordt (v0.259.0) ===")
+# De eigenaar op 12-11-2026: twee bewoners krijgen de vraag; geeft de een de stand door,
+# in de melding, op de kaart of in het paneel, dan hoeft de ander niet nog eens.
+from domotiapp_coach.entiteit import async_accustand as accustand293  # noqa: E402
+
+inst293 = instellingen()
+inst293["notifications"]["people"] = [
+    {"id": "p-1", "name": "Een", "target": "mobile_app_een", "user_id": "u-1", "kinds": {}},
+    {"id": "p-2", "name": "Twee", "target": "mobile_app_twee", "user_id": "u-2", "kinds": {}}]
+
+
+def bouw293():
+    hass, store, coach = bouw(huis(status="ready_to_charge"), inst293)
+    hass.data["domotiapp_coach"]["coach"] = coach
+    asyncio.run(coach._async_geheugen_laden())
+    return hass, store, coach
+
+
+def weg293(hass):
+    return sorted((dienst, d["data"]["tag"]) for dom, dienst, d in hass.services.verstuurd
+                  if dom == "notify" and d.get("message") == "clear_notification")
+
+
+hass293, store293, c293 = bouw293()
+asyncio.run(c293._async_ask_soc(LAADPAAL, types.SimpleNamespace(rule="wait")))
+vraag293 = sorted(dienst for dom, dienst, d in hass293.services.verstuurd if dom == "notify")
+hass293.services.verstuurd.clear()
+asyncio.run(c293._async_actie(types.SimpleNamespace(data={"action": "COACH_ACCU::dev-laadpaal::car-1::40"})))
+asyncio.run(hass293.afmaken())
+print(f"  de vraag naar {vraag293}, weg: {weg293(hass293)}")
+controle("de een antwoordt in de melding: de vraag gaat bij allebei weg, met de tag van die paal",
+         vraag293 == ["mobile_app_een", "mobile_app_twee"]
+         and weg293(hass293) == [("mobile_app_een", "coach-accustand-dev-laadpaal"),
+                                 ("mobile_app_twee", "coach-accustand-dev-laadpaal")], f"{weg293(hass293)}")
+# Op de kaart of in het paneel (`async_accustand`): ook weg.
+hass293b, _, c293b = bouw293()
+asyncio.run(c293b._async_ask_soc(LAADPAAL, types.SimpleNamespace(rule="deadline")))
+hass293b.services.verstuurd.clear()
+asyncio.run(accustand293(hass293b, "dev-laadpaal", "car-1", 35.0))
+asyncio.run(hass293b.afmaken())
+controle("op de kaart doorgegeven, na de vraag van het vangnet: ook weg", len(weg293(hass293b)) == 2, f"{weg293(hass293b)}")
+# Zonder vraag niets weg te halen, en een gewiste stand (None) haalt niets weg.
+hass293c, _, c293c = bouw293()
+asyncio.run(accustand293(hass293c, "dev-laadpaal", "car-1", 35.0))
+asyncio.run(accustand293(hass293c, "dev-laadpaal", "car-1", None))
+asyncio.run(hass293c.afmaken())
+controle("zonder vraag: niets weg te halen", weg293(hass293c) == [], f"{weg293(hass293c)}")
+# Na een herstart weet de coach nog dat hij het vroeg (`soc_gevraagd`): het antwoord haalt de vraag ook dan weg.
+hass293d, _, c293d = bouw293()
+asyncio.run(c293d._async_ask_soc(LAADPAAL, types.SimpleNamespace(rule="wait")))
+c293d._meldingen_onthouden()
+c293d = herstart213(hass293d)
+hass293d.data["domotiapp_coach"]["coach"] = c293d
+asyncio.run(c293d._async_geheugen_laden())
+hass293d.services.verstuurd.clear()
+asyncio.run(c293d._async_actie(types.SimpleNamespace(data={"action": "COACH_ACCU::dev-laadpaal::car-1::", "reply_text": "62"})))
+asyncio.run(hass293d.afmaken())
+controle("een antwoord na een herstart: de stand gezet en de vraag weg",
+         len(weg293(hass293d)) == 2 and any(d.get("message") == "De accustand van Ford staat op 62%."
+                                            for dom, _s, d in hass293d.services.verstuurd if dom == "notify"),
+         f"{hass293d.services.verstuurd}")
+
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
 # van proef 264, na de herstart daar.

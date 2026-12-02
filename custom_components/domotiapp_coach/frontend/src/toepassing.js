@@ -121,6 +121,15 @@ export function salderenTelt(contract, vandaag) {
 export const autoMetAccu = (device) =>
   (device?.cars ?? []).some((c) => c && !c.guest && Number(c.capacity_kwh) > 0);
 
+/**
+ * Of het contract vaste goedkope tijden heeft (v0.259.0): Portugal met twee of drie tijdvakken (bi- of tri-horário,
+ * zoals `tarifas.periodo`; zonder keuze rekent de coach met bi). Een vast contract in Nederland kent in de coach één prijs
+ * voor elk uur, en een dynamisch contract heeft geen vaste tijden. Daar staat Zonder accustand, in de goedkope uren bij
+ * een nieuwe paal standaard aan.
+ */
+export const vasteGoedkopeTijden = (contract) =>
+  contract?.country === "PT" && ["bi", "tri"].includes(contract?.pt?.tarifa || "bi");
+
 /** Of de klaar-tijd telt: niet met Zonder accustand, in de goedkope uren (v0.185.0). */
 export const klaarTijdTelt = (device) => !(device?.type === "laadpaal" && device.goedkoop_blok);
 

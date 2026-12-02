@@ -2565,6 +2565,13 @@ class Wereld:
         if actie == "snelladen":
             coach.async_boost("paal", bool(arg))
             return "snelladen aan" if arg else "snelladen uit"
+        if actie == "melding_antwoord":
+            # De bewoner tikt in de melding met de vraag op een knop of typt de stand (v0.232.0, v0.259.0). Met "echt" de
+            # stand die de auto werkelijk heeft.
+            pct = round(self.auto.soc) if arg == "echt" else float(arg)
+            coach.hass.async_create_task(coach._async_actie(
+                types.SimpleNamespace(data={"action": f"COACH_ACCU::paal::auto::{pct}"})))
+            return f"de bewoner geeft in de melding {pct}% door"
         if actie == "soc_opgeven":
             inst["car_soc"] = [{"device": "paal", "car": "auto", "percent": float(arg),
                                 "meter": self.paal.teller(self.nu)}]
@@ -2974,6 +2981,7 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
     store = NepStore(inst)
     hass.data["domotiapp_coach"] = {"store": store}
     coach = coachmod.ChargerCoach(hass)
+    hass.data.setdefault("domotiapp_coach", {})["coach"] = coach
     coach._sleep = lambda seconds: asyncio.sleep(0)
     coach._async_zon_uit_dashboard = wereld.zonkromme
     coach._async_zon_uit_integratie = wereld.zonkromme_via_sensor
@@ -3059,6 +3067,8 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
         """Zoals Home Assistant hem na een herstart neerzet: leeg geheugen,
         dezelfde opslag, dezelfde sensoren."""
         c = coachmod.ChargerCoach(hass)
+        # Zoals `async_get_coach`: wat de kaart en de knoppen in een melding doen, komt bij deze coach (v0.259.0).
+        hass.data.setdefault("domotiapp_coach", {})["coach"] = c
         c._sleep = lambda seconds: asyncio.sleep(0)
         c._async_zon_uit_dashboard = wereld.zonkromme
         c._async_zon_uit_integratie = wereld.zonkromme_via_sensor
