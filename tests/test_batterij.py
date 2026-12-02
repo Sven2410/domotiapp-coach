@@ -2375,6 +2375,44 @@ controle("en ook als het plan hier een stap bijlaadt die te klein is om te begin
 controle("en koopt het plan niet meer terug, dan stopt het vasthouden",
          bat._terugkopen(T67, [af67, uur67(15, bat.NUL, -0.4, 0.0, 0.5)], 0.47, al67) is None, "")
 
+print("=== 68. een marge per soort dag: bewolkt en helder voorspeld apart (v0.260.0) ===")
+# Zoals in een klantwoning in november 2026: op bewolkt voorspelde dagen (~10 kWh) gaf het dak vaak twee keer zoveel, op
+# helder voorspelde (~40 kWh) minder. Een kunstmatige reeks met dat patroon, twee weken van elk.
+import random as _random68  # noqa: E402
+
+_r68 = _random68.Random(68)
+DAGEN68 = []
+for i68 in range(28):
+    helder68 = i68 % 2 == 0
+    v68 = (40.0 if helder68 else 10.0) * _r68.uniform(0.9, 1.1)
+    f68 = _r68.uniform(0.7, 0.95) if helder68 else _r68.uniform(1.6, 2.8)
+    DAGEN68.append([f"2026-11-{i68 + 1:02d}", round(v68, 2), round(v68 * f68, 2)])
+VEEL68, WEINIG68 = 0.166 / 0.85, 0.272 - 0.166 / 0.85
+alles68 = zon_marge(DAGEN68, VEEL68, WEINIG68)
+bewolkt68 = zon_marge(DAGEN68, VEEL68, WEINIG68, 10.5)
+helder68 = zon_marge(DAGEN68, VEEL68, WEINIG68, 41.0)
+print(f"  alle dagen {alles68}, een bewolkte voorspelling {bewolkt68}, een heldere {helder68}")
+controle("een bewolkt voorspelde dag rekent met de bewolkte dagen: meer marge dan alle dagen samen",
+         alles68 is not None and bewolkt68 is not None and bewolkt68 > alles68 + 0.2 and bewolkt68 >= 1.6, "")
+controle("een helder voorspelde dag rekent met de heldere: daar zat hij te hoog, dus geen marge (alleen naar boven)",
+         helder68 is None, f"{helder68}")
+controle("de soortgenoten: de helft, de dichtstbijzijnde verwachtingen",
+         len(bat.zon_verhoudingen(DAGEN68, 10.5)) == 14
+         and all(r > 1.5 for r in bat.zon_verhoudingen(DAGEN68, 10.5)), f"{bat.zon_verhoudingen(DAGEN68, 10.5)}")
+controle("zonder verwachting, of met te weinig dagen om te kiezen: alle dagen, zoals het was",
+         zon_marge(DAGEN68, VEEL68, WEINIG68, None) == alles68
+         and bat.zon_verhoudingen(DAGEN68[:7], 10.5) == bat.zon_verhoudingen(DAGEN68[:7]), "")
+# Op een logaritmische schaal: 10 kWh lijkt meer op 16 (1,6 keer zoveel) dan op 5 (de helft), al is het verschil kleiner.
+LOG68 = [[f"2026-10-{i + 1:02d}", 5.0, 15.0] for i in range(7)] + [[f"2026-10-{i + 8:02d}", 16.0, 19.2] for i in range(7)]
+controle("de soortgenoten op een logaritmische schaal: bij 10 kWh de dagen van 16, niet die van 5",
+         bat.zon_verhoudingen(LOG68, 10.0) == [1.2] * 7, f"{bat.zon_verhoudingen(LOG68, 10.0)}")
+controle("een verwachting van minder dan 1 kWh kiest niet", zon_marge(DAGEN68, VEEL68, WEINIG68, 0.5) == alles68, "")
+voorz_helder68 = zon_voorzichtig(DAGEN68, 41.0)
+voorz_bewolkt68 = zon_voorzichtig(DAGEN68, 10.5)
+controle("de voorzichtige zon ook per soort: op een heldere voorspelling wel (daar zat hij te hoog), op een bewolkte niet",
+         voorz_helder68 is not None and 0.7 <= voorz_helder68 < 0.9 and voorz_bewolkt68 is None,
+         f"{voorz_helder68} {voorz_bewolkt68}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

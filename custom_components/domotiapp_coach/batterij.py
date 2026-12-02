@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from math import sqrt
+from math import log, sqrt
 from typing import Callable
 
 from .planner import (
@@ -1219,11 +1219,19 @@ def kwantiel(waarden: list[float], kans: float) -> float:
     return waarden[onder] + (waarden[boven] - waarden[onder]) * (plek - onder)
 
 
-def zon_verhoudingen(dagen: list) -> list[float]:
-    """Wat het dak gaf gedeeld door wat er verwacht werd, per bruikbare dag, oplopend.
+# Een marge per soort dag (v0.260.0). In een klantwoning zat de verwachting twee kanten op fout: op bewolkt voorspelde
+# dagen gaf het dak 2,2 tot 2,5 keer zoveel (03-11-2026 16,6 kWh verwacht tegen 36,0; 09-11 10,5 tegen 26,5), op helder
+# voorspelde dagen 20% minder (02-11 47,6 tegen 38,1). Eén marge over alle dagen samen is dan op de bewolkte dagen te
+# laag en op de heldere te hoog: op 09-11 laadde de coach van 05:30 tot 08:00 naar 100%, en ging 8,84 kWh zon voor
+# niets het net op. Dus kijkt hij naar de dagen met een verwachting als die van de komende dag: de dichtstbijzijnde op
+# een logaritmische schaal (een dag van 10 kWh lijkt op een van 12 zoals een van 40 op een van 48), de helft van alle
+# bruikbare dagen en minstens `ZON_DAGEN_MIN`. Zo blijft het een verhouding per woning en per seizoen, zonder een grens
+# die voor elk dak anders zou moeten.
+ZON_SOORT_DEEL = 0.5
 
-    `dagen` zoals ze bewaard worden: [dag, verwacht, gemeten], in kWh.
-    """
+
+def _zon_paren(dagen: list) -> list[tuple[float, float]]:
+    """(verwacht, gemeten) per bruikbare dag."""
     uit = []
     for dag in dagen or []:
         try:
@@ -1231,11 +1239,26 @@ def zon_verhoudingen(dagen: list) -> list[float]:
         except (TypeError, ValueError, IndexError):
             continue
         if verwacht >= ZON_DAG_MIN_KWH and gemeten >= 0:
-            uit.append(gemeten / verwacht)
-    return sorted(uit)
+            uit.append((verwacht, gemeten))
+    return uit
 
 
-def zon_marge(dagen: list, te_veel: float | None, te_weinig: float | None) -> float | None:
+def zon_verhoudingen(dagen: list, verwacht: float | None = None) -> list[float]:
+    """Wat het dak gaf gedeeld door wat er verwacht werd, per bruikbare dag, oplopend.
+
+    `dagen` zoals ze bewaard worden: [dag, verwacht, gemeten], in kWh. Met `verwacht` (de verwachting van de komende
+    dag) alleen de dagen die daarop lijken (v0.260.0, `ZON_SOORT_DEEL`), als er genoeg zijn om te kiezen.
+    """
+    paren = _zon_paren(dagen)
+    aantal = max(ZON_DAGEN_MIN, int(len(paren) * ZON_SOORT_DEEL))
+    if verwacht is not None and verwacht >= ZON_DAG_MIN_KWH and len(paren) > aantal:
+        paren = sorted(paren, key=lambda p: abs(log(p[0] / verwacht)))[:aantal]
+    return sorted(g / v for v, g in paren)
+
+
+def zon_marge(
+    dagen: list, te_veel: float | None, te_weinig: float | None, verwacht: float | None = None
+) -> float | None:
     """Met hoeveel keer de verwachting de batterij rekent waar nog niets gemeten is, of None.
 
     `te_veel`: wat een kWh van het net kost die de zon ook had gebracht. `te_weinig`: wat een
@@ -1247,9 +1270,10 @@ def zon_marge(dagen: list, te_veel: float | None, te_weinig: float | None) -> fl
     de meting van vandaag (`_zon_gemeten`, nooit boven één) en de bijstelling per nacht van een
     Growatt al op, en minder zon rekenen dan voorspeld zou meer van het net laden op een gok.
     Bij salderen is te veel bijna gratis, en komt het kwantiel daarom laag uit: dan verandert er
-    niets. Onder `ZON_DAGEN_MIN` dagen, of zonder twee prijzen, ook niets.
+    niets. Onder `ZON_DAGEN_MIN` dagen, of zonder twee prijzen, ook niets. Met `verwacht` alleen de dagen die op de
+    komende lijken (v0.260.0).
     """
-    verhoudingen = zon_verhoudingen(dagen)
+    verhoudingen = zon_verhoudingen(dagen, verwacht)
     if len(verhoudingen) < ZON_DAGEN_MIN or not te_veel or not te_weinig or te_veel <= 0 or te_weinig <= 0:
         return None
     kans = te_weinig / (te_veel + te_weinig)
@@ -1268,15 +1292,16 @@ ZON_VOORZICHTIG = 0.25
 ZON_VOORZICHTIG_ONDER = 0.9
 
 
-def zon_voorzichtig(dagen: list) -> float | None:
+def zon_voorzichtig(dagen: list, verwacht: float | None = None) -> float | None:
     """Met hoeveel keer de verwachting een voorzichtige zon rekent, of None.
 
     Alleen onder `ZON_VOORZICHTIG_ONDER`: zat de verwachting hier zelden te hoog, dan is er niets om voorzichtig
     over te zijn. Onder
     `ZON_DAGEN_MIN` dagen ook niets. Zie `ZON_VOORZICHTIG`; de coach gebruikt hem alleen vóór er vandaag zon gemeten
-    is, en alleen als het laden van het net met deze zon wegvalt.
+    is, en alleen als het laden van het net met deze zon wegvalt. Met `verwacht` alleen de dagen die op de komende lijken
+    (v0.260.0): op een helder voorspelde dag zijn dat de heldere.
     """
-    verhoudingen = zon_verhoudingen(dagen)
+    verhoudingen = zon_verhoudingen(dagen, verwacht)
     if len(verhoudingen) < ZON_DAGEN_MIN:
         return None
     laag = kwantiel(verhoudingen, ZON_VOORZICHTIG)

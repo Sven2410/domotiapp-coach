@@ -2148,7 +2148,7 @@ for naam, vl in V.items():
     # In de drie scenario's van v0.194.0 zakt Opgeleverd om 10:01 van 0,22 naar 0,21: het zware apparaat in het
     # huis houdt op, en de batterij gaat van 2,3 kW ontladen naar 1 kW laden op zon. Dat deed main al; het hoort
     # niet bij netladen, en staat als open punt in docs/batterij.md.
-    if not naam.startswith("growatt-zon-onzeker") and naam != "growatt-zon-te-hoog":
+    if not naam.startswith("growatt-zon-onzeker") and naam not in ("growatt-zon-te-hoog", "growatt-zon-soort"):
         controle(f"{naam}: Opgeleverd op de kaart zakt niet terwijl de batterij laadt", not zakt, f"{zakt[:3]}")
     # De optimizer (v0.132.0): wat de dag gekost had met alles vooraf bekend, per
     # kwartier (`bat_optimizer` in virtueel.py). Gemeten op 19-10-2026 over de 36
@@ -3252,6 +3252,17 @@ if ((zonder_zo := v("growatt-zon-onzeker-zonder")) and (met_zo := v("growatt-zon
              f"€{met_zo.bat_kosten_met:.3f} tegen €{zonder_zo.bat_kosten_met:.3f}")
     controle("zon onzeker: zat de verwachting te hoog, dan laadt hij niet minder dan zonder",
              abs(_nacht_net(hoog_zo) - _nacht_net(zonder_zo)) < 0.01, f"{_nacht_net(hoog_zo):.2f} tegen {_nacht_net(zonder_zo):.2f}")
+
+if (zonder_zs := v("growatt-zon-onzeker-zonder")) and (soort_zs := v("growatt-zon-soort")):
+    # Een marge per soort dag (v0.260.0): morgen is bewolkt voorspeld, dus telt hij de bewolkt voorspelde dagen, die twee
+    # keer zoveel gaven. Met één marge over alle dagen (v0.259.0) laadde hij hier 3,58 kWh voor € 1,235.
+    zin_zs = [r for _t, r in soort_zs.bat_redenen if "dagen met een verwachting als deze" in r]
+    print(f"  zon per soort dag: 's nachts {_nacht_net(soort_zs):.2f} kWh (€{soort_zs.bat_kosten_met:.3f}), zonder gemeten "
+          f"dagen {_nacht_net(zonder_zs):.2f} kWh (€{zonder_zs.bat_kosten_met:.3f}); {zin_zs[:1]}")
+    controle("zon per soort dag: minder van het net dan zonder gemeten dagen, en goedkoper",
+             _nacht_net(soort_zs) < _nacht_net(zonder_zs) - 1.0 and soort_zs.bat_kosten_met < 1.15,
+             f"{_nacht_net(soort_zs):.2f} {soort_zs.bat_kosten_met:.3f}")
+    controle("zon per soort dag: de kaart zegt dat hij met de dagen met een verwachting als deze rekent", bool(zin_zs), "")
 
 # De paal meldt een auto die weg is (v0.208.0). Een Alfen in een klantwoning op 07-11-2026 bleef "auto
 # aangesloten" melden nadat de Tesla wegreed; om 02:20 kwam de kritieke melding dat hij geen stroom afnam.
