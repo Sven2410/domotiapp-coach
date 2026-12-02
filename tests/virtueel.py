@@ -432,6 +432,9 @@ class Paal:
     ttl_tot: dt.datetime | None = None
     gestart: bool = False
     kabel: bool = False
+    # De auto stopt de sessie omdat de bewoner gaat loskoppelen (v0.257.0): de paal zegt dan `completed` tot de kabel
+    # eruit is, in een klantwoning op 20-11-2026 twee tellen.
+    sessie_gestopt: bool = False
     # De groep waar de paal op zit (bij Easee de dynamische circuitlimiet), en
     # of de coach die sensor heeft. Trekt de auto er langer dan een minuut
     # overheen, dan pauzeert de paal en start hij de sessie opnieuw, zoals de
@@ -533,6 +536,8 @@ class Paal:
     def status(self, auto: Auto) -> str:
         if not self.kabel:
             return "disconnected"
+        if self.sessie_gestopt:
+            return "completed"
         if auto.klaar and self.wacht_na_klaar:
             return "awaiting_start"
         if auto.klaar or (auto.storing and not auto.storing_bij_inpluggen):
@@ -2037,6 +2042,8 @@ class Wereld:
     # Het weer en het huis zoals ze op dit moment zijn.
     def meet(self) -> None:
         nu = self.nu
+        if getattr(self, "stekker_om", None) is not None and nu >= self.stekker_om:
+            self.gebeurtenis("kabel_uit", None, None, {})
         self.zon_w = self.zon.nu_kw(nu) * 1000
         self.huis_w = self.huis.watt(nu)
         # De rest van de groep telt gewoon als huis: de meter ziet hem.
@@ -2510,7 +2517,18 @@ class Wereld:
                 self.auto.soc = float(arg)
                 self.auto.klaar = False
             return f"een gastauto aan de paal op {self.auto.soc:.0f}%"
+        if actie == "stekker_eruit":
+            # De bewoner trekt de stekker eruit: eerst stopt de auto de sessie, `arg` seconden later is de kabel los.
+            self.paal.sessie_gestopt = True
+            self.paal.gestart = False
+            # En meldt bij het stoppen een verse accustand, zoals de Ford om 11:25:36: de volgende stap van `soc_stap`.
+            stap = self.auto.soc_stap or 1.0
+            self.auto.soc = (math.floor(self.auto.soc / stap) + 1) * stap + 0.01
+            self.stekker_om = self.nu + dt.timedelta(seconds=float(arg or 2))
+            return "de auto stopt de sessie, de bewoner trekt de stekker eruit"
         if actie == "kabel_uit":
+            self.stekker_om = None
+            self.paal.sessie_gestopt = False
             self.auto.storing = False
             self.auto.herstel_op = None
             self.paal.kabel = False

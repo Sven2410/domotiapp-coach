@@ -2943,6 +2943,12 @@ if (vl := v("puls-tijdens-snelladen")):
 # uitgave bleef hij na de oven de hele beurt op 12 A, en tijdens de oven stond
 # de zware fase op 22,9 A: boven de zekering min de marge, omdat de rail de
 # paal 1,5 A meer toerekende dan hij trok.
+if (vl := v("snelladen-stekker-eruit")):
+    # Een klantwoning op 20-11-2026 (v0.257.0): klaar en twee tellen later de kabel eruit is geen auto die niet vol is.
+    stekker_se = [(f"{t:%H:%M:%S}", m[:60]) for t, m in vl.meldingen]
+    print(f"  snelladen-stekker-eruit: {stekker_se}")
+    controle("snelladen-stekker-eruit: geen melding over een herstart, wel dat hij afgekoppeld is",
+             not meldingen(vl, "opnieuw gestart") and len(meldingen(vl, "afgekoppeld")) == 1, f"{stekker_se}")
 if (vl := v("auto-neemt-minder")):
     limieten = [(t, d.get("current")) for t, dienst, d in vl.opdrachten if dienst == "set_charger_dynamic_limit"]
     print(f"  neemt minder: limieten {[(f'{t:%H:%M:%S}', a) for t, a in limieten]}")

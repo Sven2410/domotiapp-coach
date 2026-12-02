@@ -17667,6 +17667,14 @@ class ChargerCoach:
         # zijn accustand nog niet vol was. Dat hoort de bewoner te lezen, ook
         # als het lukt: de Ford-app zei op 06-09-2026 "charging error" en dan
         # wil je weten dat er iemand iets deed.
+        # Behalve als de paal nu zelf zegt dat de kabel eruit is (v0.257.0). Wie de stekker eruit trekt, laat de auto eerst
+        # de sessie stoppen: de paal zegt dan een paar tellen `completed`, en daarna `disconnected`. In een klantwoning op
+        # 20-11-2026 om 11:25:36 `completed` bij 56%, de coach startte de paal opnieuw, om 11:25:38 `disconnected`, en om
+        # 11:25:44 kwam deze melding als kritiek: de coach gelooft een kabel eruit pas na `KABEL_ONTDREUN`, dus hing de
+        # auto voor hem nog aan de paal. De start naar een paal zonder auto doet niets; de melding wel.
+        if device_id in self._herstart_melden and self._echt_los.get(device_id):
+            self._herstart_melden.discard(device_id)
+            _LOGGER.info("%s: klaar en daarna de kabel eruit; geen melding over de herstart", device_id)
         if device_id in self._herstart_melden:
             self._herstart_melden.discard(device_id)
             stand = f" {round(car.soc_percent)}%" if car.soc_percent is not None else ""

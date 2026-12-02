@@ -20745,6 +20745,50 @@ paneel290 = (BRONMAP / "frontend" / "domotiapp-coach-panel.js").read_text(encodi
 controle("het paneel stuurt het bericht als bericht", '"domotiapp_coach/berichten/read", ...(id ? { bericht: id }' in paneel290
          and "...(id ? { id } : {})" not in paneel290)
 
+print("=== 291. klaar en daarna de kabel eruit: geen melding over een herstart (v0.257.0) ===")
+# Een klantwoning op 20-11-2026: Snelladen, de bewoner trekt de stekker eruit. De paal zegt om 11:25:36 `completed` bij
+# 56%, de coach start hem opnieuw (eis 7), om 11:25:38 `disconnected`, en om 11:25:44 een kritieke melding "klaar ...
+# niet vol ... opnieuw gestart". De coach gelooft de kabel eruit pas na `KABEL_ONTDREUN`.
+
+
+def stekker291(daarna):
+    inst = instellingen()
+    inst["strategy"]["schedules"][0]["window"]["done_by"] = "06:00"
+    inst["car_soc"] = [{"device": "dev-laadpaal", "car": "car-1", "percent": 55.0, "meter": 100.0}]
+    hass, _, coach = bouw(huis(status="charging", stroom=13.5, vermogen=3070.0, teruglevering=0.0, afname=1800.0), inst)
+    asyncio.run(ronde(coach, inst, dt.datetime(2026, 11, 20, 11, 24, 44)))
+    hass.states.zet("sensor.laadpaal_status", "completed")
+    hass.states.zet("sensor.laadpaal_teller", "100.4")
+    _, v = asyncio.run(ronde(coach, inst, dt.datetime(2026, 11, 20, 11, 25, 36)))
+    starts = [d for d in v if d[0] == "easee" and d[2].get("action_command") == "start"]
+    hass.states.zet("sensor.laadpaal_status", daarna)
+    meldingen = []
+    for sec in (44, 104, 164, 224):
+        _, v = asyncio.run(ronde(coach, inst, dt.datetime(2026, 11, 20, 11, 25, 0) + dt.timedelta(seconds=sec)))
+        meldingen += [d[2]["message"] for d in v if d[0] == "notify"]
+    return starts, meldingen
+
+
+starts291, los291 = stekker291("disconnected")
+print(f"  stekker eruit: {len(starts291)} start, meldingen {los291}")
+controle("klaar bij 55%, twee tellen later de kabel eruit: geen melding over een herstart",
+         len(starts291) == 1 and not any("opnieuw gestart" in m for m in los291), f"{los291}")
+starts291b, blijft291 = stekker291("completed")
+print(f"  blijft klaar: {len(starts291b)} start, meldingen {blijft291}")
+controle("blijft de paal klaar zeggen, dan wel de melding, zoals eis 7 wil",
+         len(starts291b) == 1 and any("opnieuw gestart" in m for m in blijft291), f"{blijft291}")
+# Een Alfen zegt `disconnected` uit zijn kabelsensor (`_status_afgeleid`): dezelfde vlag.
+inst291 = instellingen(devices=[ALFEN])
+hass291, _, coach291 = bouw(huis90(), inst291)
+asyncio.run(ronde90(coach291, inst291, dt.datetime(2026, 11, 20, 11, 24)))
+hass291.states.zet("sensor.alfen_aangesloten", "off")
+coach291._herstart_melden.add("dev-alfen")
+_, v291 = asyncio.run(ronde90(coach291, inst291, dt.datetime(2026, 11, 20, 11, 25, 44)))
+alfen291 = [d[2]["message"] for d in v291 if d[0] == "notify" and "opnieuw gestart" in d[2].get("message", "")]
+controle("een Alfen zonder kabel: de paal zegt los, en geen melding over een herstart",
+         coach291._echt_los.get("dev-alfen") is True and not alfen291 and "dev-alfen" not in coach291._herstart_melden,
+         f"{coach291._echt_los} {alfen291}")
+
 print("=== 281. Coach Assist laat zien dat hij bezig is: de puntjes (v0.243.0) ===")
 # De eigenaar op 25-11-2026: "Laat ook zien dat een bericht in behandeling is met 3 puntjes die bewegen". Op de opslag
 # van proef 264, na de herstart daar.

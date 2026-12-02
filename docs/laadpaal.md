@@ -2320,3 +2320,29 @@ doet dat nu ook. In de eerste ronde na een herstart wordt de tellerstand van de 
 de teller nog niet gelezen heeft.
 
 Scenario's `snelladen-avond` en `accustand-herstart` in het virtuele huis, en proef 287 in test_coach.py.
+
+## Klaar en daarna de kabel eruit: geen melding over een herstart (v0.257.0)
+
+Wie de stekker eruit trekt, laat de auto eerst de sessie stoppen. De paal zegt dan een paar tellen `completed`, en
+daarna `disconnected`. In een klantwoning op 20-11-2026, met Snelladen:
+
+| tijd | wat |
+|---|---|
+| 11:25:36 | de paal zegt `completed`, de auto meldt 55,5%; de coach gelooft "klaar" niet en start de paal opnieuw (eis 7, `_niet_vol`) |
+| 11:25:38 | de paal zegt `disconnected` |
+| 11:25:44 | kritieke melding: "Laadpaal zei dat ... klaar was, maar hij staat op 56% en dat is niet vol. De coach heeft de paal een keer opnieuw gestart." |
+
+De coach gelooft een kabel eruit pas na `KABEL_ONTDREUN` (30 s), tegen een Easee die bij een herstart twee tellen
+`disconnected` zegt. Voor hem hing de auto om 11:25:44 dus nog aan de paal, en de melding ging.
+
+Nu gaat die melding niet als de paal op dat moment zelf zegt dat de kabel eruit is (`_echt_los`, ook bij een Alfen,
+die het uit zijn kabelsensor afleidt). De start van 11:25:36 blijft: naar een paal zonder auto doet hij niets, en de
+herstart van eis 7 komt bij een echte storing zo nog steeds meteen. De werkbon stelde ook voor om "klaar" pas te
+geloven als het een halve minuut blijft staan; dat schuift de herstart bij een echte storing tot ruim een minuut op en
+raakt de proeven van eis 7, en het was voor de melding niet nodig.
+
+Proeven: 291 in test_coach.py (klaar bij 55% en twee tellen later los: geen melding, wel "afgekoppeld"; klaar dat blijft:
+de melding zoals altijd; een Alfen zonder kabel). In het virtuele huis `snelladen-stekker-eruit`, met de gebeurtenis
+`stekker_eruit` (de paal zegt `completed` tot de kabel los is, en de auto meldt bij het stoppen een verse stand): met
+v0.256.0 om 12:40:02 de melding "opnieuw gestart", nu alleen "afgekoppeld om 12:40". Niet in het echt beproefd.
+
