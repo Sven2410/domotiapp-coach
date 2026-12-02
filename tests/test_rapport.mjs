@@ -1996,6 +1996,21 @@ proef("bij een stuurbare laadpaal kies je de modus zonder planning en het vermog
   assert.equal(voorkeurHtml({ id: "b", type: "boiler", controllable: true, entities: { switch: "switch.b" } }), "", "een boiler heeft geen laadmodus");
 });
 
+// De eigenaar op 12-11-2026: bij een contract "met vaste tijden van goedkope prijzen" hoeft de bewoner geen accustand
+// door te geven (v0.259.0).
+proef("een nieuwe paal onder vaste goedkope tijden: Zonder accustand, in de goedkope uren staat aan", async () => {
+  const { vasteGoedkopeTijden } = await import("../custom_components/domotiapp_coach/frontend/src/toepassing.js");
+  assert.equal(vasteGoedkopeTijden({ country: "PT", pt: { tarifa: "bi" } }), true, "bi-horário");
+  assert.equal(vasteGoedkopeTijden({ country: "PT", pt: { tarifa: "tri" } }), true, "tri-horário");
+  assert.equal(vasteGoedkopeTijden({ country: "PT", pt: {} }), true, "zonder keuze rekent de coach met bi");
+  assert.equal(vasteGoedkopeTijden({ country: "PT", pt: { tarifa: "simples" } }), false, "simples: één prijs");
+  assert.equal(vasteGoedkopeTijden({ type: "fixed" }), false, "een vast contract in Nederland: één prijs per uur");
+  assert.equal(vasteGoedkopeTijden({ type: "dynamic" }), false, "dynamisch: geen vaste tijden");
+  assert.equal(vasteGoedkopeTijden(undefined), false, "zonder contract");
+  const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/devices.js", import.meta.url), "utf-8");
+  assert.match(bron, /goedkoop_blok: vasteGoedkopeTijden\(this\.draft_\?\.contract\),/, "een nieuwe paal neemt het contract");
+});
+
 proef("een nieuwe paal begint op zon, en de kaart heeft Continu en Zon naast Snel", () => {
   const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/devices.js", import.meta.url), "utf-8");
   assert.match(bron, /charge_mode: "zon",\s*continuous_amps: 6,/);

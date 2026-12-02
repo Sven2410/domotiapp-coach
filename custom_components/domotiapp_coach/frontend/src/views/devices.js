@@ -62,7 +62,7 @@ import {
   typeMeta,
 } from "../devices.js";
 import { duration } from "../format.js";
-import { drieFasen } from "../toepassing.js";
+import { drieFasen, vasteGoedkopeTijden } from "../toepassing.js";
 import { datum, getal, locale, t } from "../i18n.js";
 import {
   DacEditorElement,
@@ -192,6 +192,9 @@ class DacViewDevices extends DacEditorElement {
         charge_mode: "zon",
         continuous_amps: 6,
         solar_start_percent: 90,
+        // Onder een contract met vaste goedkope tijden (bi- of tri-horário) hoeft de bewoner geen accustand door te
+        // geven (v0.259.0). De eigenaar op 12-11-2026: behalve "met vaste tijden van goedkope prijzen".
+        goedkoop_blok: vasteGoedkopeTijden(this.draft_?.contract),
       };
       this.draft_.devices.push(device);
       // A new device has nothing filled in yet, so it opens on its fields.

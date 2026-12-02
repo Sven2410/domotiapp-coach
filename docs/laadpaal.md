@@ -2346,3 +2346,29 @@ de melding zoals altijd; een Alfen zonder kabel). In het virtuele huis `snellade
 `stekker_eruit` (de paal zegt `completed` tot de kabel los is, en de auto meldt bij het stoppen een verse stand): met
 v0.256.0 om 12:40:02 de melding "opnieuw gestart", nu alleen "afgekoppeld om 12:40". Niet in het echt beproefd.
 
+## De vraag naar de accustand: weg op elke telefoon na een antwoord, en vaste goedkope tijden (v0.259.0)
+
+De eigenaar op 12-11-2026, op het kostenverslag van 10-11: "de coach moet altijd de accu stand weten", behalve bij een
+contract "met vaste tijden van goedkope prijzen": "Bij dynamisch contract en vast contract moet hij de accu stand weten
+en dat geeft de bewoner dan door. Misschien iets van een clickable notificatie." Eis 6 blijft dus: geen
+lege accu aannemen om te kunnen plannen. Het verslag rekende het na in het virtuele huis: de Ford zonder accustand
+vrijdag 19:01 aan de paal, niemand geeft hem door, en het vangnet laadt zaterdag van 22:30 tot 04:30. € 18,10, tegen
+€ 7,78 met een bekende stand.
+
+Het antwoord in de melding zelf (knoppen en een veld) en tikken naar de kaart zijn er sinds v0.232.0. Nu:
+
+- **De vraag gaat van elke telefoon weg zodra iemand de stand doorgeeft**, in de melding, op de kaart of in het paneel
+  (`accustand_opgegeven` → `_async_vraag_weg`: `clear_notification` met de tag `coach-accustand-<paal>`, naar iedereen
+  die kritiek krijgt). Alleen als de coach erom vroeg (`_soc_asked`, dat een herstart overleeft); een tweede bewoner
+  hoeft dan niet nog eens.
+- **Een nieuwe paal onder een contract met vaste goedkope tijden** krijgt Zonder accustand, in de goedkope uren
+  standaard aan (`vasteGoedkopeTijden` in toepassing.js): Portugal met bi- of tri-horário. Een vast contract in Nederland
+  kent in de coach één prijs per uur, een dynamisch contract geen vaste tijden. Bij een paal die er al is verandert
+  niets.
+
+In het virtuele huis `klantwoning-geen-accustand-antwoord`: dezelfde beurt, en de bewoner geeft om 19:20 de stand door
+in de melding (gebeurtenis `melding_antwoord`). € 7,78, net als met een auto die zijn stand meldt, en de vraag gaat weg.
+Het virtuele huis zet de coach nu in `hass.data`, zoals `async_get_coach`. Proef 293 in test_coach.py (twee bewoners: in
+de melding, op de kaart na de vraag van het vangnet, zonder vraag niets, en een antwoord na een herstart), en een proef
+in test_rapport.mjs. Of `clear_notification` op elke telefoon werkt, kan alleen in het echt.
+
