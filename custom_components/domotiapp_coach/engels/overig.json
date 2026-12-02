@@ -48,6 +48,7 @@
   "Hij laadt van het net op {kw}.": "It charges from the grid at {kw}.",
   "Stroom kost nu {prijs} en dat is goedkoper dan wat de batterij je straks bespaart.": "Electricity now costs {prijs}, which is less than the battery will save you later.",
   "Vandaag hoort de batterij een keer helemaal vol, voor het balanceren van de cellen. Dit zijn daar de goedkoopste uren voor: hij laadt van het net op {kw}.": "Today the battery should be fully charged once, to balance the cells. These are the cheapest hours for that: it charges from the grid at {kw}.",
+  "Uiterlijk {dag} hoort de batterij een keer helemaal vol, voor het balanceren van de cellen. Dit zijn daar de goedkoopste uren voor: hij laadt van het net op {kw}.": "By {dag} at the latest the battery should be fully charged once, to balance the cells. These are the cheapest hours for that: it charges from the grid at {kw}.",
   "Terugleveren brengt nu {prijs} op, meer dan het straks kost om bij te laden. Hij levert aan het net.": "Exporting now earns {prijs}, more than topping up will cost later. It exports to the grid.",
   "De batterij is leeg tot aan zijn ondergrens. Zonoverschot gaat er wel in.": "The battery is empty down to its lower limit. Solar surplus does go in.",
   "Stroom kost nu {prijs}, en wat er in de batterij zit bespaart straks meer. Hij bewaart het; zonoverschot gaat er wel in.": "Electricity now costs {prijs}, and what is in the battery will save more later. It keeps it; solar surplus does go in.",

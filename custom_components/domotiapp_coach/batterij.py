@@ -52,6 +52,7 @@ from .planner import (
     zon_tussen,
     piek_dicht,
     price_now,
+    _dagnaam,
 )
 from .taal import t
 
@@ -108,6 +109,13 @@ VOL_GEWICHT = 10.0
 # en niet zeven: de beurt van vorige week eindigde ergens op die dag, en met
 # zeven dagen zou hij deze week pas op datzelfde uur weer mogen beginnen.
 VOL_NA = timedelta(days=6)
+# Hoeveel dagen na de gekozen dag de beurt nog mag (v0.262.0). Uit het kostenverslag van 10-11-2026: een beurt die op een
+# vaste dag moest, kostte € 0,52 tot € 0,66 per keer, ongeveer € 30 per jaar per huis, en maakte in vijf van de 63
+# batterijscenario's het huis met batterij duurder dan zonder. De eigenaar op 12-11-2026, op het advies "ja, met
+# hoogstens drie dagen": "5. ja." Binnen die ruimte pakt de som de goedkoopste kans die hij ziet: een middag waarop de
+# zon hem vol brengt, of een goedkope nacht. Zolang het eind voorbij de bekende prijzen ligt, dwingt hij nog niets af;
+# daarna gaat het zoals op de dag zelf. Nooit langer dan `VOL_NA` plus deze ruimte zonder volle batterij.
+VOL_RUIMTE = timedelta(days=3)
 
 # Wanneer de batterij als vol telt voor die beurt: binnen zoveel procentpunt
 # van zijn eigen laadgrens. Een accusensor is nooit fijner dan een procent; zie
@@ -408,9 +416,17 @@ def vol_voor(
         return None
     if laatst_vol is not None and echte_duur(laatst_vol, now) < VOL_NA:
         return None
-    if now.weekday() != dag:
+    # Sinds v0.262.0 mag hij tot `VOL_RUIMTE` na de gekozen dag (de dag zelf telt mee als nul).
+    sinds = (now.weekday() - dag) % 7
+    if sinds > VOL_RUIMTE.days:
         return None
-    return (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    gekozen = now.date() - timedelta(days=sinds)
+    eind = datetime.combine(gekozen + timedelta(days=1) + VOL_RUIMTE, datetime.min.time())
+    if laatst_vol is not None:
+        # En nooit langer dan `VOL_NA` plus de ruimte na de vorige keer vol, op hele dagen.
+        uiterst = datetime.combine(laatst_vol.date() + timedelta(days=1) + VOL_NA + VOL_RUIMTE, datetime.min.time())
+        eind = min(eind, max(uiterst, datetime.combine(now.date() + timedelta(days=1), datetime.min.time())))
+    return eind
 
 
 def vol_lukt_nog(now: datetime, b: Batterij, dicht: bool) -> bool:
@@ -427,12 +443,15 @@ def vol_lukt_nog(now: datetime, b: Batterij, dicht: bool) -> bool:
         return True
     uren = echte_uren(now, b.vol_voor) if b.vol_voor > now else 0.0
     if dicht:
-        # De avondpiek van vandaag; die van morgen ligt na `vol_voor`, middernacht.
-        piek_van = datetime.combine(now.date(), EVENING_PEAK_START)
-        piek_tot = datetime.combine(now.date(), EVENING_START)
-        van, tot = max(now, piek_van), min(b.vol_voor, piek_tot)
-        if tot > van:
-            uren -= echte_uren(van, tot)
+        # De avondpieken tot `vol_voor` (sinds v0.262.0 kunnen dat er meer zijn: de beurt mag een paar dagen schuiven).
+        dag = now.date()
+        while datetime.combine(dag, EVENING_PEAK_START) < b.vol_voor:
+            piek_van = datetime.combine(dag, EVENING_PEAK_START)
+            piek_tot = datetime.combine(dag, EVENING_START)
+            van, tot = max(now, piek_van), min(b.vol_voor, piek_tot)
+            if tot > van:
+                uren -= echte_uren(van, tot)
+            dag += timedelta(days=1)
     return tekort <= max(0.0, uren) * b.max_charge_w / 1000.0 * eta_in(b)
 
 
@@ -1841,6 +1860,11 @@ def plan_batterij(
                     "Vandaag hoort de batterij een keer helemaal vol, voor het balanceren van de cellen. "
                     "Dit zijn daar de goedkoopste uren voor: hij laadt van het net op {kw}.",
                     kw=_kw(vermogen),
+                ) if (b.vol_voor - timedelta(minutes=1)).date() <= now.date() else t(
+                    # De beurt mag schuiven (v0.262.0): de laatste dag is nog niet vandaag.
+                    "Uiterlijk {dag} hoort de batterij een keer helemaal vol, voor het balanceren van de cellen. "
+                    "Dit zijn daar de goedkoopste uren voor: hij laadt van het net op {kw}.",
+                    dag=_dagnaam(b.vol_voor - timedelta(minutes=1), now), kw=_kw(vermogen),
                 ),
                 plan=kijk,
                 rule="netladen" if b.vol_voor is None else "volle-beurt",

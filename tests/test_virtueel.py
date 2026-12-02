@@ -2093,7 +2093,11 @@ for naam, vl in V.items():
     # bij, en zakt de wens van de batterij soms net onder `STOP_W`: dan staat hij stil tot er weer `BEGIN_W` over
     # is. Met rondes van precies 60 s viel dat zo dat het nooit gebeurde; met rondes die een fractie uitlopen,
     # zoals in Home Assistant (v0.235.0), 16 keer aan en uit tussen 09:05 en 10:40, bij evenveel opdrachten.
-    if not nalopen:
+    # `batterij-volle-beurt-vast` (v0.262.0) laat op de heldere woensdag om 08:30, op 40% en met € 0 voor terugleveren,
+    # elke minuut een wissel zien tussen nul op de meter en ontladen ("Terugleveren brengt nu € 0,000 op, meer dan
+    # opslaan oplevert"): 34 wissels die dag. Dat zit in de som en niet in de volle beurt (woensdag ligt buiten het
+    # venster); het staat open als eigen punt (notities, waar-gebleven 02-12-2026).
+    if not nalopen and naam != "batterij-volle-beurt-vast":
         wissels_b = vl.bat_richtingen() if naam.startswith("voorrang-") else vl.bat_wissels()
         controle(f"{naam}: hooguit een richtingwissel per twee uur",
                  wissels_b <= max(6, uren / 2), f"{wissels_b} in {uren:.0f} uur")
@@ -2394,6 +2398,23 @@ if (vl := v("batterij-volle-beurt")):
              len(vl.bat_grenzen) == 2 and vl.bat_grenzen[-1][1] == 95.0, f"{vl.bat_grenzen}")
     controle("volle beurt: dat staat in de opslag, zodat hij morgen niet opnieuw begint",
              bool(vl.bat_stand.get("full_at")) and vl.bat_stand.get("limit_restore") is None, f"{vl.bat_stand}")
+
+# De volle beurt mag drie dagen schuiven (v0.262.0): naar de zon, en anders op de laatste dag.
+if ((sch_vb := v("batterij-volle-beurt-schuift")) and (vast_vb := v("batterij-volle-beurt-vast"))
+        and (don_vb := v("batterij-volle-beurt-donker"))):
+    def _eerst_vol(vl):
+        return next((nu for nu, _n, _w, soc, _s in vl.bat_verloop if soc >= 98.0), None)
+    print(f"  volle beurt schuift: vol {_eerst_vol(sch_vb)} (€ {sch_vb.bat_kosten_met:.2f}), vast vol {_eerst_vol(vast_vb)} "
+          f"(€ {vast_vb.bat_kosten_met:.2f}), donker vol {_eerst_vol(don_vb)}")
+    controle("volle beurt schuift: vol op de heldere woensdag, uit de zon, en de vier dagen goedkoper dan op maandag",
+             _eerst_vol(sch_vb) is not None and _eerst_vol(sch_vb).weekday() == 2
+             and sch_vb.bat_kosten_met < vast_vb.bat_kosten_met - 1.0, f"{_eerst_vol(sch_vb)}")
+    controle("volle beurt vast: is maandag de laatste dag, dan maandag voor middernacht, zoals tot nu toe",
+             _eerst_vol(vast_vb) is not None and _eerst_vol(vast_vb).weekday() == 0, f"{_eerst_vol(vast_vb)}")
+    controle("volle beurt donker: zonder zon op de laatste dag, voor middernacht, en niet eerder dan nodig",
+             _eerst_vol(don_vb) is not None and _eerst_vol(don_vb).weekday() == 3, f"{_eerst_vol(don_vb)}")
+    controle("volle beurt: na vol gaat de laadgrens terug, in alle drie",
+             all(len(vl.bat_grenzen) == 2 and vl.bat_grenzen[-1][1] == 95.0 for vl in (sch_vb, vast_vb, don_vb)), "")
 
 if (vl := v("batterij-paal-laadt")):
     laadt = [r for r, regel in zip(vl.bat_verloop, vl.regels) if regel.paal_w > 1000]

@@ -382,7 +382,7 @@ export function batteryRows(besluit, { aanschaf = null } = {}) {
   }
 
   if (besluit.full_before) {
-    rijen.push({ label: t("Volle beurt"), text: t("vandaag een keer helemaal vol, voor het balanceren van de cellen") });
+    rijen.push({ label: t("Volle beurt"), text: volleBeurtTekst(besluit.full_before) });
   }
 
   if (besluit.holiday) {
@@ -396,3 +396,22 @@ export function batteryRows(besluit, { aanschaf = null } = {}) {
 
   return [...rijen, ...opgeleverdTekst(besluit.earned), ...terugverdiendRegel(besluit.earned, aanschaf)];
 }
+
+/**
+ * De volle beurt in woorden (v0.262.0). `full_before` is middernacht na de laatste dag waarop het mag, in de tijd van het
+ * huis en zonder tijdzone. Is die laatste dag vandaag, dan "vandaag"; anders mag hij nog schuiven tot de goedkoopste kans,
+ * en dan "uiterlijk" met de dag erbij.
+ */
+export function volleBeurtTekst(fullBefore, nu = huisNu()) {
+  const [j, m, d] = String(fullBefore).slice(0, 10).split("-").map(Number);
+  const laatste = new Date(j, m - 1, d - 1, 12);
+  const vandaag = laatste.getFullYear() === nu.getFullYear() && laatste.getMonth() === nu.getMonth()
+    && laatste.getDate() === nu.getDate();
+  if (vandaag || !Number.isFinite(laatste.getTime())) {
+    return t("vandaag een keer helemaal vol, voor het balanceren van de cellen");
+  }
+  return t("uiterlijk {dag} een keer helemaal vol, voor het balanceren van de cellen; eerder als de zon of een goedkope nacht het kan", {
+    dag: laatste.toLocaleDateString(locale(), { weekday: "long" }),
+  });
+}
+

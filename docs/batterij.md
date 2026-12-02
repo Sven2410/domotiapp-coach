@@ -3075,3 +3075,30 @@ blijft de oude zin, want daar klopt hij. Helpt hij de auto boven de grens van de
 Proef 69 in test_batterij.py, en in het virtuele huis `growatt-paal-laadt` (de Growatt op 96%, de auto om 13:20 op
 Snel). Niet in het echt beproefd.
 
+## De wekelijkse volle beurt mag drie dagen schuiven (v0.262.0)
+
+Uit het kostenverslag van 10-11-2026: de volle beurt op een vaste dag kostte € 0,52 tot € 0,66 per keer, ongeveer € 30
+per jaar per huis, en maakte in vijf van de 63 batterijscenario's het huis met batterij duurder dan zonder. De eigenaar op
+12-11-2026, op het advies "ja, met hoogstens drie dagen": "5. ja."
+
+- **Het venster** (`vol_voor`, `VOL_RUIMTE`): de beurt gaat open op de gekozen dag, als de batterij de afgelopen zes dagen
+  (`VOL_NA`) niet vol was, en moet af zijn voor middernacht na de derde dag daarna. Was de vorige keer vol meer dan
+  `VOL_NA` plus `VOL_RUIMTE` geleden, dan blijft het eind daar, en anders minstens het eind van vandaag: nooit langer dan
+  ongeveer negen dagen zonder volle batterij.
+- **De goedkoopste kans die hij ziet.** De laadgrens gaat aan het begin van het venster naar 100, dus een middag waarop de
+  zon hem vol brengt telt meteen. Het gewicht van `VOL_GEWICHT` hangt aan het blok met het eind erin: zolang dat voorbij
+  de bekende prijzen ligt, dwingt de som niets af; komt het in beeld, dan pakt hij de goedkoopste uren tot dan, zoals op
+  de dag zelf. Op de laatste dag gaat het zoals altijd.
+- **Wat het zegt**: "Uiterlijk morgen hoort de batterij een keer helemaal vol ..." zolang de laatste dag niet vandaag is,
+  en in het paneel "uiterlijk donderdag een keer helemaal vol ...; eerder als de zon of een goedkope nacht het kan"
+  (`volleBeurtTekst`). `vol_lukt_nog` telt de avondpiek van elke dag tot het eind.
+- **Per merk.** Anker schrijft geen strikte wekelijkse beurt voor: de handleidingen noemen een volle lading eens per drie
+  maanden, en het balanceren doet het BMS zelf bovenin. Een Growatt doet niet mee aan de beurt van de coach. Van andere
+  merken weten we het niet; er is geen merk dat het strikt wekelijks vraagt.
+
+In het virtuele huis, vier dagen vanaf de gekozen maandag, bewolkt en woensdag helder: `batterij-volle-beurt-schuift` is
+woensdag om 13:27 vol uit de zon, € 0,27 over de vier dagen, tegen € 2,22 als maandag de laatste dag is en hij die dag van
+het net moet (`batterij-volle-beurt-vast`). Zonder zon (`batterij-volle-beurt-donker`) op donderdag, de laatste dag. De
+scenario's van v0.158.0 en v0.246.0 kregen een gekozen dag drie dagen eerder, zodat hun dag de laatste van het venster
+is. Proef 8 en 70 in test_batterij.py, en een proef in test_rapport.mjs. Niet in het echt beproefd.
+
