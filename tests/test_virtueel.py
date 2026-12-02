@@ -3264,6 +3264,15 @@ if (zonder_zs := v("growatt-zon-onzeker-zonder")) and (soort_zs := v("growatt-zo
              f"{_nacht_net(soort_zs):.2f} {soort_zs.bat_kosten_met:.3f}")
     controle("zon per soort dag: de kaart zegt dat hij met de dagen met een verwachting als deze rekent", bool(zin_zs), "")
 
+if (vl := v("growatt-paal-laadt")):
+    # Een batterij met een laadschema helpt de auto zelf mee (v0.261.0): de kaart zegt dat, en niet "geeft niets af".
+    uit_pl = sum(max(0.0, -w) * vl.stap_uur / 1000 for nu, _n, w, _s, _st in vl.bat_verloop if nu.hour >= 14)
+    niets_pl = [(t, r) for t, r in vl.bat_redenen if "geeft niets af" in r]
+    eerlijk_pl = [(t, r) for t, r in vl.bat_redenen if "laadschema helpt de batterij de auto zelf mee" in r]
+    print(f"  growatt-paal-laadt: na 14:00 {uit_pl:.2f} kWh uit de batterij, {len(eerlijk_pl)} keer de eerlijke zin")
+    controle("growatt-paal-laadt: de Growatt helpt de auto, en de kaart zegt nergens dat hij niets afgeeft",
+             uit_pl > 1.0 and eerlijk_pl and not niets_pl, f"{niets_pl[:2]}")
+
 # De paal meldt een auto die weg is (v0.208.0). Een Alfen in een klantwoning op 07-11-2026 bleef "auto
 # aangesloten" melden nadat de Tesla wegreed; om 02:20 kwam de kritieke melding dat hij geen stroom afnam.
 if (weg_a := v("alfen-auto-weg")) and (gast_a := v("alfen-auto-weg-gast")):

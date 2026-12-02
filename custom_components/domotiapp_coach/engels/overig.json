@@ -58,6 +58,7 @@
   "De laadpaal laadt, en de batterij zit boven {grens}%: tot daar helpt hij de auto.": "The charger is charging, and the battery is above {grens}%: down to that level it helps the car.",
   "De laadpaal laadt. De batterij helpt de auto om {tijd}, op een duurder laaduur, en geeft nu niets af.": "The charger is charging. The battery helps the car at {tijd}, in a more expensive charging hour, and discharges nothing now.",
   "De laadpaal laadt, dus de batterij geeft niets af.": "The charger is charging, so the battery discharges nothing.",
+  "De laadpaal laadt. Buiten de vakken van zijn laadschema helpt de batterij de auto zelf mee; dat kan de coach niet tegenhouden.": "The charger is charging. Outside the slots of its charging schedule the battery helps the car by itself; the coach cannot stop that.",
   "Zonoverschot gaat er nog wel in.": "Solar surplus still goes in.",
 
   "Laadt op zon": "Charging on solar",

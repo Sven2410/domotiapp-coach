@@ -2149,6 +2149,18 @@ def _met_paal(
     besluit.stand = ZONNELADEN if besluit.stand == NUL else STANDBY
     besluit.power_w = 0.0
     om = besluit.auto_hulp_om
+    if b is not None and b.kan_vasthouden:
+        # Een batterij met een laadschema (v0.261.0), zoals een Growatt: de coach houdt hem alleen in een vak van zijn
+        # schema vast, en daarbuiten doet hij zelf nul op de meter, ook met de auto erbij (v0.186.0). In een klantwoning
+        # op 05-11-2026 zei de kaart van 13:25 tot 14:59 "De laadpaal laadt, dus de batterij geeft niets af", terwijl de
+        # Growatt 3 tot 4 kW in de auto ontlaadde (96 naar 62%). De eigenaar op 12-11-2026: de zin eerlijk maken, het
+        # gedrag niet.
+        besluit.reason = t(
+            "De laadpaal laadt. Buiten de vakken van zijn laadschema helpt de batterij de auto zelf mee; dat kan de "
+            "coach niet tegenhouden."
+        )
+        besluit.rule = "paal-laadt"
+        return besluit
     besluit.reason = (
         (
             t("De laadpaal laadt. De batterij helpt de auto om {tijd}, op een duurder laaduur, en geeft nu niets af.",

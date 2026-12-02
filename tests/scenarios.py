@@ -2069,6 +2069,15 @@ growatt_vasthouden = growatt_bihorario.kopie(
 # tekort omdat elk kwartier een kwart van de zon kreeg; het was meer, want de zon loopt op.
 # Bijladen levert dan een paar cent op, en de eigenaar wil een ondergrens van € 0,05.
 OCHTEND_ZON = {9: 2.95, 10: 4.5, 11: 5.5, 12: 6.0, 13: 6.0, 14: 5.5, 15: 4.5, 16: 3.0, 17: 1.5, 18: 0.4}
+# Een klantwoning op 05-11-2026 (v0.261.0): de auto laadt overdag, en de Growatt helpt zelf mee (de coach houdt hem
+# alleen in een vak van zijn laadschema vast, v0.186.0). De kaart zei "De laadpaal laadt, dus de batterij geeft niets af"
+# terwijl hij 3 tot 4 kW in de auto ontlaadde.
+growatt_paal_laadt = growatt_bihorario.kopie(
+    naam="growatt-paal-laadt",
+    uitleg="de Growatt op 96% om 13:00, de auto om 13:20 aan de paal en Snel: de Growatt helpt zelf mee",
+    batterij=Batterij(**{**GROWATT_SPH, "soc": 96.0}), auto=BUS, begin="2026-10-22 13:00", kabel_erin="13:20",
+    schema_aan=False, duur_uren=5, stap_seconden=15, gebeurtenissen=[("13:25", "snelladen", True)],
+)
 growatt_ochtend = growatt_bihorario.kopie(
     naam="growatt-ochtend",
     uitleg="dezelfde Growatt leeg om 21:30 en een zonnige ochtend die het dure uur bijna dekt: bijladen levert minder op dan € 0,05",
@@ -2453,6 +2462,7 @@ ALLE = [
     planning_auto_eerst, planning_accu_eerst,
     *HERSTART,
     growatt_bihorario, growatt_zon, growatt_vreemd, growatt_opstart, growatt_opstart_nooit, growatt_eigen_zon, growatt_schaduw, growatt_vasthouden,
+    growatt_paal_laadt,
     growatt_zon_onzeker_zonder, growatt_zon_onzeker, growatt_zon_te_hoog, growatt_zon_soort,
     growatt_ochtend, growatt_ochtend_zonder_grens, growatt_herstart, growatt_weigert, growatt_terug_100,
     batterij_volgt_niet, batterij_volgt_niet_zelf, batterij_volgt_even_niet,
