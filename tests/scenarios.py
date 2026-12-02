@@ -1384,6 +1384,17 @@ auto_neemt_minder = Scenario(
     begin="2026-09-07 11:55", kabel_erin="12:00", schema_aan=False, duur_uren=1.25, stap_seconden=5,
     gebeurtenissen=[("12:01", "snelladen", True), ("12:15", "oven", 15), ("13:05", "kabel_uit", None)],
 )
+# Een klantwoning op 20-11-2026 (v0.257.0): Snelladen, en de bewoner trekt de stekker eruit. De auto stopt eerst de
+# sessie, de paal zegt twee tellen `completed` en dan `disconnected`. De coach startte de paal opnieuw voor "klaar maar
+# niet vol" en meldde dat als kritiek, terwijl de auto al los was.
+snelladen_stekker_eruit = Scenario(
+    "snelladen-stekker-eruit",
+    "snelladen op 3x25 A; om 12:40 trekt de bewoner de stekker eruit: twee tellen klaar, dan los",
+    contract="vast", zon=Zon(wolken="geen"), voorspeller="geen",
+    huis=Huis(basis_w=350.0), auto=replace(GROTE, soc=40.0), zekering=25.0, aansluiting_fasen=3,
+    begin="2026-09-07 11:55", kabel_erin="12:00", schema_aan=False, duur_uren=1.0, stap_seconden=2,
+    ronde_bij_status=True, gebeurtenissen=[("12:01", "snelladen", True), ("12:40", "stekker_eruit", 2)],
+)
 # Het voorval in een klantwoning op 05-11-2026 (v0.218.0): de auto laadt op Snel, en er komt in één keer een grote
 # last bij, het zwaarst op de derde fase. De meter meldde elke 14 s; fase 3 stond bijna een minuut op 35 A bij een
 # grens van 30. Omlaag hoort na twee metingen te gaan, niet na de helft van het venster van de mediaan.
@@ -2377,7 +2388,7 @@ ALLE = [
     vast_geen_klaar_tijd, vast_krap, vast_onhaalbaar,
     dyn_zonnig, dyn_bewolkt, dyn_geen_zon, dyn_markt, dyn_salderen, dyn_avond, dyn_grote_auto,
     dyn_negatief, dyn_kwartier_later, dyn_geen_klaar_tijd,
-    meter_teken, meter_teken_om, een_fase_krap, ford_geen_ruimte, eigen_marge, teller_achter, oven, puls_snelladen, auto_neemt_minder, zekering_sprong, zekering_sprong_hele, uitschieter_hele, uitschieter_hele_zonder, lastbewaker, warmtepomp, ford_bijkomen, ford_oude_opslag, warmtepomp_uit,
+    meter_teken, meter_teken_om, een_fase_krap, ford_geen_ruimte, eigen_marge, teller_achter, oven, puls_snelladen, auto_neemt_minder, snelladen_stekker_eruit, zekering_sprong, zekering_sprong_hele, uitschieter_hele, uitschieter_hele_zonder, lastbewaker, warmtepomp, ford_bijkomen, ford_oude_opslag, warmtepomp_uit,
     geen_soc, soc_opgegeven, soc_traag, laadgrens, laadgrens_ingesteld,
     opgegeven_doel, opgegeven_doel_herstart, opgegeven_grens,
     doel_onder_auto, soc_stappen, bijna_vol, auto_slaapt,
