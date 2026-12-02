@@ -306,9 +306,13 @@ class Staat:
         if isinstance(waarde, dict):
             self.state = waarde.get("state", "")
             self.attributes = dict(waarde.get("attributes") or {})
+            context = waarde.get("context") or {}
         else:
             self.state = waarde
             self.attributes = {}
+            context = {}
+        # Wie de toestand zette (v0.258.0): een gebruiker van Home Assistant, of None voor een integratie of de coach.
+        self.context = types.SimpleNamespace(user_id=context.get("user_id"), id=context.get("id"))
         # Home Assistant zet dit op elke toestand en de coach leest het: twee
         # sensoren van dezelfde paal die niet tegelijk gemeld hebben zeggen
         # samen niets over het aantal fasen. Zonder dit veld hier was het harnas
