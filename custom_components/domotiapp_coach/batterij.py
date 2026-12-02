@@ -231,6 +231,9 @@ class Batterij:
     nacht: bool = True
     # Wat hij nu doet, in watt aan de wisselstroomkant, laden positief.
     power_w: float | None = None
+    # Wat de meter nu zegt, in watt, afname positief, of None zonder meter (v0.263.0). Of een laadbeurt van
+    # het net al loopt (`_bijladen_loont`) leest hij hieraan af, niet aan de verwachting van dit blok.
+    net_w: float | None = None
     # Vóór wanneer de batterij een keer helemaal vol hoort te zijn, of None.
     # Zie `vol_voor`.
     vol_voor: datetime | None = None
@@ -860,7 +863,7 @@ def _bijladen_loont(
     eerste = next((i for i, u in enumerate(uren) if u.stand == NETLADEN and u.net_kwh > 0.005), None)
     if eerste is None:
         return b, som, None
-    if (b.power_w or 0.0) > LOOPT_W and som.huis and som.huis[0] > 0:
+    if _laadt_van_net(b, som):
         return b, som, None
     eind = next((u.start for u in uren[eerste + 1:] if u.kwh < -0.005), uren[-1].end)
     zonder_b = replace(b, net_laden_vanaf=eind)
@@ -872,6 +875,24 @@ def _bijladen_loont(
     if winst >= b.min_winst:
         return b, som, None
     return zonder_b, zonder, max(0.0, winst)
+
+
+def _laadt_van_net(b: Batterij, som: _Som) -> bool:
+    """Of de batterij nu van het net laadt: een laadbeurt die al loopt (`_bijladen_loont`).
+
+    Met een meter: wat hij laadt en wat het huis van het net haalt, allebei boven `LOOPT_W`. Zonder meter: hij
+    laadt in een blok waarin de verwachting geen zon over heeft. Tot v0.263.0 altijd dat laatste, en dat ging
+    mis op een ochtend met meer zon dan verwacht: de batterij laadde zon op in "nul op de meter", het blok
+    verwachtte nog 50 Wh tekort, en dan gold dat als een lopende beurt van het net die hij niet toetst. Een
+    minuut later, stil in "ontladen", toetste hij hem wel, en de grens aan bijladen (`min_winst`) gaf een
+    andere waarde van een kWh erbij. In het virtuele huis (`batterij-volle-beurt-vast`) wisselde hij zo op een
+    heldere woensdag elke minuut tussen nul op de meter en ontladen: 57 wissels in vier dagen.
+    """
+    if (b.power_w or 0.0) <= LOOPT_W:
+        return False
+    if b.net_w is not None:
+        return b.net_w > LOOPT_W
+    return bool(som.huis) and som.huis[0] > 0
 
 
 def _handelen_loont(
@@ -1900,16 +1921,18 @@ def plan_batterij(
                 inkoop_tot=inkoop, bijladen_winst=te_weinig,
             )
 
-    terug = None if leeg or piek or paal_laadt else _terugkopen(
+    # Een eigen naam: `terug` is de terugleverprijs, en die staat hieronder nog in de zinnen. Tot v0.263.0 heette
+    # dit ook `terug`, en dan zei de kaart "Terugleveren brengt nu € 0,000 op" bij een terugleverprijs van € 0,13.
+    terugkoop = None if leeg or piek or paal_laadt else _terugkopen(
         now, uren, koop, b, max(SCHIJF_MINIMUM, 0.01 * (b.capacity_kwh or 0.0), _overname_drempel(som, b)),
     )
-    if terug is not None:
+    if terugkoop is not None:
         return Besluit(
             STANDBY,
             reason=t(
                 "Hij houdt de batterij vast: om {tijd} laadt hij weer van het net bij, tegen {terug}, en met het "
                 "verlies in de batterij is dat duurder dan nu. Het huis haalt zolang van het net, tegen {prijs}.",
-                tijd=_clock(terug.start), terug=_euro(terug.price), prijs=_euro(koop),
+                tijd=_clock(terugkoop.start), terug=_euro(terugkoop.price), prijs=_euro(koop),
             ),
             plan=kijk, rule="vasthouden", waarde=eraf, uren=uren, auto_weg=auto_weg,
             inkoop_tot=inkoop, bijladen_winst=te_weinig,

@@ -9398,6 +9398,7 @@ class ChargerCoach:
             auto_boven=0.0 if schema else getal("car_above"),
             nacht=bool((settings.get("strategy") or {}).get("night_strategy", True)),
             power_w=self._batterij_w(device),
+            net_w=self._net_nu(settings)[0],
             vol_voor=vol_voor(
                 now, bool(eigen.get("weekly_full")) and not schema and self._vakantie(device) is None,
                 eigen.get("weekly_full_day"),

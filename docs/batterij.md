@@ -3102,3 +3102,22 @@ het net moet (`batterij-volle-beurt-vast`). Zonder zon (`batterij-volle-beurt-do
 scenario's van v0.158.0 en v0.246.0 kregen een gekozen dag drie dagen eerder, zodat hun dag de laatste van het venster
 is. Proef 8 en 70 in test_batterij.py, en een proef in test_rapport.mjs. Niet in het echt beproefd.
 
+
+## Zon opladen is geen laadbeurt van het net (v0.263.0)
+
+In het virtuele huis (`batterij-volle-beurt-vast`) wisselde de batterij op een heldere ochtend elke minuut tussen nul op
+de meter en ontladen, met een terugleverprijs van € 0,13: 57 wissels in vier dagen, elk een opdracht aan de batterij.
+
+- **Waarom:** `_bijladen_loont` toetst een laadbeurt van het net niet als die al loopt. "Loopt" was: de batterij laadt
+  meer dan `LOOPT_W` in een blok waarin de verwachting geen zon over heeft. Op een ochtend met meer zon dan verwacht
+  laadde de batterij zon op in nul op de meter, terwijl het blok nog 50 Wh tekort verwachtte: een lopende beurt, dus
+  niet getoetst, en een kWh erbij was meer waard dan terugleveren. Een minuut later, stil in ontladen, wel getoetst:
+  de grens aan bijladen (`min_winst`) haalde de beurt van 17:00 weg, en een kWh erbij was minder waard. Zo om en om.
+- **Nu** (`_laadt_van_net`): met een meter loopt er een beurt van het net als de batterij laadt en het huis tegelijk van
+  het net haalt, allebei boven `LOOPT_W` (`Batterij.net_w`, uit `_net_nu`). Zonder meter zoals het was.
+- **Erbij:** de zin "Terugleveren brengt nu {prijs} op, meer dan opslaan oplevert" zei altijd € 0,000. De naam `terug`
+  (de terugleverprijs) werd overschreven door de uitkomst van `_terugkopen`; die heet nu `terugkoop`.
+- Daarna 39 wissels in vier dagen, bij dezelfde kosten (€ 2,22). Wat er overblijft is één wissel rond een heel uur: de
+  terugleverprijs verandert per uur (€ 0,10 om 09:00, € 0,06 om 10:00), en een voller wordende batterij maakt een
+  kWh erbij minder waard dan terugleveren. Dat is een keuze, geen pendel. De grens "hooguit een richtingwissel per
+  twee uur" in test_virtueel.py geldt weer voor dit scenario. Proef 71 in test_batterij.py.
