@@ -329,5 +329,9 @@
   "{naam} is vrijgegeven, maar al sinds {tijd} niet bereikbaar. De coach start hem zodra hij terug is.": "{naam} is released, but has been unreachable since {tijd}. The coach will start it as soon as it is back.",
   "Snelladen staat aan, dus op vol vermogen": "Fast charge is on, so at full power",
   "de klaar-tijd is voorbij, dus op vol vermogen tot hij vol is": "the ready time has passed, so at full power until it is full",
-  "Na de opstart is de zonverwachting er nog niet. Van het net wacht hij daarop, uiterlijk tot {klok}.": "After the start the solar forecast is not there yet. For grid power it waits for it, until {klok} at the latest."
+  "Na de opstart is de zonverwachting er nog niet. Van het net wacht hij daarop, uiterlijk tot {klok}.": "After the start the solar forecast is not there yet. For grid power it waits for it, until {klok} at the latest.",
+  "De coach mag {naam} nu sturen.": "The coach may now control {naam}.",
+  "De coach mag {naam} niet meer sturen.": "The coach may no longer control {naam}.",
+  "dit apparaat": "this device",
+  "Gezet door {wie}.": "Set by {wie}."
 }

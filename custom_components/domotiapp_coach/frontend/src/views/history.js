@@ -92,6 +92,17 @@ const aantal = (value, digits = 1) =>
   value.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /**
+ * Een hoeveelheid van een m³-meter, zoals een mens hem leest (v0.264.0). Water in liters, zoals Home Assistant het
+ * toont: een uur van 50 liter stond als "0,0 m³" (een bewoner op 02-12-2026, met de grafiek van Home Assistant ernaast
+ * die 30 liter om 06:50 liet zien). De eigenaar: "Wellicht water op L zetten ipv m3". Gas blijft in m³, met twee
+ * decimalen onder de 1 m³, anders is een uur van 0,04 m³ ook nul.
+ */
+const volume = (soort, m3) =>
+  soort === "water"
+    ? `${aantal(m3 * 1000, 0)} L`
+    : `${aantal(m3, Math.abs(m3) < 1 && m3 !== 0 ? 2 : 1)} m³`;
+
+/**
  * Wat het huis in één vak gebruikte, met de thuisbatterij erbij (v0.101.2).
  *
  * `battery` is wat de batterijen netto opnamen, laden positief. Verbruik is dan
@@ -1876,7 +1887,7 @@ class DacViewHistory extends DacElement {
       else if (alleenVerbruik) cellen.push(kwh(row.used));
       cellen.push(kwh(row.bought), kwh(row.sold));
       if (gas.size) cellen.push(`${aantal(gas.get(row.start.getTime()) ?? 0, 2)} m³`);
-      if (water.size) cellen.push(`${aantal(water.get(row.start.getTime()) ?? 0, 2)} m³`);
+      if (water.size) cellen.push(volume("water", water.get(row.start.getTime()) ?? 0));
       if (rate.buy !== null) {
         cellen.push(prijs === null ? "" : euro(prijs), euro(row.bought * (prijs ?? 0)));
       }
@@ -1892,7 +1903,7 @@ class DacViewHistory extends DacElement {
       totaalCellen.push(`${aantal([...gas.values()].reduce((a, b) => a + b, 0), 2)} m³`);
     }
     if (water.size) {
-      totaalCellen.push(`${aantal([...water.values()].reduce((a, b) => a + b, 0), 2)} m³`);
+      totaalCellen.push(volume("water", [...water.values()].reduce((a, b) => a + b, 0)));
     }
     if (rate.buy !== null) totaalCellen.push("", euro(waarde("bought")));
 
@@ -1945,7 +1956,7 @@ class DacViewHistory extends DacElement {
         ? cel("Gas", `${aantal([...gas.values()].reduce((a, b) => a + b, 0), 1)} m³`)
         : null,
       water.size
-        ? cel("Water", `${aantal([...water.values()].reduce((a, b) => a + b, 0), 1)} m³`)
+        ? cel("Water", volume("water", [...water.values()].reduce((a, b) => a + b, 0)))
         : null,
     ].filter(Boolean);
 
@@ -3277,7 +3288,7 @@ class DacViewHistory extends DacElement {
     if (!rows.length) return;
 
     const total = rows.reduce((sum, row) => sum + row.value, 0);
-    this.$(`#${soort}-total`).textContent = t("{m3} m³ verbruikt", { m3: getal(total, 1) });
+    this.$(`#${soort}-total`).textContent = t("{hoeveel} verbruikt", { hoeveel: volume(soort, total) });
 
     const gasStage = this.$(`#${soort}-stage`);
     const W = Math.max(MIN_W, Math.round(gasStage.getBoundingClientRect().width) || MIN_W);
@@ -3330,7 +3341,7 @@ class DacViewHistory extends DacElement {
 
     // Net als de stroomgrafiek: aanwijzen zet de kop erboven op die ene balk.
     const svg = gasStage.querySelector("svg");
-    const heel = t("{m3} m³ verbruikt", { m3: getal(total, 1) });
+    const heel = t("{hoeveel} verbruikt", { hoeveel: volume(soort, total) });
     const at = (event) => {
       const box = svg.getBoundingClientRect();
       const x = ((event.clientX - box.left) / box.width) * W;
@@ -3339,7 +3350,7 @@ class DacViewHistory extends DacElement {
     const pick = (index) => {
       const row = rows[index];
       if (!row) return;
-      this.$(`#${soort}-total`).textContent = t("{m3} m³ op {wanneer}", { m3: getal(row.value, 1), wanneer: bucketTitle(this.period_, row.start) });
+      this.$(`#${soort}-total`).textContent = t("{hoeveel} op {wanneer}", { hoeveel: volume(soort, row.value), wanneer: bucketTitle(this.period_, row.start) });
       for (const bar of svg.querySelectorAll(".b")) bar.classList.add("dim");
       // Op de plek, niet op de volgorde: een uur zonder verbruik krijgt geen balk, en dan was de n-de balk een latere
       // dan de n-de periode. Bij water, met veel uren zonder, lichtte zo een balk rechts van de muis op (v0.256.0).

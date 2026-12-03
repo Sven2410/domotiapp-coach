@@ -20830,7 +20830,7 @@ hass292.services.verstuurd.clear()
 hass292.states.zet("select.batterij_modus", {"state": "custom_mode", "context": HAND292})
 anker292.knop()
 hand292 = ronde292(hass292, coach292, anker292, 3)
-eerst292 = [m for m, _k in meldingen292(hass292) if "zelf op custom_mode" in m]
+eerst292 = [m for m, _k in meldingen292(hass292) if "zelf op Custom mode" in m]
 print(f"  de bewoner koos custom_mode: hand {hand292.get('hand')}, applied {hand292.get('applied')}, {eerst292}")
 controle("de bewoner zet hem zelf om: de coach laat hem staan, zegt het één keer, en schrijft niets",
          hand292.get("hand") == "custom_mode" and hand292.get("applied") is False and len(eerst292) == 1
@@ -21063,6 +21063,109 @@ except tk264.TicketFout as fout:
     dicht281 = fout.code
 controle("een gesloten ticket kan niet op bezig", dicht281 == "ticket_gesloten", f"{dicht281}")
 controle("het contract blijft 1", tk264.CONTRACT == 1, "")
+
+print("295. mag sturen uit of aan: één regel in de geschiedenis, met wie (v0.264.0)")
+# In een klantwoning ging op 29-11-2026 "mag sturen" van de thuisbatterij uit en weer aan, en niemand wist achteraf wie.
+inst295 = instellingen()
+inst295["devices"] = [
+    {"id": "bat-295", "type": "thuisbatterij", "name": "Thuisaccu", "brand": "anker", "controllable": True, "entities": {}},
+    {"id": "boiler-295", "type": "boiler", "name": "Boiler", "controllable": False, "entities": {}},
+]
+hass295, _, coach295 = bouw(huis(), inst295)
+hass295.data.setdefault("domotiapp_coach", {})["coach"] = coach295
+hass295.bus = _Bus264()
+verst295 = len(hass295.services.verstuurd)
+
+
+def zet295(verbinding, devices):
+    asyncio.run(ws139.async_set_settings(hass295, verbinding, {"id": 41, "settings": {"devices": devices}}))
+    return [m.get("message") for m in asyncio.run(opslag264.async_get_meldingen(hass295).async_list())]
+
+
+def apparaten295(bat, boiler, extra=None):
+    rijen = [dict(inst295["devices"][0], controllable=bat), dict(inst295["devices"][1], controllable=boiler)]
+    return rijen + ([extra] if extra else [])
+
+
+beheer295 = _Verbinding264("u-9", "Beheer", admin=True)
+leeg295 = zet295(beheer295, apparaten295(True, False))
+controle("niets veranderd: geen regel", leeg295 == [], f"{leeg295}")
+uit295 = zet295(beheer295, apparaten295(False, False))
+print(f"  {uit295}")
+controle("uit: één regel, met de naam en wie het deed",
+         uit295 == ["De coach mag Thuisaccu niet meer sturen. Gezet door Beheer."], f"{uit295}")
+aan295 = zet295(beheer295, apparaten295(True, True))
+controle("aan, voor twee apparaten tegelijk: twee regels",
+         len(aan295) == 3 and sum("nu sturen" in m for m in aan295) == 2 and any("mag Boiler nu" in m for m in aan295),
+         f"{aan295}")
+nieuw295 = zet295(beheer295, apparaten295(True, True, {"id": "nieuw-295", "type": "boiler", "name": "Nieuw",
+                                                         "controllable": True, "entities": {}}))
+controle("een nieuw apparaat met het vinkje aan: geen regel", len(nieuw295) == 3, f"{nieuw295}")
+anoniem295 = _Verbinding264("u-x", "", admin=True)
+anon295 = zet295(anoniem295, apparaten295(True, False))
+controle("zonder naam van de gebruiker: zonder 'Gezet door'",
+         "De coach mag Boiler niet meer sturen." in anon295, f"{anon295}")
+controle("niet op de telefoon", not [d for d in hass295.services.verstuurd[verst295:] if d[0] == "notify"],
+         f"{hass295.services.verstuurd[verst295:]}")
+ander295 = asyncio.run(ws139.async_set_settings(hass295, beheer295, {"id": 42, "settings": {"rooms": []}}))
+controle("instellingen zonder apparaten: geen regel",
+         len(asyncio.run(opslag264.async_get_meldingen(hass295).async_list())) == 4, "")
+
+print("296. de modus die de bewoner koos heet zoals Home Assistant hem noemt, in de taal van de coach (v0.264.0)")
+# Op 02-12-2026 zei de melding "Je zette Batterij zelf op custom_mode", waar Home Assistant "Aangepaste modus" toont.
+controle("zonder vertaling: de waarde netjes, niet het woord voor de computer (proef 292)",
+         bool(eerst292) and "custom_mode" not in eerst292[0], f"{eerst292}")
+besluit296 = [m for m, _k in meldingen292(hass292) if "maar je zette hem zelf op" in m]
+controle("het besluit in de geschiedenis ook", bool(besluit296) and all("zelf op Custom mode" in m for m in besluit296),
+         f"{besluit296[:1]}")
+import types as _types296
+from domotiapp_coach import taal as taal296  # noqa: E402
+VERTAALD296 = {
+    "nl": {"component.anker_x.entity.select.operating_mode.state.custom_mode": "Aangepaste modus"},
+    "en": {"component.anker_x.entity.select.operating_mode.state.custom_mode": "Custom Mode"},
+}
+gevraagd296 = []
+
+
+async def _vertalingen296(hass, taal, soort, integraties):
+    gevraagd296.append(taal)
+    return VERTAALD296.get(taal, {})
+
+
+_reg296 = _types296.SimpleNamespace(async_get=lambda e: _types296.SimpleNamespace(
+    translation_key="operating_mode", platform="anker_x") if e == "select.batterij_modus" else None)
+_mods296 = {
+    "homeassistant.helpers.entity_registry": _types296.SimpleNamespace(async_get=lambda hass: _reg296),
+    "homeassistant.helpers.translation": _types296.SimpleNamespace(async_get_translations=_vertalingen296),
+}
+_oud296 = {k: sys.modules.get(k) for k in _mods296}
+_helpers296 = sys.modules.get("homeassistant.helpers")
+_oud_attr296 = {k: getattr(_helpers296, k.rsplit(".", 1)[1], None) for k in _mods296} if _helpers296 else {}
+_taal296 = taal296._taal
+try:
+    sys.modules.update(_mods296)
+    if _helpers296 is not None:
+        for k, v in _mods296.items():
+            setattr(_helpers296, k.rsplit(".", 1)[1], v)
+    c296 = coach292
+    c296._staat_namen = {}
+    hass292.config.language = "en"
+    nl296 = asyncio.run(c296._async_staat_naam("select.batterij_modus", "custom_mode"))
+    taal296._taal = "en"
+    en296 = asyncio.run(c296._async_staat_naam("select.batterij_modus", "custom_mode"))
+finally:
+    taal296._taal = _taal296
+    for k, v in _oud296.items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+    if _helpers296 is not None:
+        for k, v in _oud_attr296.items():
+            setattr(_helpers296, k.rsplit(".", 1)[1], v)
+print(f"  nl {nl296!r}, en {en296!r}, gevraagd {gevraagd296}")
+controle("met een vertaling: de naam van Home Assistant, in de taal van de coach en niet die van Home Assistant",
+         nl296 == "Aangepaste modus" and en296 == "Custom Mode" and gevraagd296 == ["nl", "en"], f"{nl296} {en296} {gevraagd296}")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

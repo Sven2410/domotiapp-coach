@@ -2395,6 +2395,7 @@ proef("water en gas: de muis midden op een periode licht de balk van die periode
     };
     el.$ = (k) => ({ [`#${soort}-card`]: kaart, [`#${soort}-total`]: kop, [`#${soort}-stage`]: stage })[k] ?? null;
     el.paintVolume_(soort, "titel");
+    const totaal = kop.textContent;
     assert.equal(balken.length, waarden.filter((w) => w > 0).length, `${soort}: alleen balken voor uren met verbruik`);
     const colW = Math.min(W / waarden.length, 64);
     const inset = (W - colW * waarden.length) / 2;
@@ -2405,6 +2406,10 @@ proef("water en gas: de muis midden op een periode licht de balk van die periode
       assert.deepEqual(aan, [i], `${soort}: de muis op periode ${i} licht balk ${aan} op`);
       assert.ok(kop.textContent.includes(`${String(i).padStart(2, "0")}:00`), `${soort}: de kop noemt uur ${i}: ${kop.textContent}`);
     }
+    // Water in liters, gas in m³ met twee decimalen onder de 1 (v0.264.0): een uur van 50 liter was "0,0 m³".
+    svg.handlers.pointermove({ pointerType: "mouse", clientX: inset + 7.5 * colW });
+    assert.ok(kop.textContent.startsWith(soort === "water" ? "50 L op " : "0,05 m³ op "), `${soort}: ${kop.textContent}`);
+    assert.equal(totaal, soort === "water" ? "1.070 L verbruikt" : "1,1 m³ verbruikt", `${soort}: ${totaal}`);
   }
 });
 

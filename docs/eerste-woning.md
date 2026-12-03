@@ -894,3 +894,12 @@ periode (`data-index`), en het oplichten zoekt hem daarop. De stroomgrafiek deed
 Proef in test_rapport.mjs: voor water en gas, met uren zonder verbruik, licht de muis midden op elke periode precies de
 balk van die periode op, en noemt de kop dat uur.
 
+
+## Water in liters (v0.264.0)
+
+Een bewoner op 02-12-2026, met de grafiek van Home Assistant ernaast: om 06:50 ging er 30 liter door, en Historie zei bij
+het aanwijzen "0,0 m³ op 06:00 tot 07:00". Met één decimaal in m³ is alles onder de 50 liter nul. De eigenaar:
+"Wellicht water op L zetten ipv m3". Nu staat water overal in Historie en in het rapport in liters, zoals Home Assistant
+het toont: "155 L verbruikt", "50 L op 06:00 tot 07:00" (`volume` in views/history.js). Gas blijft in m³, met twee
+decimalen onder de 1 m³ ("0,05 m³"), anders is een rustig uur ook nul. De kwartieropslag en de prijs per m³ blijven
+zoals ze waren; het is alleen hoe het er staat. Proef "water en gas" in test_rapport.mjs.
