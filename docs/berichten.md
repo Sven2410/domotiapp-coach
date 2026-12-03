@@ -379,3 +379,15 @@ Het veld heet nu `bericht`. Proef 290 in test_coach.py roept het commando aan zo
 zijn eigen nummer in `id`), en leest websocket.py: geen enkel commando heeft nog een eigen `id` bovenaan zijn schema.
 Genest, in een auto, apparaat of groep, mag het wel. Niet in het echt beproefd.
 
+
+## "De coach mag dit apparaat aansturen" uit of aan: één regel in de geschiedenis (v0.264.0)
+
+In een klantwoning ging op 29-11-2026 het vinkje van de thuisbatterij om 19:48 uit en om 20:15 weer aan. De coach liet de
+batterij los en nam hem weer over, en zei het geen van beide keren. Achteraf wist niemand meer wie het vinkje omzette.
+De eigenaar op 02-12-2026: ja, één regel in de geschiedenis, niet op de telefoon.
+
+- Bij het opslaan van de instellingen (`settings/set` in websocket.py) legt `async_mag_sturen` in coach.py de lijst van
+  voor naast die van na: "De coach mag {naam} niet meer sturen." of "De coach mag {naam} nu sturen.", met "Gezet door
+  {wie}." als Home Assistant de naam van de gebruiker geeft. Tikken gaat naar de kaart van het apparaat.
+- Een nieuw apparaat en een opstart geven geen regel. Wat voor en na is staat op schijf, dus een herstart verandert er
+  niets aan. Proef 295 in test_coach.py.

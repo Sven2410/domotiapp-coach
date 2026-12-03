@@ -2639,6 +2639,40 @@ class ChargerCoach:
             except Exception:  # noqa: BLE001 - één slechte ontvanger is niet alle
                 _LOGGER.exception("Kon melding niet versturen naar notify.%s", target)
 
+    async def async_mag_sturen(
+        self, oud: list[Any] | None, nieuw: list[Any] | None, wie: str | None = None
+    ) -> None:
+        """Eén regel in de geschiedenis als "mag sturen" van een apparaat uit of aan gaat (v0.264.0).
+
+        Niet op de telefoon. In een klantwoning ging op 29-11-2026 "mag sturen" van de thuisbatterij om 19:48 uit en
+        om 20:15 weer aan. De coach liet de batterij los en nam hem weer over, en zei het geen van beide keren; achteraf
+        wist niemand meer wie het vinkje had omgezet. De eigenaar op 02-12-2026: ja, één regel in de geschiedenis.
+
+        Bij het opslaan van de instellingen, met de lijst van voor en na: dat staat op schijf, dus een herstart
+        verandert er niets aan, en een opstart is geen wissel. Een nieuw apparaat ook niet. `wie` is de naam van de
+        gebruiker van Home Assistant die opsloeg, als die er is.
+        """
+        voor = {
+            d.get("id"): bool(d.get("controllable"))
+            for d in oud or [] if isinstance(d, dict) and d.get("id")
+        }
+        for device in nieuw or []:
+            if not isinstance(device, dict) or device.get("id") not in voor:
+                continue
+            aan = bool(device.get("controllable"))
+            if aan == voor[device["id"]]:
+                continue
+            naam = (device.get("name") or "").strip() or t("dit apparaat")
+            zin = (
+                t("De coach mag {naam} nu sturen.", naam=naam)
+                if aan else
+                t("De coach mag {naam} niet meer sturen.", naam=naam)
+            )
+            if wie:
+                zin += " " + t("Gezet door {wie}.", wie=wie)
+            _LOGGER.info("%s: mag sturen %s%s", device.get("id"), "aan" if aan else "uit", f" door {wie}" if wie else "")
+            await self._async_tell(zin, telefoon=False, plek=self._plek(device))
+
     @staticmethod
     def _plek(device: Any) -> dict[str, Any]:
         """De kaart van dit apparaat op het overzicht, voor tikken op een melding erover (v0.232.0)."""
@@ -6607,8 +6641,12 @@ class ChargerCoach:
 
         Uit de vertalingen van de integratie, via de `translation_key` van de
         entiteit (v0.124.0). Lukt dat niet, dan de waarde zelf, netjes.
+
+        In de taal van de coach (`taal()`, Installatie > Taal), niet die van Home Assistant: de naam staat in een zin
+        van de coach (v0.264.0). Ook voor de modus die de bewoner zelf koos (`_async_hand`): de melding zei op
+        02-12-2026 "custom_mode" waar Home Assistant "Aangepaste modus" toont.
         """
-        sleutel = (str(entity_id or ""), waarde)
+        sleutel = (str(entity_id or ""), waarde, taal.taal())
         if sleutel in self._staat_namen:
             return self._staat_namen[sleutel]
         naam = None
@@ -6619,7 +6657,7 @@ class ChargerCoach:
             rij = er.async_get(self.hass).async_get(entity_id) if entity_id else None
             if rij is not None and rij.translation_key and rij.platform:
                 teksten = await async_get_translations(
-                    self.hass, self.hass.config.language, "entity", {rij.platform}
+                    self.hass, taal.taal(), "entity", {rij.platform}
                 )
                 domein = str(entity_id).split(".")[0]
                 naam = teksten.get(
@@ -9832,7 +9870,7 @@ class ChargerCoach:
             kop = t(STAND_NAMEN.get(besluit.stand, besluit.stand)).lower()
             if not stuurt and sessie.get("hand") is not None:
                 kop = t("zou op {stand} staan, maar je zette hem zelf op {modus}", stand=kop,
-                        modus=sessie.get("hand_modus") or "")
+                        modus=await self._async_staat_naam(entities.get("mode"), sessie.get("hand_modus") or ""))
             elif not stuurt:
                 kop = t("zou op {stand} staan, maar de coach stuurt nu niet", stand=kop)
             await self._async_noteer(f"{naam}: {kop}. {besluit.reason}".strip(), now, {
@@ -9886,7 +9924,7 @@ class ChargerCoach:
                     t(
                         "Je zette {naam} zelf op {modus}. De coach stuurt hem niet tot je hem terugzet, of op "
                         "Terug naar het plan drukt.",
-                        naam=naam, modus=staat.state,
+                        naam=naam, modus=await self._async_staat_naam(modus_entity, staat.state),
                     ),
                     plek=self._plek(device),
                 )

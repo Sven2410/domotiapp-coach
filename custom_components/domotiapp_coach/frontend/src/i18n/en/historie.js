@@ -78,8 +78,8 @@ export const HISTORIE = {
   "Water": "Water",
   "Gasverbruik per periode": "Gas use per period",
   "Waterverbruik per periode": "Water use per period",
-  "{m3} m³ verbruikt": "{m3} m³ used",
-  "{m3} m³ op {wanneer}": "{m3} m³, {wanneer}",
+  "{hoeveel} verbruikt": "{hoeveel} used",
+  "{hoeveel} op {wanneer}": "{hoeveel}, {wanneer}",
 
   // views/history.js en tijdlijn.js: de tijdlijn
   "Tijdlijn": "Timeline",

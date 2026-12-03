@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import re
 from typing import Any
 
@@ -50,6 +51,8 @@ from .ontvangers import SOORTEN, huishouden_bijwerken, nieuwe_persoon, zet_eigen
 from .entiteit import async_accustand
 from .storage import async_get_store, instellingen_gewijzigd, met_soort, schema_bijwerken, voorkeuren_bijwerken
 from .taal import t
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _schema(mapping: dict) -> vol.Schema:
@@ -866,7 +869,18 @@ async def async_set_settings(
     msg: dict[str, Any],
 ) -> None:
     """Merge the given changes into the settings and persist them."""
-    settings = await async_get_store(hass).async_save(msg["settings"])
+    store = async_get_store(hass)
+    oud = (await store.async_load()).get("devices") if "devices" in msg["settings"] else None
+    settings = await store.async_save(msg["settings"])
+    if oud is not None:
+        # "Mag sturen" uit of aan: één regel in de geschiedenis, met wie het deed (v0.264.0).
+        from .coach import async_get_coach
+        gebruiker = getattr(connection, "user", None)
+        try:
+            await async_get_coach(hass).async_mag_sturen(
+                oud, settings.get("devices"), getattr(gebruiker, "name", None) or None)
+        except Exception:  # noqa: BLE001 - een regel in de geschiedenis mag het opslaan niet kosten
+            _LOGGER.exception("kon mag sturen niet in de geschiedenis zetten")
     # Other open panels -- a tablet on the wall, a second phone -- pick the new
     # values up from this rather than having to be reloaded by hand.
     instellingen_gewijzigd(hass)

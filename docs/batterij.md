@@ -3121,3 +3121,13 @@ de meter en ontladen, met een terugleverprijs van € 0,13: 57 wissels in vier d
   terugleverprijs verandert per uur (€ 0,10 om 09:00, € 0,06 om 10:00), en een voller wordende batterij maakt een
   kWh erbij minder waard dan terugleveren. Dat is een keuze, geen pendel. De grens "hooguit een richtingwissel per
   twee uur" in test_virtueel.py geldt weer voor dit scenario. Proef 71 in test_batterij.py.
+
+## De modus die de bewoner koos, bij zijn naam (v0.264.0)
+
+De melding van een handkeuze (v0.258.0) zei op 02-12-2026 "Je zette Batterij zelf op custom_mode", waar Home Assistant
+"Aangepaste modus" toont. De eigenaar: dat is een woord voor de computer, niet voor de bewoner. De melding en het besluit
+nemen nu de naam uit de vertalingen van de integratie (`_async_staat_naam`, via de `translation_key` van de select), en
+zonder vertaling de waarde netjes ("Custom mode"). `hand_modus` in de opslag en `hand` op de stand blijven de ruwe waarde:
+daarmee vergelijkt de coach, en de kaart leest het attribuut. `_async_staat_naam` zoekt sindsdien in de taal van de
+coach (`taal.taal()`, Installatie > Taal), niet in die van Home Assistant, want de naam staat in een zin van de coach;
+dat geldt ook voor de programma's van een wasmachine. Proef 296 in test_coach.py.

@@ -2979,7 +2979,7 @@ if (vl := v("snelladen-stekker-eruit")):
 for naam_hk in ("batterij-handkeuze", "batterij-handkeuze-herstart"):
     if (vl := v(naam_hk)):
         # De bewoner zet de Anker zelf op Custom Mode (v0.258.0): laten staan, één keer zeggen, en weer als hij terugzet.
-        zelf_hk = meldingen(vl, "zelf op custom_mode")
+        zelf_hk = meldingen(vl, "zelf op Custom mode")
         weer_hk = meldingen(vl, "stuurt Thuisbatterij weer")
         tussen_hk = [(t, m) for t, m in vl.bat_modi if t.strftime("%H:%M") >= "19:48" and t.strftime("%H:%M") < "21:30"]
         print(f"  {naam_hk}: {len(zelf_hk)} keer 'zelf op', {len(weer_hk)} keer 'weer', geschreven ertussen {tussen_hk}")
