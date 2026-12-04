@@ -2502,6 +2502,57 @@ print(f"  {terug71.stand} {terug71.rule}: {terug71.reason}")
 controle("niet opslaan: de zin noemt de terugleverprijs van nu",
          terug71.rule == "niet-opslaan" and "€ 0,250" in terug71.reason, terug71.reason)
 
+print("=== 72. vasthouden voor een terugkoop springt niet aan en uit (v0.265.0) ===")
+# Een klantwoning op 03-12-2026: om 16:00 een terugkoop van 0,4 kWh tegen € 1,100, nu € 1,139, rte 0,852. Die ene
+# kleinste stap stond de ene minuut wel in het plan en de volgende niet: vijf keer vast en los tussen 14:48 en 15:07.
+T72 = DAG67.replace(hour=14, minute=48)
+
+
+def uur72(min_, stand, kwh, net, prijs):
+    van = DAG67.replace(hour=14, minute=45) + dt.timedelta(minutes=min_)
+    return bat.Uur(van, van + dt.timedelta(minutes=15), stand, kwh, net, 79.0, prijs)
+
+
+af72 = [uur72(0, bat.NUL, -0.9, 0.0, 1.139), uur72(15, bat.NUL, -0.9, 0.0, 1.201), uur72(30, bat.NUL, -0.9, 0.0, 1.2),
+        uur72(45, bat.NUL, -0.9, 0.0, 1.2), uur72(60, bat.NUL, -0.9, 0.0, 1.2)]
+klein72 = af72 + [uur72(75, bat.NETLADEN, 0.4, 0.4, 1.100)]
+groot72 = af72 + [uur72(75, bat.NETLADEN, 1.2, 1.2, 1.100)]
+D72 = 0.41  # één stap van de som (0,38) gedeeld door het rendement van laden
+
+
+def accu72(**kw):
+    return accu67(soc=79.0, rte=0.852, **kw)
+
+
+controle("één kleinste stap terugkopen is afronding van de som: niet beginnen",
+         bat._terugkopen(T72, klein72, 1.139, accu72(), D72) is None, "")
+controle("een terugkoop van drie stappen wel",
+         bat._terugkopen(T72, groot72, 1.139, accu72(), D72) is groot72[-1], "")
+controle("niet opnieuw beginnen binnen een half uur nadat hij losliet",
+         bat._terugkopen(T72, groot72, 1.139, accu72(vast_los=T72 - dt.timedelta(minutes=10)), D72) is None
+         and bat._terugkopen(T72, groot72, 1.139, accu72(vast_los=T72 - dt.timedelta(minutes=31)), D72) is groot72[-1],
+         "")
+houdt72 = dict(vorige_stand=bat.STANDBY, vorige_op=T72 - dt.timedelta(minutes=1), overgenomen=True)
+controle("houdt hij al vast, dan een kwartier, ook als de terugkoop een ronde uit het plan valt",
+         bat._nog_vasthouden(T72, af72, accu72(vast_sinds=T72 - dt.timedelta(minutes=5), **houdt72))
+         == T72 + dt.timedelta(minutes=10)
+         and bat._nog_vasthouden(T72, af72, accu72(vast_sinds=T72 - dt.timedelta(minutes=15), **houdt72)) is None, "")
+zon72 = [uur72(0, bat.NUL, 0.3, 0.0, 1.139)] + af72[1:]
+controle("met zon over laat hij meteen los: die hoort erin",
+         bat._nog_vasthouden(T72, zon72, accu72(vast_sinds=T72 - dt.timedelta(minutes=5), **houdt72)) is None, "")
+controle("zonder vasthouden ervoor geen kwartier (wel na een herstart, met het bewaarde begin)",
+         bat._nog_vasthouden(T72, af72, accu72(vast_sinds=T72 - dt.timedelta(minutes=5), vorige_stand=bat.NUL)) is None
+         and bat._nog_vasthouden(T72, af72, accu72(vast_sinds=T72 - dt.timedelta(minutes=5))) is not None, "")
+NU72 = DAG67.replace(hour=14, minute=48)
+P72 = [{"start": NU72.replace(minute=0) + dt.timedelta(minutes=15 * i),
+        "end": NU72.replace(minute=0) + dt.timedelta(minutes=15 * (i + 1)), "price": 1.139} for i in range(40)]
+p72 = plan_batterij(NU72, P72, Tariff(), verwachting(huis=3.5, dag=DAG67),
+                    accu72(vast_sinds=NU72 - dt.timedelta(minutes=4), **houdt72))
+print(f"  {p72.stand} {p72.rule}: {p72.reason}")
+controle("in het plan: nog vast, en de zin zegt tot wanneer en waarom",
+         p72.stand == bat.STANDBY and p72.rule == "vasthouden" and p72.terugkoop and "14:59" in p72.reason
+         and "niet elke paar minuten" in p72.reason, f"{p72.stand} {p72.rule} {p72.reason}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

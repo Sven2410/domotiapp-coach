@@ -12182,7 +12182,7 @@ try:
     kritiek208 = [g for g in gemeld208 if g[1]]
     print(f"  herladen {herladen208}, gemeld {gemeld208}")
     controle("lukt het na een uur nog niet, dan één melding, met de naam van de integratie en geen entiteit",
-             len(kritiek208) == 1 and "Batterijcloud" in kritiek208[0][0] and "sensor." not in kritiek208[0][0],
+             len(kritiek208) == 1 and "cloudbatterij" in kritiek208[0][0] and "sensor." not in kritiek208[0][0],
              f"{gemeld208}")
     lukt208["n"] = True
     for m in range(76, 140):
@@ -12815,7 +12815,7 @@ try:
     print(f"  {[(g['kind'], g['message']) for g in inlog217]}")
     controle("een integratie die om opnieuw inloggen vraagt: één kritieke melding, ook als hij op loaded staat",
              len(inlog217) == 2 and all(g["kind"] == "kritiek" for g in inlog217)
-             and any("Autocloud" in g["message"] for g in inlog217), f"{inlog217}")
+             and any("autocloud" in g["message"] for g in inlog217), f"{inlog217}")
     controle("en een die op setup_error staat herlaadt hij dan niet, want dat helpt niet", herladen217 == [],
              f"{herladen217}")
     coach217e._meldingen_onthouden()
@@ -12829,7 +12829,7 @@ try:
     flows217[:] = [f for f in flows217 if f["context"].get("entry_id") != "e-auto"]
     for m in range(120, 140):
         asyncio.run(coach217e._async_integraties(inst217e, T217 + dt.timedelta(minutes=m)))
-    terug217 = [g for g in meldingen217(hass217e) if "Autocloud doet het weer" in g["message"]]
+    terug217 = [g for g in meldingen217(hass217e) if "autocloud doet het weer" in g["message"]]
     controle("na het inloggen doet hij het weer, alleen in de geschiedenis",
              len(terug217) == 1 and terug217[0]["kind"] == "melding" and "e-auto" not in coach217e._integratie_inloggen,
              f"{terug217}")
@@ -14015,7 +14015,7 @@ try:
     controle("na een herstart niet nog eens herladen, en niet elk kwartier",
              herladen228 == ["e-paal"], f"{herladen228}")
     controle("een herladen die niet hielp: één kritieke melding met de naam van de integratie",
-             len(kritiek228) == 1 and "Paal" in kritiek228[0][0] and "sensor." not in kritiek228[0][0], f"{gemeld228}")
+             len(kritiek228) == 1 and "paal" in kritiek228[0][0] and "sensor." not in kritiek228[0][0], f"{gemeld228}")
     # De paal komt terug: doet het weer, en een volgende storing mag weer één keer.
     hass228.states.zet("sensor.paal228_status", "disconnected", last_updated=stempel228(dt.datetime(2026, 11, 1, 14, 52)))
     loop228(coach228b, 200, 230)
@@ -14256,7 +14256,7 @@ try:
     controle("een helper die al een uur stil is niet, ook overdag niet", "e-hulp" not in hass231.herladen,
              f"{hass231.herladen}")
     controle("de stekker van een airco zonder sturen wel, en 'komt niet op' is dan geen kritiek",
-             hass231.herladen == ["e-stekker"] and len([g for g in gemeld231 if "Stekker" in g[0]]) == 1
+             hass231.herladen == ["e-stekker"] and len([g for g in gemeld231 if "stekker" in g[0]]) == 1
              and not [g for g in gemeld231 if g[1]], f"{hass231.herladen} {gemeld231}")
     # De ochtend: om 07:40 staat de zon op 5 graden, om 08:00 op 12. Een herstart om 08:20.
     D231b = D231 + dt.timedelta(days=1)
@@ -14277,7 +14277,7 @@ try:
     kritiek231 = [g for g in gemeld231 if g[1]]
     print(f"  's ochtends herladen {hass231.herladen}, kritiek {kritiek231}")
     controle("komt hij een uur na de tien graden niet, dan één keer herladen, en daarna één kritieke melding",
-             hass231.herladen.count("e-omv") == 1 and len(kritiek231) == 1 and "Omvormer" in kritiek231[0][0],
+             hass231.herladen.count("e-omv") == 1 and len(kritiek231) == 1 and "omvormer" in kritiek231[0][0],
              f"{hass231.herladen} {kritiek231}")
     controle("de helper nog steeds niet", "e-teller" not in hass231.herladen and "e-hulp" not in hass231.herladen,
              f"{hass231.herladen}")
@@ -14544,7 +14544,7 @@ try:
     loop235(hass235, coach235, D235.replace(hour=16, minute=24), D235.replace(hour=17, minute=30), gemeld235)
     kritiek235 = [g for g in gemeld235 if g[1]]
     controle("helpt het niet: één kritieke melding en niet nog eens herladen",
-             herladen235(hass235) == ["16:18"] and len(kritiek235) == 1 and "Paal" in kritiek235[0][0], f"{gemeld235}")
+             herladen235(hass235) == ["16:18"] and len(kritiek235) == 1 and "paal" in kritiek235[0][0], f"{gemeld235}")
     # Een nieuwe stroomstoring om 17:30: Home Assistant start opnieuw, alles opnieuw neergezet om 17:31.
     coach235._meldingen_onthouden()
     coach235 = herstart213(hass235)
@@ -19655,13 +19655,14 @@ print("=== 278. herladen tijdens een internetstoring: nog eens als het internet 
 NU278 = dt.datetime(2026, 11, 17, 10, 0)
 
 
-def storing278(domein, herstart=None, auto_terug=True, auto_flakkert=False):
+def storing278(domein, herstart=None, auto_terug=True, auto_flakkert=False, terug=(14, 56), auto_om=(15, 1),
+               online=None):
     inst = instellingen(devices=[LAADPAAL])
     inst["sources"]["extra"] = {"a": "sensor.paal278_status", "b": "sensor.paal278_w", "c": "sensor.auto278_soc"}
     hass, _, coach = bouw({}, inst)
     asyncio.run(coach._async_geheugen_laden())
-    entries = {k: types.SimpleNamespace(domain=d, title=n, state="loaded", disabled_by=None)
-               for k, d, n in [("e-paal", domein, "Paal"), ("e-auto", "auto", "Auto")]}
+    entries = {k: types.SimpleNamespace(entry_id=k, domain=d, title=n, state="loaded", disabled_by=None)
+               for k, d, n in [("e-paal", domein, "iemand@voorbeeld.nl"), ("e-auto", "auto", "Auto")]}
     bij = {"sensor.paal278_status": "e-paal", "sensor.paal278_w": "e-paal", "sensor.auto278_soc": "e-auto"}
     wereld = {"internet": True, "paal": True, "herladen": [], "gemeld": []}
 
@@ -19687,6 +19688,10 @@ def storing278(domein, herstart=None, auto_terug=True, auto_flakkert=False):
         async_get=lambda eid: types.SimpleNamespace(config_entry_id=bij[eid]) if eid in bij else None)
     oud = sys.modules.get("homeassistant.helpers.entity_registry")
     sys.modules["homeassistant.helpers.entity_registry"] = er
+    helpers278 = sys.modules.get("homeassistant.helpers")
+    oud_attr = getattr(helpers278, "entity_registry", None)
+    if helpers278 is not None:
+        helpers278.entity_registry = er
     zet(NU278)
     hass.states.zet("sensor.auto278_soc", "64", last_updated=NU278.replace(tzinfo=dt.timezone.utc))
     try:
@@ -19697,9 +19702,13 @@ def storing278(domein, herstart=None, auto_terug=True, auto_flakkert=False):
                 wereld["internet"], wereld["paal"] = False, False
                 zet(nu)
                 hass.states.zet("sensor.auto278_soc", "unavailable", last_updated=nu.replace(tzinfo=dt.timezone.utc))
-            if nu == NU278.replace(hour=14, minute=56):
+            if nu == NU278.replace(hour=terug[0], minute=terug[1]):
                 wereld["internet"] = True
-            if auto_terug and nu == NU278.replace(hour=15, minute=1):
+            if online is not None and nu == NU278.replace(hour=online[0], minute=online[1]):
+                # De paal offline, en de coach herlaadt hem zoals `_async_offline` dat doet (v0.209.0).
+                asyncio.run(coach._async_online_herladen("dev-laadpaal", NU278.replace(hour=11, minute=10),
+                                                         "sensor.paal278_status", nu))
+            if auto_terug and nu == NU278.replace(hour=auto_om[0], minute=auto_om[1]):
                 hass.states.zet("sensor.auto278_soc", "31", last_updated=nu.replace(tzinfo=dt.timezone.utc))
             if auto_flakkert and NU278.replace(hour=12, minute=30) <= nu < NU278.replace(hour=14, minute=50):
                 # Een auto die elk half uur even terugkomt, terwijl het internet van de paal er nog niet is.
@@ -19714,6 +19723,8 @@ def storing278(domein, herstart=None, auto_terug=True, auto_flakkert=False):
             asyncio.run(coach._async_integraties(inst, nu))
     finally:
         sys.modules["homeassistant.helpers.entity_registry"] = oud
+        if helpers278 is not None:
+            helpers278.entity_registry = oud_attr
     return wereld, coach
 
 
@@ -19722,7 +19733,7 @@ for domein278 in ("easee", "alfen"):
         w278, c278 = storing278(domein278, herstart278)
         paal278 = [f"{m:%H:%M}" for e, m in w278["herladen"] if e == "e-paal"]
         kritiek278 = [(f"{m:%H:%M}", b) for m, b, k in w278["gemeld"] if k]
-        weer278 = [f"{m:%H:%M}" for m, b, k in w278["gemeld"] if "Paal doet het weer" in b]
+        weer278 = [f"{m:%H:%M}" for m, b, k in w278["gemeld"] if f"{domein278} doet het weer" in b]
         uitleg278 = f"{domein278}{' met een herstart om 13:30' if herstart278 else ''}"
         print(f"  {uitleg278}: paal herladen {paal278}, kritiek {kritiek278}, weer {weer278}")
         controle(f"{uitleg278}: de paal één keer in de storing en één keer nadat de auto terug is, binnen een kwartier",
@@ -19730,7 +19741,10 @@ for domein278 in ("easee", "alfen"):
         controle(f"{uitleg278}: de paal is terug, met één keer doet het weer",
                  w278["paal"] and len(weer278) == 1 and weer278[0] <= "15:31", f"{weer278}")
         controle(f"{uitleg278}: per integratie hoogstens één kritieke melding",
-                 len([b for _m, b in kritiek278 if "Paal" in b]) == 1 and len(kritiek278) <= 2, f"{kritiek278}")
+                 len([b for _m, b in kritiek278 if f"De integratie {domein278} " in b]) == 1 and len(kritiek278) <= 2, f"{kritiek278}")
+        # De titel van een Easee is het e-mailadres van het account: nooit in een melding (v0.265.0).
+        controle(f"{uitleg278}: de naam van de integratie, niet de titel (een e-mailadres)",
+                 not any("@" in b for _m, b, _k in w278["gemeld"]), f"{w278['gemeld']}")
         controle(f"{uitleg278}: terug, dan begint een volgende storing weer bij nul",
                  "e-paal" not in c278._integratie_opnieuw and "e-paal" not in c278._integratie_stil, "")
 
@@ -21166,6 +21180,141 @@ finally:
 print(f"  nl {nl296!r}, en {en296!r}, gevraagd {gevraagd296}")
 controle("met een vertaling: de naam van Home Assistant, in de taal van de coach en niet die van Home Assistant",
          nl296 == "Aangepaste modus" and en296 == "Custom Mode" and gevraagd296 == ["nl", "en"], f"{nl296} {en296} {gevraagd296}")
+
+print("=== 297. een teller die eens per uur een stap zet maakt een accustand die beweegt niet vast (v0.265.0) ===")
+# In de eigen woning op 02-12-2026: de Ford meldde tot 17:59:57 elke paar minuten een nieuwe stand (70%), de teller
+# van de Easee zette om 18:06:21 een stap van 8,52 kWh (sinds 17:04). Om 18:07 een kritieke melding "blijft op 70%
+# staan", en daarna soc_now leeg en soc_ask aan, terwijl de auto gewoon meldde.
+FORD297 = {**LAADPAAL, "cars": [{**LAADPAAL["cars"][0], "name": "Bestel", "soc_entity": "sensor.bus_soc",
+                                 "capacity_kwh": 25.0}]}
+inst297 = instellingen(devices=[FORD297])
+T297 = dt.datetime(2026, 12, 2, 16, 4)
+
+
+def zet297(hass, m):
+    # 8,5 kWh per uur; de teller loopt alleen op het hele uur bij. De auto stijgt elke 10 minuten 5%, op :05, :15, ...:
+    # op het uur staat hij sinds 5 minuten op 90%, en daar is de grens 25% van de accu (6,9 kWh). De hele stap telde
+    # 8,5 kWh: vast.
+    teller = 300.0 + (m // 60) * 8.5
+    zet217(hass, teller, soc=str(min(100.0, 60.0 + 5 * ((m + 5) // 10))))
+
+
+hass297, _, coach297 = bouw(bus217(300.0, soc="60.0"), inst297)
+asyncio.run(coach297._async_geheugen_laden())
+stand297 = []
+for m in range(0, 110):
+    zet297(hass297, m)
+    st297, _ = asyncio.run(ronde(coach297, inst297, T297 + dt.timedelta(minutes=m), paal=FORD297))
+    stand297.append((m, st297.get("soc_now"), st297.get("soc_ask")))
+    if m == 45:
+        coach297 = herstart217(hass297)
+vast297 = [g for g in meldingen217(hass297) if "blijft op" in g["message"]]
+print(f"  na 110 minuten: soc_now {stand297[-1][1]}, soc_ask {stand297[-1][2]}, telling "
+      f"{coach297._soc_vast['dev-laadpaal']['kwh']:.2f} kWh, meldingen {[g['message'][:50] for g in vast297]}")
+controle("een stand die elke 10 minuten stijgt is nooit vast, ook niet na de stap van het hele uur",
+         all(soc is not None for _m, soc, _a in stand297) and not vast297, f"{[r for r in stand297 if r[1] is None][:3]}")
+controle("en na de stap telt alleen het deel na de laatste stand, ook met een herstart halverwege",
+         coach297._soc_vast["dev-laadpaal"]["kwh"] < 1.0 and stand297[-1][2] is False,
+         f"{coach297._soc_vast['dev-laadpaal']}")
+
+print("=== 298. een offline paal die in de storing herladen is: nog eens als het internet terug is (v0.265.0) ===")
+# Een klantwoning op 03-12-2026: de Easee viel in een korte internetstoring weg, de coach herlaadde hem na 5 minuten
+# (offline), en dat zette niets klaar voor de regel van v0.240.0. Het internet was er na een half uur weer; de paal
+# pas 44 minuten later, na een uur stil. Nu: binnen één controle nadat een andere integratie terug is.
+for domein298 in ("easee", "alfen"):
+    for herstart298 in (None, (11, 30)):
+        w298, c298 = storing278(domein298, herstart298, terug=(11, 40), auto_om=(11, 41), online=(11, 15))
+        paal298 = [f"{m:%H:%M}" for e, m in w298["herladen"] if e == "e-paal"]
+        kritiek298 = [(f"{m:%H:%M}", b) for m, b, k in w298["gemeld"] if k]
+        uitleg298 = f"{domein298}{' met een herstart om 11:30' if herstart298 else ''}"
+        print(f"  {uitleg298}: paal herladen {paal298}, kritiek {kritiek298}")
+        controle(f"{uitleg298}: offline herladen om 11:15, en nog eens binnen een kwartier nadat de auto terug is",
+                 paal298[:1] == ["11:15"] and len(paal298) == 2 and "11:41" <= paal298[1] <= "11:56", f"{paal298}")
+        controle(f"{uitleg298}: de paal is terug, zonder kritieke melding over zijn integratie",
+                 w298["paal"] and not [b for _m, b in kritiek298 if f"integratie {domein298} " in b], f"{kritiek298}")
+# De auto komt om 11:41 terug, de paal heeft nog geen internet: het herladen daarna helpt niet. Zonder de grens kwam
+# 'komt niet op' om 12:00, een kwartier na dat herladen.
+w298b, _ = storing278("easee", terug=(14, 56), auto_om=(11, 41), online=(11, 15))
+paal298b = [f"{m:%H:%M}" for e, m in w298b["herladen"] if e == "e-paal"]
+kritiek298b = [(f"{m:%H:%M}", b) for m, b, k in w298b["gemeld"] if k and "integratie easee " in b]
+print(f"  lange storing: paal herladen {paal298b}, kritiek {kritiek298b}")
+controle("helpt het niet: één keer 'komt niet op', en niet eerder dan een uur en een kwartier na het herladen offline",
+         len(kritiek298b) == 1 and kritiek298b[0][0] >= "12:30", f"{kritiek298b} {paal298b}")
+
+print("=== 299. een sensor die niet meer bestaat: één gewone melding, niet 'hapert' (v0.265.0) ===")
+# Een klantwoning op 02-12-2026: de integratie van de wasmachine, de droger, de vriezer en de koelkast was de dag ervoor
+# weggehaald, en de coach zei kritiek dat die "waarschijnlijk hapert", elke drie dagen opnieuw.
+T299 = dt.datetime(2026, 12, 1, 14, 0)
+AIRCO299 = {**AIRCO230, "id": "dev-airco299", "controllable": True, "entity": "sensor.airco299_w"}
+inst299 = instellingen(devices=[LAADPAAL, AIRCO299])
+
+
+def proef299(ook_register, herstart=False):
+    """De sensor van de airco verdwijnt uit de toestanden; staat hij nog in het register (`ook_register`), dan
+    is de integratie alleen niet geladen. Geeft de geschiedenis, de telefoon en de waarschuwingen terug."""
+    hass, _, coach = bouw({**huis(), "sensor.airco299_w": "1.5"}, inst299)
+    asyncio.run(coach._async_geheugen_laden())
+    er = types.ModuleType("homeassistant.helpers.entity_registry")
+    er.async_get = lambda hass_: types.SimpleNamespace(
+        async_get=lambda eid: None if eid == "sensor.airco299_w" and not ook_register
+        else types.SimpleNamespace(config_entry_id="e-airco" if eid == "sensor.airco299_w" else "e-ander"))
+    oud = sys.modules.get("homeassistant.helpers.entity_registry")
+    helpers = sys.modules.get("homeassistant.helpers")
+    oud_attr = getattr(helpers, "entity_registry", None)
+    sys.modules["homeassistant.helpers.entity_registry"] = er
+    if helpers is not None:
+        helpers.entity_registry = er
+    log = Log230()
+    coachmod._LOGGER.addHandler(log)
+    coachmod._LOGGER.setLevel(coachmod.logging.INFO)
+    telefoon = []
+    try:
+        asyncio.run(coach._async_sensorwacht(inst299, T299))
+        hass.states.waarden.pop("sensor.airco299_w")
+        # Zeven dagen, elk kwartier een ronde; een herstart na twee dagen.
+        for m in range(1, 7 * 24 * 60, 15):
+            hass.services.verstuurd.clear()
+            asyncio.run(coach._async_sensorwacht(inst299, T299 + dt.timedelta(minutes=m)))
+            telefoon += [d[2]["message"] for d in hass.services.verstuurd if d[0] == "notify" and "Airco" in d[2]["message"]]
+            if herstart and m == 1 + 2 * 24 * 60:
+                coach._meldingen_onthouden()
+                coach = herstart213(hass)
+                asyncio.run(coach._async_geheugen_laden())
+                coach._restore(asyncio.run(coachmod.async_get_store(hass).async_load()))
+        geschiedenis = [(g["kind"], g["message"]) for g in asyncio.run(coachmod.async_get_meldingen(hass).async_list())]
+        # En terug: "doet het weer", en weer weg is weer één melding.
+        hass.states.zet("sensor.airco299_w", "1.5")
+        asyncio.run(coach._async_sensorwacht(inst299, T299 + dt.timedelta(days=7, minutes=1)))
+        hass.states.waarden.pop("sensor.airco299_w")
+        for m in range(2, 40):
+            asyncio.run(coach._async_sensorwacht(inst299, T299 + dt.timedelta(days=7, minutes=m)))
+        daarna = [(g["kind"], g["message"]) for g in asyncio.run(coachmod.async_get_meldingen(hass).async_list())]
+    finally:
+        coachmod._LOGGER.removeHandler(log)
+        sys.modules["homeassistant.helpers.entity_registry"] = oud
+        if helpers is not None:
+            helpers.entity_registry = oud_attr
+    waarsch = [r for r in log.rijen if r[0] == "WARNING" and "airco299" in r[1]]
+    return geschiedenis, telefoon, waarsch, daarna[len(geschiedenis):]
+
+
+for herstart299 in (False, True):
+    g299, tel299, w299, daarna299 = proef299(False, herstart299)
+    weg299 = [(k, m) for k, m in g299 if "bestaat niet meer" in m]
+    uitleg299 = " met een herstart" if herstart299 else ""
+    print(f"  weg{uitleg299}: {g299}, telefoon {len(tel299)}, waarschuwingen {len(w299)}, daarna {daarna299}")
+    controle(f"weg{uitleg299}: één gewone melding 'bestaat niet meer', niet kritiek en niet 'hapert', in zeven dagen",
+             len(weg299) == 1 and weg299[0][0] != "kritiek" and not [m for _k, m in g299 if "hapert" in m]
+             and len(tel299) == 1, f"{g299} {tel299}")
+    controle(f"weg{uitleg299}: geen waarschuwing in het log", not w299, f"{w299}")
+    controle(f"weg{uitleg299}: terug is 'doet het weer', en weer weg is weer één melding",
+             [m for _k, m in daarna299 if "doet het weer" in m] and len([m for _k, m in daarna299
+                                                                          if "bestaat niet meer" in m]) == 1,
+             f"{daarna299}")
+g299b, tel299b, _w, _d = proef299(True)
+print(f"  in het register: {g299b[:2]}")
+controle("nog in het register (de integratie niet geladen): zoals voorheen, 'hapert'",
+         any("hapert" in m for _k, m in g299b) and not any("bestaat niet meer" in m for _k, m in g299b), f"{g299b}")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

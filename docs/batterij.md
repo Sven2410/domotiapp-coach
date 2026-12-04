@@ -3131,3 +3131,24 @@ zonder vertaling de waarde netjes ("Custom mode"). `hand_modus` in de opslag en 
 daarmee vergelijkt de coach, en de kaart leest het attribuut. `_async_staat_naam` zoekt sindsdien in de taal van de
 coach (`taal.taal()`, Installatie > Taal), niet in die van Home Assistant, want de naam staat in een zin van de coach;
 dat geldt ook voor de programma's van een wasmachine. Proef 296 in test_coach.py.
+
+## Vasthouden voor een terugkoop springt niet aan en uit (v0.265.0)
+
+Het vasthouden van v0.254.0 (`_terugkopen`) hing in een klantwoning op 03-12-2026 aan één kleinste stap van het net in
+het plan: 0,4 kWh om 16:00 tegen € 1,100, met nu € 1,139 en een rendement van 0,852. Die stap stond de ene minuut wel in
+de som en de volgende niet, omdat de accu een fractie leger was; met de batterij vast verdween hij, los kwam hij terug.
+Vijf keer vast en los tussen 14:48 en 15:07, elke keer de bedrijfsmodus om, en de wachter gaf het alarm "in 2 uur 4 keer
+overgenomen". Op 04-12 opnieuw, met een stap die tussen 11:00, 11:30 en 11:45 schoof.
+
+- **Beginnen** alleen op een terugkoop van meer dan `HOUD_STAPPEN` (1,5) keer de drempel: één stap van de som is
+  afronding, geen plan (zie `_overname_drempel`). Wat hij tot dan afgeeft blijft ook boven de drempel.
+- **Niet opnieuw beginnen** binnen `HOUD_RUST` (30 minuten) nadat hij het laatst losliet (`vast_los`).
+- **Eenmaal begonnen minstens `HOUD_MIN`** (15 minuten) vast (`_nog_vasthouden`, `vast_sinds`), ook als de terugkoop een
+  ronde uit het plan valt. Met zon over laat hij meteen los; die hoort erin. De zin zegt het: "Hij houdt de batterij nog
+  tot 14:59 vast, zodat hij niet elke paar minuten omschakelt."
+- `vast_sinds` en `vast_los` staan in de opslag (`_BATTERIJ_MOMENTEN`): na een herstart midden in het vasthouden houdt
+  hij het kwartier vol.
+
+In het virtuele huis `batterij-vasthouden-flakkert` (50% van 10 kWh, 1,2 kW, huis 3,5 kW, de middagprijzen met het dal om
+16:00): voorheen twaalf keer de modus om tussen 14:30 en 15:17 (€ 11,916), nu één keer vast en één keer los (€ 11,929).
+Met een herstart om 14:40 hetzelfde. Proef 72 in test_batterij.py.

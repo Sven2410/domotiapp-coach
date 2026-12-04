@@ -2372,3 +2372,33 @@ Het virtuele huis zet de coach nu in `hass.data`, zoals `async_get_coach`. Proef
 de melding, op de kaart na de vraag van het vangnet, zonder vraag niets, en een antwoord na een herstart), en een proef
 in test_rapport.mjs. Of `clear_notification` op elke telefoon werkt, kan alleen in het echt.
 
+
+## Een teller die eens per uur een stap zet, en een paal die offline herladen is (v0.265.0)
+
+**De accustand die "vastzit".** In de eigen woning op 02-12-2026 kwam om 18:07 de kritieke melding "De accustand van ...
+blijft op 70% staan, terwijl er 8,5 kWh in ging", terwijl de auto zijn stand om 17:59:57 nog bijwerkte. De teller van de
+Easee zet eens per uur een stap: 8,52 kWh om 18:06, voor alles sinds 17:04, en `_soc_vast_bij` telde die hele stap op na
+de laatste verandering van de stand. Nu telt een stap die over zo'n verandering heen valt naar rato:
+`stap × (nu − sinds) / (nu − vorige stap)`, hier 0,9 kWh. `sinds` en `stap_op` staan bij de rij in de opslag
+(`accustand:<id>`); weet hij niet wanneer de vorige stap was (de eerste na een opstart), dan telt die stap niet. Een stand
+die echt een dag stilstaat blijft melden (proef 217). Proef 297 in test_coach.py: een auto die elke 10 minuten 5% stijgt
+en een uurteller, met een herstart halverwege.
+
+**Herladen in een internetstoring.** Een paal die offline was en herladen werd (`_async_online_herladen`, v0.209.0) liet
+de regel van v0.240.0 liggen: in een klantwoning op 03-12-2026 kwam de Easee daardoor 44 minuten na het internet terug,
+na een uur stil. Nu staat dat herladen in `_integratie_online` (in de opslag); komt er daarna een andere integratie terug
+(`_integratie_terug`), dan herlaadt hij de paal nog eens, hoogstens `INTEGRATIE_OPNIEUW` keer. "De integratie ... komt
+niet op" komt daardoor niet eerder dan voorheen: na zo'n herladen pas een uur en een kwartier later. Proef 298, Easee en
+Alfen, met een herstart midden in de storing.
+
+**De naam van een integratie.** Een melding over een integratie noemde de titel van de config entry, en die is bij een
+Easee het e-mailadres van het account ("The <e-mailadres> integration is working again."). Nu de naam uit het manifest
+van de integratie, anders het domein (`_async_integratie_naam`); ook in het log. Proef 278 met een e-mailadres als titel.
+
+**Een sensor die niet meer bestaat.** Niet in de toestanden en niet in het register is weg, niet stil. In een
+klantwoning op 02-12-2026 was de integratie van de wasmachine, de droger, de vriezer en de koelkast de dag ervoor
+weggehaald, en zei de sensorwacht kritiek dat die "waarschijnlijk hapert", elke drie dagen opnieuw. Nu één gewone
+melding: "... bestaat niet meer in Home Assistant. Kies een andere, of haal hem weg." Niet kritiek, niet na drie dagen
+opnieuw (`_sensor_weg`, in de opslag), in het log als info. Komt hij terug: "doet het weer"; verdwijnt hij weer, dan
+weer één melding. Wat nog in het register staat (de integratie niet geladen) blijft "hapert". Een YAML-sensor zonder
+unique_id staat in de toestanden en valt er niet onder. Het paneel zet onder het veld al "bestaat niet" in rood. Proef 299.

@@ -2009,6 +2009,9 @@ class ChargerCoach:
         # Per sensor wanneer hij voor het laatst in een melding op de telefoon stond (v0.248.0,
         # `STIL_OPNIEUW`). In `GeheugenStore`, dus een herstart vergeet het niet.
         self._sensor_gebeld: dict[str, datetime] = {}
+        # Sensoren die niet meer bestaan: niet in de toestanden en niet in het register (v0.265.0). Eén gewone melding,
+        # en niet elke drie dagen opnieuw (`_async_sensoren_stil`). In `GeheugenStore`.
+        self._sensor_weg: set[str] = set()
         # Per integratie die niet opkwam sinds wanneer, welke gemeld is, en de volgende controle (v0.166.0).
         self._integratie_stuk: dict[str, datetime] = {}
         self._integratie_gemeld: set[str] = set()
@@ -2017,6 +2020,11 @@ class ChargerCoach:
         self._integratie_om: datetime | None = None
         # Per geladen integratie die helemaal stil was: wanneer de coach hem herlaadde (v0.188.0).
         self._integratie_stil: dict[str, datetime] = {}
+        # Een integratie van een laadpaal die offline was en herladen is (`_async_online_herladen`), en wanneer
+        # (v0.265.0): komt het internet daarna terug, dan nog eens, zoals bij `_integratie_stil`.
+        self._integratie_online: dict[str, datetime] = {}
+        # De naam van een integratie per domein, uit zijn manifest (`_async_integratie_naam`).
+        self._integratie_namen: dict[str, str] = {}
         # Het teken dat het internet terug is (v0.240.0, `_internet_terug_bijhouden`): per integratie die bij een
         # controle helemaal stil was sinds wanneer, wanneer er de laatste keer een terugkwam, en per integratie hoe
         # vaak de coach hem daarna nog eens herlaadde.
@@ -3351,6 +3359,14 @@ class ChargerCoach:
             "%s is al %d minuten offline; de coach herlaadt de integratie %s",
             device_id, int(_tussen(sinds, now).total_seconds() // 60), naam,
         )
+        # Herladen zonder internet helpt niet, en de integratie komt daarna niet vanzelf: als het internet terug is
+        # nog eens (v0.265.0, `_async_stil_herladen`). In een klantwoning op 03-12-2026 bleef de Easee daardoor
+        # 44 minuten langer weg dan het internet.
+        self._integratie_online[entry.entry_id] = now
+        try:
+            self._meldingen_onthouden()
+        except Exception:  # noqa: BLE001 - dan toch herladen
+            _LOGGER.exception("kon het herladen van %s niet bewaren", naam)
         try:
             async with asyncio.timeout(INTEGRATIE_WACHT.total_seconds()):
                 await self.hass.config_entries.async_reload(entry.entry_id)
@@ -3699,6 +3715,9 @@ class ChargerCoach:
             if not stil:
                 nieuw = entity_id not in self._sensor_ooit
                 self._sensor_ooit.add(entity_id)
+                if entity_id in self._sensor_weg:
+                    self._sensor_weg.discard(entity_id)
+                    self._meldingen_onthouden()
                 if entity_id in self._sensor_gemeld:
                     self._sensor_gemeld.discard(entity_id)
                     # Wat nog nooit iets meldde doet het nu, niet weer (v0.184.0).
@@ -3709,7 +3728,10 @@ class ChargerCoach:
                 self._sensor_stil[entity_id] = now
                 continue
             if entity_id in self._sensor_gemeld:
-                # Al drie dagen stil sinds de melding op de telefoon: nog één (v0.248.0).
+                # Al drie dagen stil sinds de melding op de telefoon: nog één (v0.248.0). Niet voor wat niet meer
+                # bestaat (v0.265.0): daar verandert niets aan tot iemand de instellingen bijwerkt.
+                if entity_id in self._sensor_weg:
+                    continue
                 gebeld = self._sensor_gebeld.get(entity_id)
                 if gebeld is not None and entity_id in self._sensor_ooit and _tussen(gebeld, now) >= STIL_OPNIEUW:
                     nog_stil.append((entity_id, naam, gebeld, timedelta(0)))
@@ -3742,6 +3764,9 @@ class ChargerCoach:
             await self._async_sensoren_stil(settings, nog_stil, now)
 
         # Een gemelde sensor die de coach niet meer gebruikt telt niet meer.
+        if self._sensor_weg - set(self._sensoren(settings)):
+            self._sensor_weg &= set(self._sensoren(settings))
+            self._meldingen_onthouden()
         self._sensor_gemeld &= set(self._sensoren(settings))
         self._sensor_ooit &= set(self._sensoren(settings))
         # En een melding van meer dan drie dagen terug ook niet, als hij er weer is.
@@ -3774,6 +3799,7 @@ class ChargerCoach:
         30-10-2026 kwam er een nieuwe laadpaal bij zonder auto: zijn vermogen bleef `unknown`, de
         integratie liep gewoon, en toch was het kritiek dat de integratie haperde.
         """
+        bundel = await self._async_sensoren_weg(bundel)
         nooit = [rij for rij in bundel if rij[0] not in self._sensor_ooit]
         bundel = [rij for rij in bundel if rij[0] in self._sensor_ooit]
         if nooit:
@@ -3887,6 +3913,43 @@ class ChargerCoach:
                 delen.append(t("De coach rekent zolang zonder."))
             tekst = " ".join(delen)
         await self._async_tell(tekst, kritiek=kritiek, telefoon=bellen)
+
+    async def _async_sensoren_weg(
+        self, bundel: list[tuple[str, str, datetime, timedelta]]
+    ) -> list[tuple[str, str, datetime, timedelta]]:
+        """Wat niet meer bestaat apart melden, één keer, en de rest teruggeven (v0.265.0).
+
+        Niet in de toestanden en niet in het register is weg, niet stil: de integratie is weggehaald of het apparaat
+        vervangen. Dat komt niet vanzelf terug, dus geen "hapert", geen kritiek en niet elke drie dagen opnieuw. In een
+        klantwoning op 02-12-2026 was de integratie van de wasmachine, de droger, de vriezer en de koelkast de dag
+        ervoor weggehaald, en zei de coach kritiek dat die "waarschijnlijk hapert", met elke drie dagen dezelfde
+        melding. Een sensor in YAML zonder unique_id staat niet in het register maar wel in de toestanden, en valt
+        hier dus niet onder. Zonder register weet de coach het niet, en blijft het zoals het was.
+        """
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            register = er.async_get(self.hass)
+            weg = [rij for rij in bundel
+                   if self.hass.states.get(rij[0]) is None and register.async_get(rij[0]) is None]
+        except Exception:  # noqa: BLE001 - zonder register niet weg
+            return bundel
+        if not weg:
+            return bundel
+        for entity_id, _naam, _sinds, _grens in weg:
+            self._sensor_gemeld.add(entity_id)
+            self._sensor_weg.add(entity_id)
+            _LOGGER.info("%s bestaat niet meer in Home Assistant", entity_id)
+        self._meldingen_onthouden()
+        namen = [naam for _e, naam, _s, _g in weg]
+        namen[0] = f"{namen[0][0].upper()}{namen[0][1:]}"
+        await self._async_tell(
+            t("{naam} bestaat niet meer in Home Assistant. Kies een andere, of haal hem weg.", naam=namen[0])
+            if len(namen) == 1 else
+            t("{namen} bestaan niet meer in Home Assistant. Kies andere, of haal ze weg.",
+              namen=t("{voor} en {laatste}", voor=", ".join(namen[:-1]), laatste=namen[-1])),
+        )
+        return [rij for rij in bundel if rij not in weg]
 
     @staticmethod
     def _alleen_uitlezen(settings: dict[str, Any]) -> list[dict[str, Any]]:
@@ -4031,7 +4094,7 @@ class ChargerCoach:
             entry = self.hass.config_entries.async_get_entry(entry_id)
             if entry is None or entry.domain == DOMAIN:
                 continue
-            naam = entry.title or entry.domain
+            naam = await self._async_integratie_naam(entry.domain)
             stand = str(getattr(entry.state, "value", entry.state))
             # Vraagt hij om opnieuw inloggen (v0.176.0), dan helpt herladen niet: dat moet de
             # bewoner doen. Eén melding, ook als de integratie op loaded blijft staan.
@@ -4315,6 +4378,7 @@ class ChargerCoach:
         if not staten:
             return
         if any(str(s.state) != "unavailable" for s in staten):
+            self._integratie_online.pop(entry_id, None)
             self._integratie_opnieuw.pop(entry_id, None)
             if self._integratie_stil.pop(entry_id, None) is not None:
                 self._integratie_gemeld.discard(entry_id)
@@ -4341,6 +4405,21 @@ class ChargerCoach:
         # (`_opstart_entries`, v0.217.0) en viel hij daarna even weg, dan is dat een hapering, en die krijgt het uur.
         gezien = (self._opstart_entries.get(entry_id) or {}).get("s") is not None
         opstart = start is not None and not gezien and abs(sinds - start) <= INTEGRATIE_OPSTART
+        # Een paal die offline was en zonder internet herladen is (v0.265.0): komt het internet terug, dan nog eens,
+        # zoals hieronder. Zijn eigen melding heeft de paal al (`_async_offline_melden`).
+        online = self._integratie_online.get(entry_id)
+        if online is not None and entry_id not in self._integratie_stil:
+            terug = self._integratie_terug
+            keer = self._integratie_opnieuw.get(entry_id, 0)
+            if terug is not None and terug > online and keer < INTEGRATIE_OPNIEUW:
+                self._integratie_opnieuw[entry_id] = keer + 1
+                await self._async_stil_herladen_nu(
+                    entry, entry_id, naam, sinds, meelezen,
+                    f", en na het herladen van {online.isoformat(timespec='minutes')} (offline) kwam er een andere "
+                    f"integratie terug; de coach herlaadt hem nog eens ({keer + 1} van {INTEGRATIE_OPNIEUW})",
+                    now,
+                )
+                return
         herladen = self._integratie_stil.get(entry_id)
         if herladen is not None and opstart and herladen < start:
             self._integratie_stil.pop(entry_id, None)
@@ -4360,7 +4439,9 @@ class ChargerCoach:
                     now,
                 )
                 return
-            if entry_id not in self._integratie_gemeld and now - herladen >= INTEGRATIE_CONTROLE:
+            # Na het herladen van een offline paal niet eerder dan zonder (v0.265.0): een uur, dan een kwartier.
+            if (entry_id not in self._integratie_gemeld and now - herladen >= INTEGRATIE_CONTROLE
+                    and (online is None or now - online >= INTEGRATIE_STIL + INTEGRATIE_CONTROLE)):
                 self._integratie_gemeld.add(entry_id)
                 await self._async_tell(
                     t("De integratie {naam} komt niet op. Herlaad hem in Home Assistant, of kijk of het internet "
@@ -4623,6 +4704,25 @@ class ChargerCoach:
             self._zon_wakker = None
         elif self._zon_wakker is None or self._zon_wakker.date() != now.date():
             self._zon_wakker = now
+
+    async def _async_integratie_naam(self, domein: str) -> str:
+        """De naam van een integratie zoals Home Assistant hem kent (zijn manifest), anders het domein (v0.265.0).
+
+        Niet de titel van de config entry: die is bij een Easee het e-mailadres van het account, en die kwam zo in de
+        meldingen over een integratie, ook de kritieke op de telefoon. In een klantwoning op 03-12-2026: "The
+        <e-mailadres> integration is working again."
+        """
+        if domein in self._integratie_namen:
+            return self._integratie_namen[domein]
+        naam = domein
+        try:
+            from homeassistant.loader import async_get_integration
+
+            naam = str(getattr(await async_get_integration(self.hass, domein), "name", None) or domein)
+        except Exception:  # noqa: BLE001 - dan het domein
+            pass
+        self._integratie_namen[domein] = naam
+        return naam
 
     async def _async_is_helper(self, domein: str) -> bool:
         """Of een integratie een helper is (`integration_type` in zijn manifest). Weet de coach het
@@ -9519,6 +9619,9 @@ class ChargerCoach:
         vorig = sessie.get("besluit")
         b.vorige_stand = vorig.stand if vorig is not None else None
         b.vorige_op = sessie.get("besluit_op")
+        # Vasthouden voor een terugkoop niet om en om (v0.265.0, `_terugkopen` en `_nog_vasthouden`).
+        b.vast_sinds = sessie.get("vast_sinds")
+        b.vast_los = sessie.get("vast_los")
         b.overgenomen = bool(sessie.get("stuurt")) and sessie.get("zelf") is False
         entities = device.get("entities") or {}
         mag = level == LEVEL_STEER or (level == LEVEL_PROPOSE and device_id in self._approved)
@@ -9777,6 +9880,15 @@ class ChargerCoach:
             }
         else:
             self._toezeggingen.pop(device_id, None)
+        # Wanneer het vasthouden voor een terugkoop begon en het laatst ophield (v0.265.0), over een herstart heen.
+        if besluit.stand == STANDBY and besluit.terugkoop:
+            if sessie.get("vast_sinds") is None or b.vorige_stand not in (STANDBY, None):
+                sessie["vast_sinds"] = now
+                self._batterij_onthouden(device_id)
+        elif sessie.get("vast_sinds") is not None:
+            sessie["vast_sinds"] = None
+            sessie["vast_los"] = now
+            self._batterij_onthouden(device_id)
         sessie.update(besluit=besluit, besluit_op=now, batterij=b, koop=koop, terug=terug,
                       settings=settings, device=device,
                       # Wat er morgenvroeg over is, voor de snelle regelaar: die
@@ -15077,7 +15189,7 @@ class ChargerCoach:
         geschat = False
         # Een stand die niet meer meebeweegt is geen stand (v0.176.0): dan rekent de coach
         # zoals bij een auto zonder accustand, en vraagt de kaart erom (`soc_ask`).
-        vast = soc is not None and self._soc_vast_bij(device, profile, soc)
+        vast = soc is not None and self._soc_vast_bij(device, profile, soc, now)
         if vast:
             soc = None
         if soc is not None:
@@ -15209,13 +15321,22 @@ class ChargerCoach:
             return None
         return sum(plafond * stap for _, plafond, stap in binnen) / minuten
 
-    def _soc_vast_bij(self, device: dict[str, Any], profile: dict[str, Any], soc: float) -> bool:
+    def _soc_vast_bij(
+        self, device: dict[str, Any], profile: dict[str, Any], soc: float, now: datetime | None = None
+    ) -> bool:
         """Of de accustand van deze auto vastzit: hij verandert niet, en de paal levert (v0.176.0).
 
         Per laadpunt de stand, en wat de teller van de paal er sinds de laatste verandering in deed.
         De teller en niet de eigen meting, want die overleeft een herstart en een nieuwe beurt: de
         bus van 28-10-2026 ging tussendoor een uur van de kabel. Verandert de stand, dan begint het
         opnieuw, en een vaste stand die weer beweegt is weer gewoon een stand.
+
+        Een teller die in stappen bijwerkt (een Easee eens per uur) legt in één stap ook neer wat er vóór de laatste
+        verandering van de stand in ging. Zo'n stap telt sinds v0.265.0 naar rato: alleen het deel na die verandering,
+        `stap × (nu − sinds) / (nu − vorige stap)`. Weet hij niet wanneer de vorige stap was (de eerste na een opstart),
+        dan telt die stap niet. In de eigen woning op 02-12-2026 meldde de coach om 18:07 dat de accustand op 70% bleef
+        staan, terwijl de Ford hem 7 minuten eerder nog bijwerkte: de stap van 8,52 kWh van 17:04 tot 18:06 telde
+        helemaal, en daarvan ging ~0,9 kWh na de 70% in.
         """
         device_id = device.get("id", "")
         entity = profile.get("soc_entity")
@@ -15225,15 +15346,25 @@ class ChargerCoach:
             terug = bool(rij and rij.get("vast") and rij.get("entity") == entity)
             if terug:
                 _LOGGER.warning("%s: de accustand van %s beweegt weer (%.0f%%)", device_id, entity, soc)
+            # Wanneer de teller zijn vorige stap zette gaat mee: die stap is van voor deze stand.
+            stap_op = rij.get("stap_op") if rij is not None and meter is not None and rij.get("laatste") == meter else None
             self._soc_vast[device_id] = {"entity": entity, "waarde": soc, "kwh": 0.0, "laatste": meter,
-                                         "vast": False, "gemeld": False, "terug": terug}
+                                         "vast": False, "gemeld": False, "terug": terug,
+                                         "sinds": now, "stap_op": stap_op}
             self._soc_vast_onthouden(device_id)
             return False
         if meter is not None:
             vorige = rij.get("laatste")
             if vorige is not None and meter > float(vorige):
-                rij["kwh"] = float(rij.get("kwh") or 0.0) + meter - float(vorige)
+                stap = meter - float(vorige)
+                sinds, stap_op = rij.get("sinds"), rij.get("stap_op")
+                if now is not None and sinds is not None and (stap_op is None or stap_op < sinds):
+                    # De stap begon vóór de stand die er nu staat: alleen het deel daarna.
+                    duur = (now - stap_op).total_seconds() if stap_op is not None else 0.0
+                    stap *= min(1.0, max(0.0, (now - sinds).total_seconds() / duur)) if duur > 0 else 0.0
+                rij["kwh"] = float(rij.get("kwh") or 0.0) + stap
                 rij["laatste"] = meter
+                rij["stap_op"] = now
                 self._soc_vast_onthouden(device_id)
             rij["laatste"] = meter
         if rij.get("vast"):
@@ -15257,6 +15388,7 @@ class ChargerCoach:
         data = None
         if rij is not None:
             data = {k: rij.get(k) for k in ("entity", "waarde", "kwh", "laatste", "vast", "gemeld")}
+            data.update({k: _naar_geheugen(rij.get(k)) for k in ("sinds", "stap_op")})
         self._onthoud(f"accustand:{device_id}", data, meteen=bool(rij and rij.get("vast")))
 
     async def _async_soc_vast_melden(self, device: dict[str, Any], car: Car) -> None:
@@ -18810,6 +18942,7 @@ class ChargerCoach:
                     continue
                 rij["kwh"] = float(rij.get("kwh") or 0.0)
                 rij["vast"], rij["gemeld"], rij["terug"] = bool(rij["vast"]), bool(rij["gemeld"]), False
+                rij["sinds"], rij["stap_op"] = _uit_geheugen(data.get("sinds")), _uit_geheugen(data.get("stap_op"))
                 self._soc_vast[sleutel.split(":", 1)[1]] = rij
             elif sleutel.startswith("paal-laadde:"):
                 moment = _uit_geheugen(data.get("om"))
@@ -18923,7 +19056,7 @@ class ChargerCoach:
     # stuurt (dan laat de coach hem een uur los), of hij de coach niet volgt, en wat de cloud
     # van een Growatt weigerde. Zonder dit nam de coach hem na een herstart meteen weer over,
     # en kwam dezelfde kritieke melding opnieuw.
-    _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat", "hand")
+    _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat", "hand", "vast_sinds", "vast_los")
     _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld", "growatt_ontladen")
 
     def _batterij_sessie(self, device_id: str) -> dict[str, Any]:
@@ -19011,6 +19144,7 @@ class ChargerCoach:
             "inloggen": sorted(self._integratie_inloggen),
             "integratie_stuk": {k: _naar_geheugen(v) for k, v in sorted(self._integratie_stuk.items())},
             "integratie_stil": {k: _naar_geheugen(v) for k, v in sorted(self._integratie_stil.items())},
+            "integratie_online": {k: _naar_geheugen(v) for k, v in sorted(self._integratie_online.items())},
             "integratie_leeg": {k: _naar_geheugen(v) for k, v in sorted(self._integratie_leeg.items())},
             "integratie_terug": _naar_geheugen(self._integratie_terug),
             "integratie_opnieuw": dict(sorted(self._integratie_opnieuw.items())),
@@ -19025,6 +19159,7 @@ class ChargerCoach:
             "stekker_dicht": _naar_geheugen(self._stekker_dicht),
             "sensor_ooit": sorted(self._sensor_ooit),
             "sensor_gebeld": {k: _naar_geheugen(v) for k, v in sorted(self._sensor_gebeld.items())},
+            "sensor_weg": sorted(self._sensor_weg),
             "soc_gevraagd": sorted(self._soc_asked),
             "getipt": dict(sorted(self._getipt.items())),
             "gewaarschuwd": {k: _naar_geheugen(v) for k, v in sorted(self._warned.items())},
@@ -19049,6 +19184,7 @@ class ChargerCoach:
         self._integratie_inloggen |= {str(k) for k in lijst("inloggen")}
         self._integratie_stuk.update(momenten("integratie_stuk"))
         self._integratie_stil.update(momenten("integratie_stil"))
+        self._integratie_online.update(momenten("integratie_online"))
         self._integratie_leeg.update(momenten("integratie_leeg"))
         if self._integratie_terug is None and data.get("integratie_terug"):
             self._integratie_terug = _uit_geheugen(data["integratie_terug"])
@@ -19071,6 +19207,7 @@ class ChargerCoach:
             self._stekker_dicht = _uit_geheugen(data["stekker_dicht"])
         self._sensor_ooit |= {str(k) for k in lijst("sensor_ooit")}
         self._sensor_gebeld.update(momenten("sensor_gebeld"))
+        self._sensor_weg |= {str(k) for k in lijst("sensor_weg")}
         self._soc_asked |= {str(k) for k in lijst("soc_gevraagd")}
         getipt = data.get("getipt")
         if isinstance(getipt, dict):

@@ -333,5 +333,7 @@
   "De coach mag {naam} nu sturen.": "The coach may now control {naam}.",
   "De coach mag {naam} niet meer sturen.": "The coach may no longer control {naam}.",
   "dit apparaat": "this device",
-  "Gezet door {wie}.": "Set by {wie}."
+  "Gezet door {wie}.": "Set by {wie}.",
+  "{naam} bestaat niet meer in Home Assistant. Kies een andere, of haal hem weg.": "{naam} no longer exists in Home Assistant. Pick another one, or remove it.",
+  "{namen} bestaan niet meer in Home Assistant. Kies andere, of haal ze weg.": "{namen} no longer exist in Home Assistant. Pick others, or remove them."
 }
