@@ -263,6 +263,10 @@ class Batterij:
     # net die al loopt maakt hij af; zie `_rustig_vermogen` en `_loopt_al`.
     vorige_stand: str | None = None
     vorige_op: datetime | None = None
+    # Wanneer de coach hem voor een terugkoop begon vast te houden, en wanneer hij dat het laatst losliet (v0.265.0,
+    # `_terugkopen`). Over een herstart bewaard (`_BATTERIJ_MOMENTEN` in coach.py).
+    vast_sinds: datetime | None = None
+    vast_los: datetime | None = None
 
     @property
     def bodem(self) -> float:
@@ -394,6 +398,10 @@ class Besluit:
     # eerstvolgende blok met hulp begint, voor de kaart.
     auto_hulp_nu: bool | None = None
     auto_hulp_om: datetime | None = None
+    # Of dit het vasthouden voor een terugkoop is (v0.265.0, `_terugkopen` en `_nog_vasthouden`): alleen dat telt
+    # voor `vast_sinds` en `vast_los`. Er is ook een ander vasthouden met dezelfde regel (wat erin zit is straks meer
+    # waard), en dat heeft zijn eigen grens.
+    terugkoop: bool = False
 
     @property
     def grenzen(self) -> tuple[bool, bool]:
@@ -1039,6 +1047,13 @@ def _houden_tot(b: Batterij, som: _Som) -> datetime | None:
 
 # Hoe ver `_een_tik` vooruit kijkt of de beurt nog verder gaat.
 HOUD_KIJK = timedelta(hours=2)
+# Vasthouden voor een terugkoop (v0.265.0, `_terugkopen`): beginnen alleen op een terugkoop van meer dan één stap van
+# de som, eenmaal begonnen minstens `HOUD_MIN` vast, en na het loslaten `HOUD_RUST` niet opnieuw. In een klantwoning op
+# 03-12-2026 hing het vasthouden aan één kleinste stap van het net (0,4 kWh), die de ene minuut wel in het plan stond en
+# de volgende niet: vijf keer om en om in 20 minuten, en elke keer de bedrijfsmodus om.
+HOUD_STAPPEN = 1.5
+HOUD_MIN = timedelta(minutes=15)
+HOUD_RUST = timedelta(minutes=30)
 
 
 def _een_tik(now: datetime, prices: list[dict], tariff: Tariff, forecast: Forecast, b: Batterij, kw: dict) -> bool:
@@ -1085,6 +1100,12 @@ def _terugkopen(now: datetime, uren: list[Uur], koop: float, b: Batterij, drempe
     Dat doorgaan geldt ook als het plan in dit blok een stap bijlaadt of aan het eind niets meer doet, en voor een
     terugkoop verder dan `HOUD_KIJK`. Zonder twijfelde hij 's nachts in batterij-kwartier-voorloper op de rand van het
     venster en van elk kwartier: 26 wissels van de modus in plaats van 8.
+
+    Sinds v0.265.0 begint hij alleen op een terugkoop van meer dan `HOUD_STAPPEN` keer `drempel` (één stap van de som
+    is afronding, geen plan; zie `_overname_drempel`), en niet binnen `HOUD_RUST` nadat hij het laatst losliet. Het
+    loslaten zelf wacht `HOUD_MIN` (`_nog_vasthouden`). In een klantwoning op 03-12-2026 stond om 16:00 een terugkoop
+    van 0,37 tot 0,44 kWh tegen € 1,100 de ene minuut wel in het plan en de volgende niet: met de batterij vast was hij
+    er niet meer, los wel. Vijf keer vast en los tussen 14:48 en 15:07.
     """
     if not (b.zelf_nul and b.vol_vasthouden and not b.kan_vasthouden) or not uren:
         return None
@@ -1104,9 +1125,32 @@ def _terugkopen(now: datetime, uren: list[Uur], koop: float, b: Batterij, drempe
             return None
         if uur.stand in (NETLADEN, MAX_LADEN) and uur.net_kwh > 1e-3:
             duurder = b.rte is not None and uur.price > koop * b.rte + PRICE_MARGIN
-            return uur if duurder and (houdt or af >= drempel) else None
+            if houdt:
+                return uur if duurder else None
+            rust = b.vast_los is not None and b.vast_los <= now < b.vast_los + HOUD_RUST
+            groot = uur.net_kwh > HOUD_STAPPEN * drempel
+            return uur if duurder and af >= drempel and groot and not rust else None
         af += max(0.0, -uur.kwh)
     return None
+
+
+def _nog_vasthouden(now: datetime, uren: list[Uur], b: Batterij) -> datetime | None:
+    """Tot wanneer hij een batterij die hij voor een terugkoop vasthoudt nog niet loslaat, of None (v0.265.0).
+
+    Minstens `HOUD_MIN` na het begin, ook over een herstart heen, zolang het plan de batterij hier nog het huis laat
+    voeden: met zon over laat hij meteen los, want die hoort erin. Zonder dit liet hij los zodra de terugkoop een minuut uit het plan viel, en
+    begon hij de minuut daarna weer (`_terugkopen`).
+    """
+    # Na een herstart is er geen vorige stand, maar wel het begin van het vasthouden (bewaard): dan gaat het door.
+    if b.vorige_stand not in (STANDBY, None) or b.vast_sinds is None or not uren:
+        return None
+    tot = b.vast_sinds + HOUD_MIN
+    nu = uren[0]
+    if not b.vast_sinds <= now < tot or not nu.start <= now < nu.end:
+        return None
+    if nu.stand not in (NUL, NETLADEN, STANDBY) or nu.kwh > 0.005 and nu.stand == NUL:
+        return None
+    return tot
 
 
 # Vasthouden is laden van het net op niets: de regelaar haalt dan niets uit de
@@ -1935,7 +1979,19 @@ def plan_batterij(
                 tijd=_clock(terugkoop.start), terug=_euro(terugkoop.price), prijs=_euro(koop),
             ),
             plan=kijk, rule="vasthouden", waarde=eraf, uren=uren, auto_weg=auto_weg,
-            inkoop_tot=inkoop, bijladen_winst=te_weinig,
+            inkoop_tot=inkoop, bijladen_winst=te_weinig, terugkoop=True,
+        )
+    rust_tot = None if leeg or piek or paal_laadt else _nog_vasthouden(now, uren, b)
+    if rust_tot is not None:
+        return Besluit(
+            STANDBY,
+            reason=t(
+                "Hij houdt de batterij nog tot {tijd} vast, zodat hij niet elke paar minuten omschakelt. Het huis haalt "
+                "zolang van het net, tegen {prijs}.",
+                tijd=_clock(rust_tot), prijs=_euro(koop),
+            ),
+            plan=kijk, rule="vasthouden", waarde=eraf, uren=uren, auto_weg=auto_weg,
+            inkoop_tot=inkoop, bijladen_winst=te_weinig, terugkoop=True,
         )
 
     if b.zelf_nul or (mag_huis and mag_zon):

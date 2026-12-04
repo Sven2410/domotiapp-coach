@@ -2743,6 +2743,17 @@ for naam in ("batterij-zaagtand-zelf", "batterij-zaagtand-zelf-herstart"):
     controle(f"{naam}: en het kost niet meer dan met de zaagtand (€ 17,54)", vl.bat_kosten_met <= 17.54,
              f"€ {vl.bat_kosten_met:.3f}")
 
+for naam in ("batterij-vasthouden-flakkert", "batterij-vasthouden-flakkert-herstart"):
+    if not (vl := v(naam)):
+        continue
+    # Vasthouden voor een kleine terugkoop springt niet aan en uit (v0.265.0). Vóór die versie in dit huis twaalf keer
+    # de modus om tussen 14:30 en 15:17, voor € 11,916; nu één keer vast en één keer los.
+    modi = [(t_.strftime("%H:%M"), m) for t_, m in vl.bat_modi]
+    print(f"  {naam}: modi {modi}, € {vl.bat_kosten_met:.3f}")
+    controle(f"{naam}: één keer overnemen en één keer teruggeven, ook met een herstart", len(modi) <= 2, f"{modi}")
+    controle(f"{naam}: en het kost hooguit € 0,05 meer dan met het wisselen (€ 11,916)",
+             vl.bat_kosten_met <= 11.966, f"€ {vl.bat_kosten_met:.3f}")
+
 # De knop kwam in de klantwoning op 29-09-2026 pas veertien seconden na het omzetten
 # terug (v0.101.8). Met v0.101.7 gaf het overnemen het na tien seconden op: in dit
 # scenario 160 minuten 2500 W uit de batterij in de bus, 6,67 kWh, en om 04:30 op 5%.

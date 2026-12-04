@@ -1729,6 +1729,32 @@ batterij_zaagtand_zelf_herstart = batterij_zaagtand_zelf.kopie(
     uitleg="dezelfde ochtend met een herstart midden in het vasthouden: daarna houdt hij weer vast",
     gebeurtenissen=[("07:10", "herstart", None)],
 )
+# Vasthouden dat aan en uit springt (v0.265.0): een klantwoning op 03-12-2026, dure middag (€ 1,07 tot € 1,25) met om
+# 16:00 een dal van € 1,100, huis 3,5 kW, rte 0,852. Vóór v0.265.0 vijf keer vast en los tussen 14:48 en 15:07; in het
+# virtuele huis met deze accu (50% van 10 kWh, 1,2 kW) twaalf keer de modus om in 50 minuten.
+_MIDDAG_03_12 = {56: 1.13, 57: 1.135, 58: 1.139, 59: 1.139, 60: 1.069, 61: 1.08, 62: 1.15, 63: 1.201, 64: 1.100,
+                 65: 1.174, 66: 1.2, 67: 1.21, 68: 1.25, 69: 1.25, 70: 1.24, 71: 1.23}
+PRIJZEN_03_12 = {
+    "2026-12-03": [_MIDDAG_03_12.get(i, 0.47 if i < 24 else 0.95 if i < 56 else 1.2 if i < 80 else 0.8)
+                   for i in range(96)],
+    "2026-12-04": [0.47 if i < 24 else 0.95 for i in range(96)],
+}
+batterij_vasthouden_flakkert = Scenario(
+    "batterij-vasthouden-flakkert",
+    "03-12-2026, een accu die zelf nul doet op 50% in een dure middag, met een klein dal om 16:00: vasthouden voor die terugkoop springt niet elke paar minuten aan en uit",
+    contract="dynamisch-salderen", zon=Zon(piek_kw=0.0, wolken="bewolkt"),
+    huis=Huis(profiel={u: 3500.0 for u in range(24)}),
+    batterij=Batterij(soc=50.0, capaciteit_kwh=10.0, max_ontladen_w=1200.0, meter=False, rte_opgegeven=0.852,
+                      eigen_nul=True, zelf_nul=True, knop_weg=True, knop_terug_s=14.0,
+                      sensor_na_s=8.0, sensor_aanloop=True, sensor_echo_s=2.0),
+    prijzen=Prijzen(per_dag=PRIJZEN_03_12),
+    begin="2026-12-03 14:30:40", duur_uren=4, **{**ZONDER_AUTO, "stap_seconden": 5},
+)
+batterij_vasthouden_flakkert_herstart = batterij_vasthouden_flakkert.kopie(
+    naam="batterij-vasthouden-flakkert-herstart",
+    uitleg="dezelfde middag met een herstart midden in het vasthouden",
+    gebeurtenissen=[("14:40", "herstart", None)],
+)
 batterij_zonder_rendement = batterij_winter.kopie(
     naam="batterij-rendement-onbekend",
     uitleg="geen kWh-meter en niets opgegeven: alleen nul op de meter, niet van het net laden",
@@ -1757,6 +1783,7 @@ BATTERIJ = [
     batterij_dynamisch_zon_zelf, batterij_zelf_wisselend,
     batterij_kwartier_zelf, batterij_kwartier_voorloper, batterij_rendement_leren,
     batterij_zaagtand_zelf, batterij_zaagtand_zelf_herstart,
+    batterij_vasthouden_flakkert, batterij_vasthouden_flakkert_herstart,
 ]
 HERSTART = [herstart_groep, herstart_groep_zonder]
 
