@@ -2553,6 +2553,83 @@ controle("in het plan: nog vast, en de zin zegt tot wanneer en waarom",
          p72.stand == bat.STANDBY and p72.rule == "vasthouden" and p72.terugkoop and "14:59" in p72.reason
          and "niet elke paar minuten" in p72.reason, f"{p72.stand} {p72.rule} {p72.reason}")
 
+print("=== 73. een beurt handelen die het plan een uur opschuift maakt hij af (v0.266.0) ===")
+# Een klantwoning op 08-12-2026: boven de nacht bleef 0,3 tot 0,4 kWh over om te verkopen, en die viel de ene minuut in
+# het uur van nu (€ 0,551) en de volgende in dat van 18:00 (€ 0,560). Zes keer overnemen en teruggeven op die dag.
+T73 = DAG67.replace(hour=17, minute=22)
+
+
+def uur73(van, tot, stand, kwh, net, prijs):
+    return bat.Uur(DAG67.replace(hour=van[0], minute=van[1]), DAG67.replace(hour=tot[0], minute=tot[1]),
+                   stand, kwh, net, 78.0, prijs)
+
+
+nu73 = uur73((17, 22), (18, 0), bat.NUL, -0.6, 0.0, 0.551)
+later73 = [uur73((18, 0), (19, 0), bat.HANDELEN, -1.25, -0.38, 0.560), uur73((19, 0), (20, 0), bat.NUL, -0.85, 0.0, 0.537)]
+loopt73 = dict(vorige_stand=bat.HANDELEN, vorige_op=T73 - dt.timedelta(minutes=1), overgenomen=True,
+               max_discharge_w=2400.0)
+v73 = bat._handel_verder([nu73] + later73, accu67(min_winst=0.05, **loopt73), {})
+print(f"  verder: {v73}")
+controle("schuift het plan de rest een uur op voor een paar tienden van een cent, dan levert hij het nu, tot 19:00",
+         v73 is not None and abs(v73[0] - 0.38 / (98 / 60) * 1000) < 1.0 and v73[1] == DAG67.replace(hour=19), f"{v73}")
+controle("met de ondergrens op nul wacht hij op het duurdere uur",
+         bat._handel_verder([nu73] + later73, accu67(min_winst=0.0, **loopt73), {}) is None, "")
+duur73 = [uur73((18, 0), (19, 0), bat.HANDELEN, -1.25, -0.38, 0.80)] + later73[1:]
+controle("levert dat uur veel meer op (€ 0,80), dan ook niet",
+         bat._handel_verder([nu73] + duur73, accu67(min_winst=0.05, **loopt73), {}) is None, "")
+terug73 = {DAG67.replace(hour=18): 0.30, DAG67.replace(hour=19): 0.30}
+controle("de terugleverprijs telt, niet de inkoopprijs: levert later minder op, dan nu, ook zonder ondergrens",
+         bat._handel_verder([nu73] + later73, accu67(min_winst=0.0, **loopt73), {**terug73, nu73.end: 0.31}) is not None,
+         "")
+laadt73 = [uur73((18, 0), (19, 0), bat.NETLADEN, 1.0, 1.0, 0.30), uur73((19, 0), (20, 0), bat.HANDELEN, -1.0, -0.4, 0.552)]
+controle("laadt hij ertussen, dan is het een nieuwe beurt", bat._handel_verder([nu73] + laadt73,
+         accu67(min_winst=0.05, **loopt73), {}) is None, "")
+ver73 = [uur73((18, 0), (19, 0), bat.NUL, -1.0, 0.0, 0.560), uur73((19, 0), (20, 0), bat.NUL, -1.0, 0.0, 0.537),
+         uur73((20, 0), (21, 0), bat.HANDELEN, -1.0, -0.4, 0.552)]
+controle("en wat pas na twee uur komt ook", bat._handel_verder([nu73] + ver73,
+         accu67(min_winst=0.05, **loopt73), {}) is None, "")
+D73 = 0.30  # één stap van de som aan de wisselstroomkant, zoals in de klantwoning (14 kWh, 20 tot 95%)
+klein73 = [uur73((17, 22), (18, 0), bat.HANDELEN, -1.0, -0.38, 0.551)] + later73[1:]
+groot73 = [uur73((17, 22), (18, 0), bat.HANDELEN, -1.2, -0.6, 0.551)] + later73[1:]
+zelf73 = accu67(min_winst=0.05, max_discharge_w=2400.0)
+controle("een batterij die zelf nul doet neemt hij niet over voor anderhalve stap of minder",
+         bat._rustig_vermogen(klein73, zelf73, ontladen=True, drempel=bat.HOUD_STAPPEN * D73)[0] == 0.0
+         and bat._rustig_vermogen(groot73, zelf73, ontladen=True, drempel=bat.HOUD_STAPPEN * D73)[0] > 0, "")
+# In het plan zelf, met de prijzen van die avond: de som wil om 17:22 alles om 18:00 verkopen.
+P73 = [{"start": DAG67.replace(month=12, day=8) + dt.timedelta(hours=u), "end": DAG67.replace(month=12, day=8)
+        + dt.timedelta(hours=u + 1), "price": prijs, "feed_in": prijs}
+       for u, prijs in enumerate([0.3415, 0.3397, 0.3318, 0.3287, 0.3285, 0.3346, 0.3316, 0.3735, 0.4514, 0.489, 0.504,
+                                  0.4976, 0.4929, 0.4932, 0.507, 0.5274, 0.5411, 0.5505, 0.5599, 0.537, 0.4987, 0.4291,
+                                  0.3677, 0.3486, 0.3682, 0.3578, 0.3407, 0.3275, 0.3244, 0.3233, 0.3286, 0.3432])]
+H73 = {**{u: 0.25 for u in range(24)}, 17: 0.84, 18: 0.76, 19: 0.74, 20: 0.7, 21: 0.66, 22: 0.27, 5: 0.63, 6: 0.63}
+NU73 = DAG67.replace(month=12, day=8, hour=17, minute=22, second=37)
+
+
+def plan73(vorige):
+    return plan_batterij(NU73, P73, Tariff(), Forecast(solar_kwh={}, house_kwh=H73), Batterij(
+        soc=83.0, capacity_kwh=14.0, max_charge_w=2400.0, max_discharge_w=2400.0, soc_min=20.0, soc_max=95.0,
+        rte=0.753, zelf_nul=True, handelen=True, min_winst=0.05, vorige_stand=vorige,
+        vorige_op=NU73 - dt.timedelta(minutes=1), overgenomen=vorige == bat.HANDELEN))
+
+
+loopt73p, stil73p = plan73(bat.HANDELEN), plan73(bat.NUL)
+print(f"  loopt: {loopt73p.stand} {round(loopt73p.power_w or 0)} W: {loopt73p.reason}")
+print(f"  stil: {stil73p.stand}, plan {[(u.start.strftime('%H:%M'), u.stand, round(u.net_kwh, 2)) for u in stil73p.uren[:2]]}")
+controle("loopt de beurt, dan levert hij nu, en de zin zegt tot wanneer",
+         loopt73p.stand == bat.HANDELEN and 600 < (loopt73p.power_w or 0) < 900
+         and "maakt deze beurt af tot 19:00" in loopt73p.reason, f"{loopt73p.stand} {loopt73p.reason}")
+controle("liep hij nog niet, dan nul op de meter: hij begint om 18:00",
+         stil73p.stand == bat.NUL and stil73p.uren[1].stand == bat.HANDELEN, f"{stil73p.stand}")
+# De regelaar: wat het plan naar het net wil, gaat ook naar het net. Tot v0.266.0 gaf de batterij het vermogen van het
+# plan, en ging alleen wat het huis overliet naar het net: bij een huis van 550 W en 570 W uit het plan maar 20 W.
+op73, meter73, _, lever73 = draai(lambda s: 550.0, stand=HANDELEN, power_w=1000.0, soc=80.0, seconden=600)
+eind73 = [w for s, w in meter73 if s >= 300]
+print(f"  opdrachten {op73[:4]}, meter na vijf minuten {[round(w) for w in eind73[:4]]}, {lever73:.3f} kWh geleverd")
+controle("handelen op 1 kW bij een huis van 550 W: de meter staat op -1 kW, de batterij geeft het huis erbij",
+         eind73 and all(abs(w + 1000.0) <= 60 for w in eind73) and op73 and abs(op73[-1][1] + 1550.0) <= 60,
+         f"{[round(w) for w in eind73[:4]]} {op73[-1:]}")
+controle("en met een handvol opdrachten", len(op73) <= 4, f"{len(op73)}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

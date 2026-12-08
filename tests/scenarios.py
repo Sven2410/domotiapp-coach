@@ -1755,6 +1755,33 @@ batterij_vasthouden_flakkert_herstart = batterij_vasthouden_flakkert.kopie(
     uitleg="dezelfde middag met een herstart midden in het vasthouden",
     gebeurtenissen=[("14:40", "herstart", None)],
 )
+# Een avond met een hoge terugleverprijs en een accu die zelf nul doet (v0.266.0). In een klantwoning op 08-12-2026
+# (dynamisch met salderen, 14 kWh, 92% om 14:00) bleef er boven de nacht maar 0,3 tot 0,4 kWh over om te verkopen,
+# ongeveer één stap van de som. Die verkoop viel de ene minuut in het uur van nu (€ 0,551) en de volgende in dat van
+# 18:00 (€ 0,560): zes keer overnemen voor handelen, na twee tot vier minuten "nul", en twee minuten later terug.
+PRIJZEN_08_12 = {
+    "2026-12-08": [0.3415, 0.3397, 0.3318, 0.3287, 0.3285, 0.3346, 0.3316, 0.3735, 0.4514, 0.489, 0.504, 0.4976,
+                   0.4929, 0.4932, 0.507, 0.5274, 0.5411, 0.5505, 0.5599, 0.537, 0.4987, 0.4291, 0.3677, 0.3486],
+    "2026-12-09": [0.3682, 0.3578, 0.3407, 0.3275, 0.3244, 0.3233, 0.3286, 0.3432, 0.3423, 0.3606, 0.3593, 0.3548,
+                   0.3677, 0.3726, 0.3718, 0.373, 0.3825, 0.4008, 0.3893, 0.3772, 0.3722, 0.3547, 0.3486, 0.3377],
+}
+batterij_handelen_pendelt = Scenario(
+    "batterij-handelen-pendelt",
+    "08-12-2026, een accu die zelf nul doet op 92% en een avond rond 55 cent, met weinig over boven de nacht: niet elke paar minuten overnemen voor handelen en teruggeven",
+    contract="dynamisch-salderen", zon=Zon(piek_kw=0.0, wolken="bewolkt"),
+    huis=Huis(profiel={**{u: 280.0 for u in range(24)}, **{u: 600.0 for u in range(7, 17)},
+                       **{u: 900.0 for u in range(17, 22)}, 5: 650.0, 6: 650.0},
+              extra=[("14:00", "21:00", -350.0)]),
+    batterij=Batterij(soc=92.0, capaciteit_kwh=14.0, soc_min=20.0, rte=0.753, max_ontladen_w=2400.0,
+                      eigen_nul=True, zelf_nul=True, handelen=True, knop_weg=True, knop_terug_s=14.0),
+    prijzen=Prijzen(per_dag=PRIJZEN_08_12),
+    begin="2026-12-08 13:55:40", duur_uren=7, **ZONDER_AUTO,
+)
+batterij_handelen_pendelt_herstart = batterij_handelen_pendelt.kopie(
+    naam="batterij-handelen-pendelt-herstart",
+    uitleg="dezelfde avond met een herstart midden in een beurt handelen",
+    gebeurtenissen=[("18:10", "herstart", None)],
+)
 batterij_zonder_rendement = batterij_winter.kopie(
     naam="batterij-rendement-onbekend",
     uitleg="geen kWh-meter en niets opgegeven: alleen nul op de meter, niet van het net laden",
@@ -1784,6 +1811,7 @@ BATTERIJ = [
     batterij_kwartier_zelf, batterij_kwartier_voorloper, batterij_rendement_leren,
     batterij_zaagtand_zelf, batterij_zaagtand_zelf_herstart,
     batterij_vasthouden_flakkert, batterij_vasthouden_flakkert_herstart,
+    batterij_handelen_pendelt, batterij_handelen_pendelt_herstart,
 ]
 HERSTART = [herstart_groep, herstart_groep_zonder]
 

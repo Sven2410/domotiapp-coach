@@ -31,6 +31,7 @@
   "De coach weet niet hoe vol de batterij is, dus hij laat hem stilstaan.": "The coach does not know how full the battery is, so it leaves it idle.",
   "Hij houdt de batterij vast: wat erin zit is straks meer waard dan nu. Het huis haalt zolang van het net, tegen {prijs}.": "It holds the battery: what is in it is worth more later than now. Meanwhile the home runs on the grid, at {prijs}.",
   "Hij houdt de batterij vast: om {tijd} laadt hij weer van het net bij, tegen {terug}, en met het verlies in de batterij is dat duurder dan nu. Het huis haalt zolang van het net, tegen {prijs}.": "It holds the battery: at {tijd} it charges from the grid again, at {terug}, and with the loss in the battery that costs more than now. Meanwhile the home runs on the grid, at {prijs}.",
+  "Hij maakt deze beurt af tot {tijd}, in plaats van de batterij straks opnieuw over te nemen.": "It finishes this run until {tijd}, instead of taking over the battery again later.",
   "Hij houdt de batterij nog tot {tijd} vast, zodat hij niet elke paar minuten omschakelt. Het huis haalt zolang van het net, tegen {prijs}.": "It holds the battery until {tijd}, so it does not switch every few minutes. Meanwhile the home runs on the grid, at {prijs}.",
   "Zodra de accustand er weer is gaat hij verder.": "As soon as the battery level is back, it carries on.",
   "De prijs van dit uur is niet bekend, dus hij houdt alleen de meter op nul.": "The price for this hour is not known, so it only keeps the meter at zero.",

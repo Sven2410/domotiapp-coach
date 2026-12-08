@@ -1134,6 +1134,42 @@ def _terugkopen(now: datetime, uren: list[Uur], koop: float, b: Batterij, drempe
     return None
 
 
+def _handel_verder(uren: list[Uur], b: Batterij, terug_van: dict[datetime, float | None]) -> tuple[float, datetime] | None:
+    """Het vermogen en het eind als een beurt handelen die loopt nu doorgaat in plaats van straks, of None (v0.266.0).
+
+    In een klantwoning op 08-12-2026 (dynamisch met salderen, een accu van 14 kWh die zelf nul doet) bleef er boven de
+    nacht maar 0,3 tot 0,4 kWh over om te verkopen, ongeveer één stap van de som. Die verkoop viel de ene minuut in het
+    uur van nu (€ 0,551) en de volgende in dat van 18:00 (€ 0,560). Elke keer dat hij in dit uur viel, nam de coach de
+    batterij over; viel hij weer in het volgende, dan zei hij "nul op de meter" en gaf hij hem twee minuten later terug.
+    Zes keer op die dag, met twee keer een bedrijfsmodus naar de cloud per keer.
+
+    Wil het plan wat er nog te verkopen is binnen `HOUD_KIJK` alsnog leveren, zonder dat de batterij ertussen laadt,
+    dan levert hij het nu, verdeeld tot het eind van die blokken. Alleen als wachten minder oplevert dan wat een beurt
+    minstens moet opleveren (`min_winst`): dat is dan de prijs van een tweede keer overnemen niet waard.
+    """
+    if not uren:
+        return None
+    begin, eerste = uren[0].start, uren[0]
+    prijs = terug_van.get(eerste.end)
+    prijs = eerste.price if prijs is None else prijs
+    energie, winst, tot = 0.0, 0.0, None
+    for uur in uren:
+        if uur.start >= begin + HOUD_KIJK or uur.kwh > 0.005:
+            break
+        weg = max(0.0, -uur.net_kwh)
+        if weg > 1e-6:
+            later = terug_van.get(uur.end)
+            energie += weg
+            winst += weg * ((uur.price if later is None else later) - prijs)
+            tot = uur.end
+    if tot is None or energie <= 1e-6 or winst > b.min_winst:
+        return None
+    tijd = echte_uren(begin, tot)
+    if tijd <= 0:
+        return None
+    return min(b.max_discharge_w, energie / tijd * 1000.0), tot
+
+
 def _nog_vasthouden(now: datetime, uren: list[Uur], b: Batterij) -> datetime | None:
     """Tot wanneer hij een batterij die hij voor een terugkoop vasthoudt nog niet loslaat, of None (v0.265.0).
 
@@ -1948,7 +1984,14 @@ def plan_batterij(
     nacht = nacht_voor_auto
     na_auto = balans_kwh(now, forecast, b, auto_weg)
     if b.handelen and not leeg and not paal_laadt and (not b.nacht or na_auto is None or na_auto > 0):
-        vermogen, tot = _rustig_vermogen(uren, b, ontladen=True, drempel=_overname_drempel(som, b))
+        # Een batterij die zelf nul doet neemt hij pas over voor meer dan `HOUD_STAPPEN` stappen (v0.266.0), en een
+        # beurt die loopt maakt hij af als het plan hem alleen een uur opschuift (`_handel_verder`).
+        vermogen, tot = _rustig_vermogen(uren, b, ontladen=True, drempel=HOUD_STAPPEN * _overname_drempel(som, b))
+        verder = None
+        if vermogen <= 0 and b.vorige_stand == HANDELEN:
+            verder = _handel_verder(uren, b, {rij["end"]: rij.get("feed_in") for rij in blokken})
+            if verder is not None:
+                vermogen, tot = verder
         if vermogen > 0:
             return Besluit(
                 HANDELEN,
@@ -1956,7 +1999,10 @@ def plan_batterij(
                 reason=t(
                     "Terugleveren brengt nu {prijs} op, meer dan het straks kost om bij te laden. Hij levert aan het net.",
                     prijs=_euro(terug or 0.0),
-                ),
+                ) + ("" if verder is None else " " + t(
+                    "Hij maakt deze beurt af tot {tijd}, in plaats van de batterij straks opnieuw over te nemen.",
+                    tijd=_clock(tot),
+                )),
                 plan=kijk,
                 rule="handelen",
                 waarde=eraf,
@@ -2405,6 +2451,8 @@ class Regelaar:
     geduldig_tot: datetime | None = None
     _weg_op: datetime | None = None
     _piek_sinds: datetime | None = None
+    # Het vermogen naar het net waar hij bij handelen op mikt (v0.266.0); None buiten handelen. Zie `stap`.
+    _handel_w: float | None = None
 
     def doel_w(self, koop: float | None, terug: float | None) -> float:
         """Waar de meter op hoort te staan.
@@ -2518,6 +2566,21 @@ class Regelaar:
         # De som: wat het huis vraagt is de meter plus wat de batterij nu doet,
         # en dat laatste is de eigen opdracht zolang de sensor die niet
         # blijvend tegenspreekt.
+        # Bij handelen is `power_w` wat er naar het net gaat (`_rustig_vermogen` telt `net_kwh`), dus mikt hij de meter
+        # daarop: de batterij geeft het huis erbij (v0.266.0). Tot dan gaf de batterij `power_w` en ging alleen wat het
+        # huis overliet naar het net. In een klantwoning op 08-12-2026 gaf de accu 320 tot 530 W tegen een plan van
+        # 2 kW, en in het virtuele huis (`batterij-handelen-pendelt`) liep de opdracht elke minuut op, van 570 naar
+        # 1.474 W, omdat er steeds evenveel te verkopen bleef in minder tijd: 40 opdrachten per uur.
+        # Een nieuw vermogen van het plan neemt hij pas over als het meer dan `GROOT_W` verschilt: een accustand in hele
+        # procenten laat het plan tussen twee tikken elke minuut iets hoger rekenen, en bij de tik weer lager. In het
+        # virtuele huis (`batterij-handelen-krap-zonder-grens`) gaf dat 51 opdrachten in het laatste uur; het plan rekent
+        # elke minuut opnieuw, dus de beurt komt toch rond.
+        if besluit.stand == HANDELEN:
+            if self._handel_w is None or abs(besluit.power_w - self._handel_w) > GROOT_W:
+                self._handel_w = besluit.power_w
+            doel_w -= self._handel_w
+        else:
+            self._handel_w = None
         wens = self.vermogen_w(batterij_w) - (net_w - doel_w)
         wens = self._geduld(now, min(max(wens, laag), hoog))
         if besluit.stand == NETLADEN:

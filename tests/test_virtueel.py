@@ -2754,6 +2754,25 @@ for naam in ("batterij-vasthouden-flakkert", "batterij-vasthouden-flakkert-herst
     controle(f"{naam}: en het kost hooguit € 0,05 meer dan met het wisselen (€ 11,916)",
              vl.bat_kosten_met <= 11.966, f"€ {vl.bat_kosten_met:.3f}")
 
+for naam in ("batterij-handelen-pendelt", "batterij-handelen-pendelt-herstart"):
+    if not (vl := v(naam)):
+        continue
+    # Handelen voor een kleine verkoop pendelt niet (v0.266.0). Vóór die versie in dit huis om 17:25, 17:40 en 18:00
+    # overgenomen voor handelen, en er tussendoor twee keer teruggegeven, na 11 en 4 minuten weer overgenomen: vijf
+    # moduswissels, 124 opdrachten, € -0,622; nu 27 opdrachten en € -0,745 (de regelaar mikt bij handelen op de meter).
+    # Het huis vraagt hier 350 W minder dan verwacht, zoals in de klantwoning die avond, dus er komt elke minuut iets
+    # te verkopen bij; een tweede beurt een uur na de eerste is dan een nieuwe beurt.
+    modi = [(t_, m) for t_, m in vl.bat_modi]
+    over = [t_ for t_, m in modi if m == "third_party_control"]
+    terug = [t_ for t_, m in modi if m == "self_consumption"]
+    gauw = [(a.strftime("%H:%M"), o.strftime("%H:%M")) for a in terug for o in over
+            if a < o < a + dt.timedelta(minutes=30)]
+    print(f"  {naam}: modi {[(t_.strftime('%H:%M'), m) for t_, m in modi]}, € {vl.bat_kosten_met:.3f}")
+    controle(f"{naam}: niet binnen een half uur na het teruggeven opnieuw overnemen", not gauw, f"{gauw}")
+    controle(f"{naam}: hooguit twee keer overnemen voor handelen", len(over) <= 2, f"{len(over)}")
+    controle(f"{naam}: en het levert minstens evenveel op als met het pendelen (€ -0,622)",
+             vl.bat_kosten_met <= -0.622, f"€ {vl.bat_kosten_met:.3f}")
+
 # De knop kwam in de klantwoning op 29-09-2026 pas veertien seconden na het omzetten
 # terug (v0.101.8). Met v0.101.7 gaf het overnemen het na tien seconden op: in dit
 # scenario 160 minuten 2500 W uit de batterij in de bus, 6,67 kWh, en om 04:30 op 5%.

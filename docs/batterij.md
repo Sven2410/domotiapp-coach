@@ -3152,3 +3152,40 @@ overgenomen". Op 04-12 opnieuw, met een stap die tussen 11:00, 11:30 en 11:45 sc
 In het virtuele huis `batterij-vasthouden-flakkert` (50% van 10 kWh, 1,2 kW, huis 3,5 kW, de middagprijzen met het dal om
 16:00): voorheen twaalf keer de modus om tussen 14:30 en 15:17 (€ 11,916), nu één keer vast en één keer los (€ 11,929).
 Met een herstart om 14:40 hetzelfde. Proef 72 in test_batterij.py.
+
+## Handelen voor een kleine verkoop pendelt niet (v0.266.0)
+
+Met de nachtstrategie verkoopt de coach alleen wat er boven de nacht overblijft. In een klantwoning op 08-12-2026
+(dynamisch met salderen, een accu van 14 kWh die zelf nul doet, 92% om 14:00) was dat 0,1 tot 0,4 kWh, ongeveer één stap
+van de som. Die kleine verkoop viel de ene minuut in het uur van nu (€ 0,551) en de volgende in dat van 18:00
+(€ 0,560): de som legt hem in het ene of het andere blok naargelang waar de accustand tussen twee roosterpunten valt.
+Viel hij in dit uur, dan nam de coach de batterij over voor handelen; viel hij weer in het volgende, dan zei hij "nul op
+de meter" en gaf hij hem twee minuten later terug. Zes keer op die dag (14:00, 14:51, 15:05, 17:18, 17:26, 17:33), met
+twee keer een bedrijfsmodus naar de cloud per keer. In die paar minuten leverde de accu 320 tot 530 W, en de wachter
+gaf het alarm "in 2 uur 4 keer overgenomen". Het was niet het pendelen van v0.263.0 (nul en ontladen).
+
+- **Beginnen**: een batterij die zelf nul doet neemt hij voor handelen pas over bij een beurt van meer dan
+  `HOUD_STAPPEN` (1,5) keer de drempel van `_overname_drempel`, net als het vasthouden van v0.265.0. Eén stap is
+  afronding, geen plan.
+- **Afmaken** (`_handel_verder`): loopt een beurt handelen, en schuift het plan wat er nog te verkopen is naar een blok
+  binnen `HOUD_KIJK` (twee uur) zonder dat de batterij ertussen laadt, dan levert hij het nu, verdeeld tot het eind van
+  die blokken. Alleen als wachten minder oplevert dan de ondergrens van een beurt (`min_winst`, standaard € 0,05), met de
+  terugleverprijs per blok. Staat de ondergrens op nul, dan wacht hij op een duurder uur. De zin zegt het: "Hij maakt
+  deze beurt af tot 19:00, in plaats van de batterij straks opnieuw over te nemen."
+
+- **De regelaar mikt bij handelen op de meter.** `power_w` van handelen is wat er naar het net gaat (`_rustig_vermogen`
+  telt `net_kwh`), maar de regelaar gaf de batterij dat vermogen, en dan ging alleen wat het huis overliet naar het
+  net. In de klantwoning leverde de accu op 08-12-2026 320 tot 530 W en ging er 3 tot 223 W naar het net, tegen een plan van 2 kW. Omdat er
+  zo steeds evenveel te verkopen bleef in minder tijd, liep het vermogen elke minuut op: in het virtuele huis van 570
+  naar 1.474 W, met 40 opdrachten per uur. Nu zet hij de meter op min `power_w`, en geeft de batterij het huis erbij.
+  Een nieuw vermogen van het plan neemt de regelaar pas over als het meer dan `GROOT_W` (200 W) verschilt
+  (`_handel_w`): met een accustand in hele procenten rekent het plan tussen twee tikken elke minuut iets hoger en bij
+  de tik weer lager. Het plan rekent elke minuut opnieuw, dus de beurt komt toch rond. In `batterij-handelen` levert de
+  avond zo € 1,76 op in plaats van € 1,13, in `batterij-handelen-krap-zonder-grens` € 0,38 in plaats van € 0,30, met
+  29 opdrachten in plaats van 52.
+
+In het virtuele huis `batterij-handelen-pendelt` (de prijzen van 08-12, een huis dat 350 W minder vraagt dan verwacht,
+zodat het overschot groeit zoals die avond): voorheen om 17:25, 17:40 en 18:00 overgenomen en er tussendoor twee keer
+teruggegeven, 124 opdrachten (€ -0,622). Nu om 18:00 overgenomen, om 19:02 teruggegeven toen het overschot verkocht was,
+en om 20:11 voor een nieuwe beurt weer overgenomen, 27 opdrachten (€ -0,745). Met een herstart om 18:10 hetzelfde.
+Proef 73 in test_batterij.py.
