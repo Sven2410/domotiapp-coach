@@ -20,6 +20,7 @@ import logging
 from dataclasses import asdict, replace
 from datetime import date, datetime, time, timedelta, timezone
 from functools import partial
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -510,7 +511,10 @@ BATTERIJ_BEWAREN = timedelta(minutes=5)
 # een uur. De eigenaar: "is die wel online dan niet herladen".
 INTEGRATIE_CONTROLE = timedelta(minutes=15)
 INTEGRATIE_MELDEN = timedelta(hours=1)
-INTEGRATIE_WACHT = timedelta(seconds=60)
+# Het herladen zelf loopt op de achtergrond (v0.267.0, `_herlaad`), zonder eigen grens. In drie klantwoningen op
+# 07-12-2026 hing het herladen van een zonvoorspeller waarvan de dienst niet antwoordde langer dan de ronde mocht
+# duren (`ROUND_TIMEOUT`): de ronde viel uit, en het afbreken annuleerde ook het opzetten van de integratie, die
+# daarna op `setup_error` stond. Zonder afbreken zet Home Assistant zo'n integratie zelf op `setup_retry`.
 INTEGRATIE_HERLADEN = ("setup_error", "not_loaded")
 # Een geladen integratie waarvan alles wat de coach gebruikt een uur `unavailable` is (v0.188.0). In
 # een klantwoning op 01-11-2026 stond de paal na een stroomstoring drie uur zo: Home Assistant startte
@@ -2025,6 +2029,8 @@ class ChargerCoach:
         self._integratie_online: dict[str, datetime] = {}
         # De naam van een integratie per domein, uit zijn manifest (`_async_integratie_naam`).
         self._integratie_namen: dict[str, str] = {}
+        # Per config entry het herladen dat op de achtergrond loopt (v0.267.0, `_herlaad`); hoort bij deze start.
+        self._herlaad_taak: dict[str, asyncio.Task] = {}
         # Het teken dat het internet terug is (v0.240.0, `_internet_terug_bijhouden`): per integratie die bij een
         # controle helemaal stil was sinds wanneer, wanneer er de laatste keer een terugkwam, en per integratie hoe
         # vaak de coach hem daarna nog eens herlaadde.
@@ -3367,11 +3373,7 @@ class ChargerCoach:
             self._meldingen_onthouden()
         except Exception:  # noqa: BLE001 - dan toch herladen
             _LOGGER.exception("kon het herladen van %s niet bewaren", naam)
-        try:
-            async with asyncio.timeout(INTEGRATIE_WACHT.total_seconds()):
-                await self.hass.config_entries.async_reload(entry.entry_id)
-        except Exception as err:  # noqa: BLE001 - het internet kan er nog niet zijn
-            _LOGGER.warning("de integratie %s herladen lukte niet: %s", naam, err)
+        self._herlaad(entry.entry_id, naam)
         return True
 
     async def _async_offline_melden(self, now: datetime, device: dict[str, Any], wil: bool) -> None:
@@ -4094,7 +4096,7 @@ class ChargerCoach:
             entry = self.hass.config_entries.async_get_entry(entry_id)
             if entry is None or entry.domain == DOMAIN:
                 continue
-            naam = await self._async_integratie_naam(entry.domain)
+            naam = await self._async_integratie_naam(entry.domain, getattr(entry, "title", None))
             stand = str(getattr(entry.state, "value", entry.state))
             # Vraagt hij om opnieuw inloggen (v0.176.0), dan helpt herladen niet: dat moet de
             # bewoner doen. Eén melding, ook als de integratie op loaded blijft staan.
@@ -4126,18 +4128,18 @@ class ChargerCoach:
             sinds = self._integratie_stuk.setdefault(entry_id, now)
             _LOGGER.warning("de integratie %s (%s) staat op %s; de coach herlaadt hem", naam, entry.domain, stand)
             self._herladen_om[entry_id] = now
-            try:
-                async with asyncio.timeout(INTEGRATIE_WACHT.total_seconds()):
-                    await self.hass.config_entries.async_reload(entry_id)
-            except Exception as err:  # noqa: BLE001 - het internet kan er nog niet zijn
-                _LOGGER.warning("de integratie %s herladen lukte niet: %s", naam, err)
-            stand = str(getattr(entry.state, "value", entry.state))
-            if stand == "loaded":
+
+            async def weer(entry=entry, entry_id=entry_id, naam=naam) -> None:
+                if str(getattr(entry.state, "value", entry.state)) != "loaded" or entry_id not in self._integratie_stuk:
+                    return
                 self._integratie_stuk.pop(entry_id, None)
                 self._integratie_gemeld.discard(entry_id)
                 _LOGGER.info("de integratie %s is herladen en doet het weer", naam)
                 await self._async_tell(t("De integratie {naam} doet het weer.", naam=naam), telefoon=False)
-            elif entry_id not in self._integratie_gemeld and now - sinds >= INTEGRATIE_MELDEN:
+
+            self._herlaad(entry_id, naam, weer)
+            stand = str(getattr(entry.state, "value", entry.state))
+            if stand != "loaded" and entry_id not in self._integratie_gemeld and now - sinds >= INTEGRATIE_MELDEN:
                 self._integratie_gemeld.add(entry_id)
                 await self._async_tell(
                     t("De integratie {naam} komt niet op. Herlaad hem in Home Assistant, of kijk of het internet "
@@ -4476,11 +4478,44 @@ class ChargerCoach:
             "unavailable%s", naam, entry.domain, sinds.isoformat(timespec="minutes"), waarom,
         )
         self._herladen_om[entry_id] = now
-        try:
-            async with asyncio.timeout(INTEGRATIE_WACHT.total_seconds()):
+        self._herlaad(entry_id, naam)
+
+    def _herlaad(self, entry_id: str, naam: str, daarna: Callable[[], Awaitable[None]] | None = None) -> bool:
+        """Een integratie herladen op de achtergrond, en hooguit één keer tegelijk per entry (v0.267.0).
+
+        De ronde wacht er niet op, en er staat geen grens omheen die het opzetten afbreekt: dat laat de integratie
+        op `setup_error` staan, waar Home Assistant hem niet zelf uit haalt (`INTEGRATIE_HERLADEN`). Home Assistant
+        maakt het af, en zet een integratie waarvan de dienst niet antwoordt zelf op `setup_retry`. Begint eerst
+        meteen, zoals Home Assistant een taak start (`eager_start`): een herladen dat niet hoeft te wachten is dan
+        al klaar voor de ronde verder gaat. `daarna` volgt als het herladen klaar is. Geeft terug of hij begon.
+        """
+        taak = self._herlaad_taak.get(entry_id)
+        if taak is not None and not taak.done():
+            _LOGGER.info("de integratie %s wordt nog herladen; niet nog eens", naam)
+            return False
+
+        async def herlaad() -> None:
+            try:
                 await self.hass.config_entries.async_reload(entry_id)
-        except Exception as err:  # noqa: BLE001 - het internet kan er nog niet zijn
-            _LOGGER.warning("de integratie %s herladen lukte niet: %s", naam, err)
+            except Exception as err:  # noqa: BLE001 - het internet kan er nog niet zijn
+                _LOGGER.warning("de integratie %s herladen lukte niet: %s", naam, err)
+            if daarna is not None:
+                try:
+                    await daarna()
+                except Exception:  # noqa: BLE001 - een melding mag het herladen niet kosten
+                    _LOGGER.exception("na het herladen van %s", naam)
+
+        naam_taak = f"{DOMAIN} herladen {entry_id}"
+        maak = getattr(self.hass, "async_create_background_task", None)
+        if maak is not None:
+            taak = maak(herlaad(), naam_taak, eager_start=True)
+        else:
+            taak = asyncio.Task(herlaad(), loop=asyncio.get_running_loop(), name=naam_taak, eager_start=True)
+        if taak is not None and not taak.done():
+            self._herlaad_taak[entry_id] = taak
+            taak.add_done_callback(lambda klaar: self._herlaad_taak.pop(entry_id, None)
+                                   if self._herlaad_taak.get(entry_id) is klaar else None)
+        return True
 
     def _zon_dag_bijhouden(self, now: datetime, settings: dict[str, Any]) -> list | None:
         """De zonverwachting van vandaag naast wat het dak gaf, één keer per ronde (v0.193.0).
@@ -4705,24 +4740,29 @@ class ChargerCoach:
         elif self._zon_wakker is None or self._zon_wakker.date() != now.date():
             self._zon_wakker = now
 
-    async def _async_integratie_naam(self, domein: str) -> str:
-        """De naam van een integratie zoals Home Assistant hem kent (zijn manifest), anders het domein (v0.265.0).
+    async def _async_integratie_naam(self, domein: str, titel: str | None = None) -> str:
+        """De naam van een integratie zoals Home Assistant hem kent (zijn manifest), anders het domein (v0.265.0),
+        met de titel van de config entry erachter (v0.267.0): "Stekkermerk (Keukenkraan)".
 
-        Niet de titel van de config entry: die is bij een Easee het e-mailadres van het account, en die kwam zo in de
-        meldingen over een integratie, ook de kritieke op de telefoon. In een klantwoning op 03-12-2026: "The
-        <e-mailadres> integration is working again."
+        Niet de titel alleen, en nooit een titel met een @: die is bij een Easee het e-mailadres van het account, en
+        die kwam zo in de meldingen over een integratie, ook de kritieke op de telefoon. In een klantwoning op
+        03-12-2026: "The <e-mailadres> integration is working again." Maar zonder titel zei "De integratie
+        <merk> komt niet op" in een klantwoning met elf slimme stekkers van één merk (07-12-2026) niet welke het was.
         """
-        if domein in self._integratie_namen:
-            return self._integratie_namen[domein]
-        naam = domein
-        try:
-            from homeassistant.loader import async_get_integration
+        naam = self._integratie_namen.get(domein)
+        if naam is None:
+            naam = domein
+            try:
+                from homeassistant.loader import async_get_integration
 
-            naam = str(getattr(await async_get_integration(self.hass, domein), "name", None) or domein)
-        except Exception:  # noqa: BLE001 - dan het domein
-            pass
-        self._integratie_namen[domein] = naam
-        return naam
+                naam = str(getattr(await async_get_integration(self.hass, domein), "name", None) or domein)
+            except Exception:  # noqa: BLE001 - dan het domein
+                pass
+            self._integratie_namen[domein] = naam
+        titel = str(titel or "").strip()
+        if not titel or "@" in titel or titel.casefold() in (naam.casefold(), domein.casefold()):
+            return naam
+        return f"{naam} ({titel})"
 
     async def _async_is_helper(self, domein: str) -> bool:
         """Of een integratie een helper is (`integration_type` in zijn manifest). Weet de coach het

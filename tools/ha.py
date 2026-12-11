@@ -229,6 +229,22 @@ def host() -> str:
     return HOST
 
 
+def opnieuw_kiezen(alleen_weg_van_eerste: bool = False) -> None:
+    """De volgende verbinding kiest het adres opnieuw, met het eerste uit het bestand voorop.
+
+    Voor een logger die steeds opnieuw verbindt (`ws.WS`). Thuis op 11-12-2026 viel Nabu Casa tien minuten weg
+    terwijl het eigen netwerk gewoon werkte; twee loggers die eens op Nabu Casa waren uitgekomen, probeerden
+    het daar elke tien seconden opnieuw en nooit op het eigen netwerk. Met `alleen_weg_van_eerste` alleen als hij
+    nu op een ander adres dan het eerste zit: dan komt hij na een uitval vanzelf terug op het eigen netwerk.
+    """
+    global _gekozen
+    if len(ADRESSEN) == 1:
+        return
+    if alleen_weg_van_eerste and HOST == ADRESSEN[0]:
+        return
+    _gekozen = False
+
+
 def kies(naam: str) -> str:
     """Overstappen naar een andere installatie, binnen hetzelfde script."""
     global NAAM, TOKEN, ADRESSEN, HOST, SCHEMA, _gekozen

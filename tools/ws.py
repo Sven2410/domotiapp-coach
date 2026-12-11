@@ -21,6 +21,16 @@ def _frame(payload: bytes, opcode: int = 1) -> bytes:
 
 class WS:
     def __init__(self):
+        # Zat de vorige verbinding op een ander adres dan het eerste (Nabu Casa), dan eerst weer het eerste
+        # proberen; en lukt deze niet, dan kiest de volgende opnieuw (`ha.opnieuw_kiezen`).
+        ha.opnieuw_kiezen(alleen_weg_van_eerste=True)
+        try:
+            self._open()
+        except Exception:
+            ha.opnieuw_kiezen()
+            raise
+
+    def _open(self):
         # ha.host() zoekt zo nodig eerst uit welk adres uit het tokenbestand
         # antwoord geeft: thuis het eigen netwerk, onderweg Nabu Casa.
         host, port = ha.host().rsplit(":", 1)

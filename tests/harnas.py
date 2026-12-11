@@ -425,6 +425,10 @@ class NepHass:
         self.taken.append(taak)
         return taak
 
+    def async_create_background_task(self, coro, name, eager_start=True):
+        """Zoals Home Assistant het doet (v0.267.0): een taak die meteen begint en niet bij een ronde hoort."""
+        return asyncio.Task(coro, loop=asyncio.get_running_loop(), name=name, eager_start=eager_start)
+
     async def afmaken(self):
         """Het uitgestelde werk alsnog doen."""
         wachtend, self.taken = self.taken, []
