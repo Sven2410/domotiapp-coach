@@ -3189,3 +3189,31 @@ zodat het overschot groeit zoals die avond): voorheen om 17:25, 17:40 en 18:00 o
 teruggegeven, 124 opdrachten (€ -0,622). Nu om 18:00 overgenomen, om 19:02 teruggegeven toen het overschot verkocht was,
 en om 20:11 voor een nieuwe beurt weer overgenomen, 27 opdrachten (€ -0,745). Met een herstart om 18:10 hetzelfde.
 Proef 73 in test_batterij.py.
+
+## Herladen op de achtergrond, en de naam van de integratie per apparaat (v0.267.0)
+
+Op 07-12-2026 antwoordde de dienst van de zonvoorspeller een middag niet. In drie klantwoningen herlaadde de coach hem na
+een uur stil (v0.188.0), en dat herladen wachtte hij af in zijn eigen ronde. Het hing langer dan de ronde mag duren
+(`ROUND_TIMEOUT`, 45 s), dus:
+
+- viel de ronde uit ("een ronde duurde langer dan 45 seconden en is afgebroken"): die minuut geen besluit voor de paal en
+  de batterij;
+- annuleerde het afbreken ook het opzetten van de integratie ("Setup of config entry ... cancelled"), en stond hij daarna
+  op `setup_error`. Daaruit haalt Home Assistant hem niet zelf; zonder afbreken was het `setup_retry` geworden, en dat
+  probeert hij wel zelf opnieuw;
+- herlaadde de coach hem daarom een kwartier later weer, met hetzelfde gevolg, zolang de dienst niet antwoordde.
+
+De grens van het herladen zelf (`INTEGRATIE_WACHT`, 60 s) ging nooit af, want de ronde was er altijd eerder.
+
+Nu start `_herlaad` het herladen als taak op de achtergrond, hooguit één tegelijk per integratie, en zonder grens die het
+opzetten afbreekt. Hij begint meteen (`eager_start`), dus een herladen dat niet hoeft te wachten is klaar voor de ronde
+verder gaat. Een integratie op `setup_error` die na het herladen loaded is, geeft "doet het weer" zodra het herladen klaar
+is. Dat geldt voor alle drie de plekken: een integratie die niet opkwam (`_async_integraties`), een geladen integratie
+die stil is (`_async_stil_herladen_nu`) en een paal die offline is (`_async_online_herladen`). Proef 300 in test_coach.py,
+met een herladen dat langer duurt dan de ronde: de ronde loopt door, het herladen wordt niet geannuleerd, en een dienst
+die niet antwoordt eindigt op `setup_retry` zonder tweede herladen.
+
+**De naam.** Sinds v0.265.0 noemde een melding de integratie naar zijn manifest, omdat de titel bij een Easee het
+e-mailadres van het account is. Maar in een klantwoning met elf slimme stekkers van één merk zei "De integratie <merk> komt
+niet op" niet welke stekker het was. Nu staat de titel erachter, "Stekkermerk (Keukenkraan)", behalve als die een @ heeft of gelijk is
+aan de naam (`_async_integratie_naam`).

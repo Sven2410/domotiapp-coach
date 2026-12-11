@@ -21316,6 +21316,177 @@ print(f"  in het register: {g299b[:2]}")
 controle("nog in het register (de integratie niet geladen): zoals voorheen, 'hapert'",
          any("hapert" in m for _k, m in g299b) and not any("bestaat niet meer" in m for _k, m in g299b), f"{g299b}")
 
+import time as _time300  # noqa: E402
+
+print("=== 300. herladen breekt de ronde niet af, en annuleert het opzetten niet (v0.267.0) ===")
+# Drie klantwoningen op 07-12-2026: de dienst van de zonvoorspeller antwoordde niet, en het herladen hing langer dan
+# de ronde mocht duren. De ronde viel uit ("een ronde duurde langer dan 45 seconden"), en het afbreken annuleerde het
+# opzetten ("Setup of config entry ... cancelled"), waarna de integratie op setup_error stond. Hier is de ronde 0,1 s
+# en hangt het herladen 0,4 s.
+
+
+def bouw300(stand="setup_error", titel="Dak"):
+    inst = instellingen(devices=[LAADPAAL])
+    inst["sources"]["extra"] = "sensor.zon_morgen"
+    hass, _, coach = bouw({}, inst)
+    entry = types.SimpleNamespace(domain="forecast_solar", title=titel, state=stand, disabled_by=None,
+                                  entry_id="e-zon")
+    spoor = {"begon": 0, "klaar": 0, "geannuleerd": 0, "tegelijk": 0, "bezig": 0, "eind": "loaded"}
+
+    async def herlaad(entry_id):
+        spoor["begon"] += 1
+        spoor["bezig"] += 1
+        spoor["tegelijk"] = max(spoor["tegelijk"], spoor["bezig"])
+        entry.state = "setup_in_progress" if spoor.get("zichtbaar", True) else entry.state
+        try:
+            await asyncio.sleep(0.4)
+        except asyncio.CancelledError:
+            spoor["geannuleerd"] += 1
+            entry.state = "setup_error"
+            raise
+        finally:
+            spoor["bezig"] -= 1
+        entry.state = spoor["eind"]
+        spoor["klaar"] += 1
+
+    hass.config_entries = types.SimpleNamespace(async_get_entry=lambda eid: entry if eid == "e-zon" else None,
+                                                async_reload=herlaad)
+    gemeld = []
+
+    async def tell(bericht, kritiek=False, telefoon=True, **_):
+        gemeld.append((bericht, kritiek, telefoon))
+
+    coach._async_tell = tell
+    return inst, hass, coach, entry, spoor, gemeld
+
+
+er300 = types.ModuleType("homeassistant.helpers.entity_registry")
+er300.async_get = lambda hass: types.SimpleNamespace(
+    async_get=lambda eid: types.SimpleNamespace(config_entry_id="e-zon") if eid == "sensor.zon_morgen" else None)
+laden300 = types.ModuleType("homeassistant.loader")
+
+
+async def integratie300(hass, domein):
+    return types.SimpleNamespace(name={"forecast_solar": "Forecast.Solar", "stekkermerk": "Stekkermerk",
+                                       "easee": "Easee"}.get(domein), integration_type="service")
+
+
+laden300.async_get_integration = integratie300
+oud300 = {k: sys.modules.get(k) for k in ("homeassistant.helpers.entity_registry", "homeassistant.loader")}
+sys.modules["homeassistant.helpers.entity_registry"] = er300
+sys.modules["homeassistant.loader"] = laden300
+helpers300 = sys.modules.get("homeassistant.helpers")
+oud_attr300 = getattr(helpers300, "entity_registry", None)
+if helpers300 is not None:
+    helpers300.entity_registry = er300
+oud_ronde300 = coachmod.ROUND_TIMEOUT
+coachmod.ROUND_TIMEOUT = dt.timedelta(seconds=0.1)
+class Log300(logging.Handler):
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.rijen = []
+
+    def emit(self, record):
+        self.rijen.append((record.levelname, record.getMessage()))
+
+
+log300 = Log300()
+coachmod._LOGGER.addHandler(log300)
+NU300 = dt.datetime(2026, 12, 7, 14, 0)
+try:
+    inst300, hass300, coach300, entry300, spoor300, gemeld300 = bouw300()
+
+    async def ronde300(coach, inst, now):
+        async def ronde(_now):
+            await coach._async_integraties(inst, now)
+            return True
+        coach._round = ronde
+        begin = _time300.monotonic()
+        await coach._tick(now)
+        return _time300.monotonic() - begin
+
+    async def proef300():
+        await ronde300(coach300, inst300, NU300)
+        duur = await ronde300(coach300, inst300, NU300 + dt.timedelta(minutes=15))
+        tijdens = (spoor300["begon"], str(entry300.state))
+        # Nog een controle terwijl hij herlaadt, en een tweede herladen van buitenaf: niet nog eens.
+        coach300._integratie_om = NU300
+        await ronde300(coach300, inst300, NU300 + dt.timedelta(minutes=16))
+        nog = coach300._herlaad("e-zon", "Forecast.Solar")
+        await asyncio.sleep(0.6)
+        return duur, tijdens, nog
+
+    duur300, tijdens300, nog300 = asyncio.run(proef300())
+    fouten300 = [r for r in log300.rijen if r[0] == "ERROR"]
+    print(f"  ronde {duur300:.2f} s, tijdens {tijdens300}, spoor {spoor300}, gemeld {gemeld300}")
+    controle("de ronde wacht niet op het herladen, en breekt niet af", duur300 < 0.1 and not fouten300
+             and tijdens300 == (1, "setup_in_progress"), f"{duur300} {fouten300} {tijdens300}")
+    controle("het herladen loopt af zonder annulering, en de integratie staat daarna op loaded",
+             spoor300["klaar"] == 1 and spoor300["geannuleerd"] == 0 and entry300.state == "loaded", f"{spoor300}")
+    controle("hooguit één herladen tegelijk, ook als er nog een gevraagd wordt", spoor300["begon"] == 1
+             and spoor300["tegelijk"] == 1 and nog300 is False and not coach300._herlaad_taak, f"{spoor300} {nog300}")
+    controle("als het herladen klaar is: één keer 'doet het weer', alleen in de geschiedenis",
+             gemeld300 == [("De integratie Forecast.Solar (Dak) doet het weer.", False, False)], f"{gemeld300}")
+
+    # Een dienst die niet antwoordt: Home Assistant zet hem zelf op setup_retry, en de coach herlaadt niet nog eens.
+    inst300b, hass300b, coach300b, entry300b, spoor300b, gemeld300b = bouw300()
+    spoor300b["eind"] = "setup_retry"
+
+    async def proef300b():
+        await ronde300(coach300b, inst300b, NU300)
+        for m in range(15, 80, 15):
+            await ronde300(coach300b, inst300b, NU300 + dt.timedelta(minutes=m))
+            await asyncio.sleep(0.5)
+
+    asyncio.run(proef300b())
+    print(f"  setup_retry: spoor {spoor300b}, gemeld {gemeld300b}")
+    controle("antwoordt de dienst niet: setup_retry, en daarna laat de coach het aan Home Assistant",
+             spoor300b["begon"] == 1 and spoor300b["geannuleerd"] == 0 and entry300b.state == "setup_retry"
+             and not [g for g in gemeld300b if "doet het weer" in g[0]], f"{spoor300b} {gemeld300b}")
+
+    # Loaded maar stil (v0.188.0): ook op de achtergrond, en een herstart halverwege herlaadt niet nog eens.
+    inst300c, hass300c, coach300c, entry300c, spoor300c, gemeld300c = bouw300(stand="loaded")
+    hass300c.states.zet("sensor.zon_morgen", "unavailable", last_updated=dt.datetime(2026, 12, 7, 11, 0,
+                                                                                   tzinfo=dt.timezone.utc))
+
+    async def proef300c():
+        coach300c._zon_slaapt = lambda: False
+        await ronde300(coach300c, inst300c, NU300)
+        duren = []
+        for m in range(15, 120, 15):
+            duren.append(await ronde300(coach300c, inst300c, NU300 + dt.timedelta(minutes=m)))
+        await asyncio.sleep(0.5)
+        return duren
+
+    duren300c = asyncio.run(proef300c())
+    fouten300c = [r for r in log300.rijen if r[0] == "ERROR"]
+    print(f"  stil: spoor {spoor300c}, rondes {[round(d, 2) for d in duren300c]}")
+    controle("loaded maar stil: herladen op de achtergrond, de ronde breekt niet af",
+             spoor300c["begon"] == 1 and spoor300c["klaar"] == 1 and max(duren300c) < 0.1 and not fouten300c,
+             f"{spoor300c} {duren300c} {fouten300c}")
+
+    # De naam per entry, met het manifest ervoor; een e-mailadres nooit.
+    async def namen300():
+        c = coach300
+        return [await c._async_integratie_naam("stekkermerk", "Keukenkraan"), await c._async_integratie_naam("easee", "a@b.nl"),
+                await c._async_integratie_naam("stekkermerk", None), await c._async_integratie_naam("easee", "Easee"),
+                await c._async_integratie_naam("zonder", "Zolder"), await c._async_integratie_naam("zonder", "zonder")]
+
+    n300 = asyncio.run(namen300())
+    print(f"  namen: {n300}")
+    controle("de naam: manifest met de titel erachter, zonder titel of met een @ alleen het manifest",
+             n300 == ["Stekkermerk (Keukenkraan)", "Easee", "Stekkermerk", "Easee", "zonder (Zolder)", "zonder"], f"{n300}")
+finally:
+    coachmod._LOGGER.removeHandler(log300)
+    coachmod.ROUND_TIMEOUT = oud_ronde300
+    if helpers300 is not None:
+        helpers300.entity_registry = oud_attr300
+    for k, v in oud300.items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
