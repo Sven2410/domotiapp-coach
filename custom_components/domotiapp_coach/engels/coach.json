@@ -335,5 +335,8 @@
   "dit apparaat": "this device",
   "Gezet door {wie}.": "Set by {wie}.",
   "{naam} bestaat niet meer in Home Assistant. Kies een andere, of haal hem weg.": "{naam} no longer exists in Home Assistant. Pick another one, or remove it.",
-  "{namen} bestaan niet meer in Home Assistant. Kies andere, of haal ze weg.": "{namen} no longer exist in Home Assistant. Pick others, or remove them."
+  "{namen} bestaan niet meer in Home Assistant. Kies andere, of haal ze weg.": "{namen} no longer exist in Home Assistant. Pick others, or remove them.",
+  "{naam} vraagt al {uren} uur geen stroom, terwijl de stroom erop staat. Kijk of de stekker doet wat hij hoort te doen.": "{naam} has not drawn any power for {uren} hours, while the power is on. Check whether the plug does what it should.",
+  "{naam} vraagt geen stroom, terwijl de stroom erop staat. Kijk of de stekker doet wat hij hoort te doen.": "{naam} is not drawing any power, while the power is on. Check whether the plug does what it should.",
+  "De boiler vraagt nog warmte, dus hij maakt deze beurt af.": "The boiler still wants heat, so it finishes this run."
 }

@@ -101,3 +101,44 @@ terugregelt in plaats van hard af te slaan.
 **"Is weer warm" met herkomst en bespaard** (v0.101.0), in dezelfde twee zinnen als
 de vaatwasser en de paal; nog steeds alleen in de geschiedenis.
 
+
+
+## Met het schema uit geen valse kritiek, eruit per uur van vol tot vol, en meer klaar-tijden (v0.269.0)
+
+Een klantwoning, 12 en 13-12-2026: een boiler van 2,4 kW aan een smart plug, met het schema uit. De coach laat de
+stroom er dan op staan en de thermostaat doet het werk, en die vroeg elke 3 à 4 uur zo'n 0,4 kWh. Toch kwam elke paar
+uur de kritieke melding "De coach zet ... wel aan, maar er loopt geen stroom". Op de kaart stond bij Eruit per uur
+1,66 kWh, waar het vat ongeveer 0,1 kWh per uur verloor. Drie dingen zaten fout, en ze zijn alle drie rechtgezet:
+
+- **Eruit per uur van vol tot vol.** Met de stroom erop concludeert de coach elke zes minuten "vol" (er staat stroom op
+  en hij vraagt niets), en dat schoof `vol_sinds` op. De som telde vanaf dat moment: een paar minuten voor de beurt
+  begon, zodat een beurt van een uur eruit per uur maakte wat het element trekt. Nu telt hij vanaf de vorige echte
+  volle beurt (`vol_echt`), met alles wat er sindsdien in ging (`kwh_sinds_echt`, ook uit beurten die de coach
+  afbrak), en weegt hij naar de uren (`verbruik_uren`, hoogstens een week, `BOILER_VERBRUIK_GEHEUGEN`): een badavond
+  telt mee zoals hij echt was. Een getal van voor deze uitgave (zonder `verbruik_uren`) vervangt hij bij de eerste
+  nieuwe meting; wissen hoeft niet. Zonder `vol_echt` meet de eerste echte beurt niets en begint hij daar.
+- **De stekkercontrole met ruimte.** Een stekker die niets doet meldt hij pas na een etmaal zonder één beurt
+  (`BOILER_STIL_MIN`), en `getrokken_op` gaat nu ook mee als de coach een beurt afbreekt waarin de boiler stroom trok.
+  Tot dan telde alleen een volle beurt, en na een nacht met afgebroken beurten leek een werkende boiler na een etmaal
+  een stekker die niets doet.
+- **Met het schema uit zegt de melding niet dat de coach hem aanzet**, want dat doet hij dan niet: "Boiler vraagt al
+  24 uur geen stroom, terwijl de stroom erop staat. Kijk of de stekker doet wat hij hoort te doen." Op de kaart zegt
+  Schema uit bij een boiler: "Uit. De coach stuurt hem niet; de thermostaat van de boiler doet het zelf." Daar stond
+  "kijkt puur naar het gunstigste moment", en de bewoner dacht daardoor dat de coach het goedkoopste uur koos. De
+  uitleg onder het schema gaat over het vat ("Om 07:00, 18:00 hoort het vat warm te zijn") en niet meer over de auto.
+
+**Meer klaar-tijden op een dag.** Dezelfde bewoner: "Ik wil dat hij om 7.00 én 18.00 klaar is." Een boiler kan nu
+naast de gewone klaar-tijd tot drie extra hebben, voor elke dag of per dag (`also_done_by`, knop "Nog een klaar-tijd").
+`resolve_window` neemt de eerstvolgende die nog moet komen: na 07:00 is dat 18:00 dezelfde dag. Alleen bij een boiler;
+de paal houdt één "klaar om" (eis 5, `_days` in coach.py leest het voor een paal niet).
+
+**Een beurt die loopt maakt hij af.** Het virtuele huis liet zien dat de coach de stroom eraf haalde zodra de
+klaar-tijd voorbij was, midden in een beurt, omdat de som al "genoeg" zei. Dan mat hij nooit "vol", bleef het laatste
+vol een dag oud, en dacht hij na de douche van 07:30 dat er voor 18:00 nog genoeg in zat. Nu maakt hij een beurt die
+hij voor warmte aanzette af zolang de boiler nog stroom vraagt (regel `afmaken`, `BOILER_AFMAKEN`): een vol vat vraagt
+niets, dus dan klopt de som niet. Een proef (even kijken) maakt hij niet af.
+
+Proeven: 82 in test_planner.py (de eerstvolgende klaar-tijd, ook per dag), 301 in test_coach.py (30 uur met het schema
+uit, een bad en een herstart zonder melding, eruit per uur opnieuw geleerd, en een stekker die echt stuk is na een
+etmaal één keer gemeld zonder "De coach zet"), de scenario's `boiler-schema-uit` (twee dagen, 0,2 kWh per uur geleerd)
+en `boiler-twee-tijden` (om 07:00 en om 18:00 5,7 kWh in een vat van 6), en de boilerproef in test_rapport.mjs.

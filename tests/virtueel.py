@@ -1276,6 +1276,8 @@ class Scenario:
     # Een boiler op een smart plug, met zijn eigen "klaar om"; None is geen.
     boiler: Boiler | None = None
     boiler_klaar_om: str | None = "07:00"
+    # Meer klaar-tijden op een dag (v0.269.0, `also_done_by`): warm om 07:00 én om 18:00.
+    boiler_ook_klaar_om: list = field(default_factory=list)
     # Wat de coach van deze boiler al geleerd had (een rij zoals
     # `boiler_learned` in de instellingen); leeg is: hij begint met meten.
     boiler_geleerd: dict = field(default_factory=dict)
@@ -1476,6 +1478,8 @@ class Verloop:
     boiler_betaald: float = 0.0
     boiler_zon_kwh: float = 0.0
     boiler_bij_klaar: float | None = None
+    # Wat er in het vat zat op elke klaar-tijd, per dag: {"2026-09-08 18:00": 5.8} (v0.269.0).
+    boiler_om: dict = field(default_factory=dict)
     boiler_laagste: float | None = None
     # Wat de coach aan het eind van deze boiler geleerd had.
     boiler_geleerd: dict = field(default_factory=dict)
@@ -1788,7 +1792,8 @@ def instellingen(s: Scenario) -> dict:
             "enabled": bool(s.boiler_klaar_om),
             "priority": "mid",
             "per_day": False,
-            "window": {"not_before": "", "start_by": "", "done_by": s.boiler_klaar_om or ""},
+            "window": {"not_before": "", "start_by": "", "done_by": s.boiler_klaar_om or "",
+                       "also_done_by": list(s.boiler_ook_klaar_om)},
             "days": [],
         })
     if s.airco is not None:
@@ -3048,6 +3053,7 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
     kabel_in = wereld.nu if s.kabel_erin is None else _moment_op(wereld.nu, s.kabel_erin)
     verloop.klaar_tijd = klaar_tijd_na(s, kabel_in)
     boiler_klaar = None
+    begin_b = wereld.nu
     if s.boiler is not None and s.boiler_klaar_om:
         boiler_klaar = _moment_op(wereld.nu, s.boiler_klaar_om)
         if boiler_klaar <= wereld.nu:
@@ -3273,6 +3279,12 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 # dan is het die van de volgende dag.
                 if boiler_klaar is not None and verloop.boiler_bij_klaar is None and nu >= boiler_klaar:
                     verloop.boiler_bij_klaar = wereld.boiler.inhoud_kwh
+                for klok in ([s.boiler_klaar_om] if s.boiler_klaar_om else []) + list(s.boiler_ook_klaar_om):
+                    uur_b, minuut_b = map(int, klok.split(":"))
+                    moment = nu.replace(hour=uur_b, minute=minuut_b, second=0, microsecond=0)
+                    sleutel = f"{moment:%Y-%m-%d %H:%M}"
+                    if moment >= begin_b and nu >= moment and sleutel not in verloop.boiler_om:
+                        verloop.boiler_om[sleutel] = wereld.boiler.inhoud_kwh
 
             if (verloop.klaar_tijd is not None and verloop.soc_bij_klaar_tijd is None
                     and nu >= verloop.klaar_tijd):

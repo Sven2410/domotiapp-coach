@@ -3397,7 +3397,7 @@ class DacViewOverview extends DacElement {
       "aria-checked",
       String(Boolean(plan.enabled))
     );
-    this.$(`[data-plan-note="${slot}"]`).textContent = planSummary(plan, this.coach_?.[device.id]?.mode ?? "");
+    this.$(`[data-plan-note="${slot}"]`).textContent = planSummary(plan, this.coach_?.[device.id]?.mode ?? "", device.type);
 
   }
 

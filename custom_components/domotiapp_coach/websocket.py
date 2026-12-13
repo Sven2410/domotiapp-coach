@@ -440,6 +440,8 @@ _WINDOW = {
     # Tot hoeveel procent de auto op die klaar-tijd geladen moet zijn, of leeg
     # voor de algemene limiet (v0.96.0). Alleen een laadpaal leest het.
     vol.Optional("target", default=None): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(10, 100))),
+    # Meer klaar-tijden op een dag, alleen bij een boiler (v0.269.0): warm om 07:00 én om 18:00.
+    vol.Optional("also_done_by"): vol.All([_TIME], vol.Length(max=3)),
 }
 
 # One weekday of a per-day schedule. 0 is Monday, the way a week is written

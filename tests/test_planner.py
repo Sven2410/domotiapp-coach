@@ -4009,6 +4009,31 @@ try:
 finally:
     planner.zet_zone(None)
 
+print("=== 82. een boiler met meer klaar-tijden op een dag (v0.269.0) ===")
+# Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00 klaar is." Na 07:00 is
+# de volgende klaar-tijd die van 18:00 dezelfde dag, en niet die van morgen.
+Z82, A82 = dt.time(7, 0), dt.time(18, 0)
+elke82 = {d: planner.DayWindow(done_by=Z82, also_done_by=(A82,)) for d in range(7)}
+zondag82 = dt.datetime(2026, 12, 13)
+for klok, verwacht, gemist in [
+    (dt.time(5, 0), dt.datetime(2026, 12, 13, 7, 0), None),
+    (dt.time(8, 30), dt.datetime(2026, 12, 13, 18, 0), None),
+    (dt.time(19, 0), dt.datetime(2026, 12, 14, 7, 0), dt.datetime(2026, 12, 13, 18, 0)),
+]:
+    w82 = planner.resolve_window(dt.datetime.combine(zondag82, klok), elke82)
+    controle(f"om {klok:%H:%M}: klaar om {verwacht:%a %H:%M}",
+             w82.enabled and w82.deadline == verwacht and w82.missed == gemist, f"{w82}")
+# De volgorde in de opslag doet er niet toe, en per dag mag een dag er één hebben en een andere twee.
+per82 = {0: planner.DayWindow(done_by=A82, also_done_by=(Z82,)), 6: planner.DayWindow(done_by=Z82)}
+w82 = planner.resolve_window(dt.datetime(2026, 12, 14, 9, 0), per82)
+controle("maandag 09:00 met 18:00 en 07:00 in een andere volgorde: maandag 18:00",
+         w82.deadline == dt.datetime(2026, 12, 14, 18, 0), f"{w82}")
+w82 = planner.resolve_window(dt.datetime(2026, 12, 13, 9, 0), per82)
+controle("zondag 09:00 met alleen 07:00: maandag 07:00", w82.deadline == dt.datetime(2026, 12, 14, 7, 0), f"{w82}")
+controle("zonder extra tijden precies zoals het was",
+         planner.resolve_window(dt.datetime(2026, 12, 13, 8, 0), {d: planner.DayWindow(done_by=Z82) for d in range(7)}).deadline
+         == dt.datetime(2026, 12, 14, 7, 0), "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

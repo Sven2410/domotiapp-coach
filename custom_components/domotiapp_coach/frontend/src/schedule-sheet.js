@@ -160,17 +160,44 @@ export const planWindows = (plan) =>
 /** Elke tijd die ingevuld is, over het hele schema. */
 export const planTimes = (plan) =>
   planWindows(plan)
-    .flatMap((window) => [window?.not_before, window?.start_by, window?.done_by])
+    .flatMap((window) => [window?.not_before, window?.start_by, ...klaarTijden(window)])
     .filter(Boolean);
 
+/**
+ * Of dit apparaat meer klaar-tijden op een dag kent (v0.269.0): alleen een boiler, warm om 07:00
+ * én om 18:00. Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00
+ * klaar is." De paal houdt één "klaar om" (eis 5). In de opslag `also_done_by` naast `done_by`;
+ * `_days` in coach.py leest het, `resolve_window` in planner.py kiest de eerstvolgende.
+ */
+export const meerKlaar = (device) => device?.type === "boiler";
+
+/** Hoeveel klaar-tijden er bij één komen, zoals `also_done_by` in websocket.py. */
+export const MEER_MAX = 3;
+
+/** De klaar-tijden van een venster op volgorde, zonder lege en dubbele. */
+export function klaarTijden(window) {
+  const meer = Array.isArray(window?.also_done_by) ? window.also_done_by : [];
+  return [...new Set([window?.done_by, ...meer].filter(Boolean))].sort();
+}
+
+/** Ingevulde klaar-tijden als `done_by` en `also_done_by`: de vroegste is de gewone. */
+export function klaarVelden(tijden) {
+  const alle = [...new Set(tijden.filter(Boolean))].sort();
+  return { done_by: alle[0] ?? "", also_done_by: alle.slice(1, 1 + MEER_MAX) };
+}
+
 /** Eén regel die zegt wat er staat, voor onder de schuif op de kaart. */
-export function planSummary(plan, modus = "") {
+export function planSummary(plan, modus = "", soort = "") {
   if (!plan.enabled) {
     // Een laadpaal is zonder planning in een modus (v0.87.0); zie de knoppen
     // Snel, Continu en Zon op de kaart.
     if (modus === "zon") return t("Uit. Zonder planning laadt hij alleen op zon.");
     if (modus === "continu") return t("Uit. Zonder planning laadt hij continu, met zon erbovenop.");
     if (modus === "snel") return t("Uit. Snel staat aan: hij laadt op vol vermogen.");
+    // Een boiler zonder schema stuurt de coach niet: de stroom blijft erop (`schema-uit` in
+    // planner.py). Tot v0.269.0 stond hier ook "kijkt puur naar het gunstigste moment", en een
+    // bewoner dacht daardoor dat de coach het goedkoopste uur koos.
+    if (soort === "boiler") return t("Uit. De coach stuurt hem niet; de thermostaat van de boiler doet het zelf.");
     return t("Uit. De coach bepaalt zelf wanneer en kijkt puur naar het gunstigste moment.");
   }
   if (!planTimes(plan).length) {
@@ -183,10 +210,19 @@ export function planSummary(plan, modus = "") {
     return t("Per dag · {dagen}", { dagen: days.join(", ") });
   }
   const parts = TIMES.filter((time) => plan.window[time.key]).map(
-    (time) => `${t(time.short).toLowerCase()} ${plan.window[time.key]}`
+    (time) => `${t(time.short).toLowerCase()} ${time.key === "done_by" ? klaarTijden(plan.window).join(", ") : plan.window[time.key]}`
   );
   if (doelUit(plan.window.target) !== null) parts.push(t("tot {doel}%", { doel: doelUit(plan.window.target) }));
   return t("Elke dag · {delen}", { delen: parts.join(" · ") });
+}
+
+/** Het blok voor de extra klaar-tijden van een boiler (v0.269.0); de regels zet `paintMeer_` erin. */
+function meerHtml(sleutel) {
+  return `
+    <div class="row meer-tijden">
+      <div class="meer-lijst" data-meer-lijst="${sleutel}"></div>
+      <button type="button" class="meer" data-meer="${sleutel}">${icons.plus} ${t("Nog een klaar-tijd")}</button>
+    </div>`;
 }
 
 /** Het eerstvolgende moment dat de klok deze tijd aanwijst, vandaag of morgen. */
@@ -295,6 +331,18 @@ const css = /* css */ `
   .time-field .wipe:hover { color: var(--dac-ink); border-color: var(--dac-border-hi); }
   .time-field .wipe .icon { width: 14px; height: 14px; }
 
+  /* De extra klaar-tijden van een boiler (v0.269.0). */
+  .meer-lijst { display: grid; gap: 8px; }
+  .meer-lijst:empty { display: none; }
+  button.meer {
+    justify-self: start; display: inline-flex; align-items: center; gap: 6px;
+    min-height: 36px; padding: 6px 12px;
+    border-radius: var(--dac-radius-sm); border: 1px dashed var(--dac-border-hi);
+    background: transparent; color: var(--dac-ink-2);
+    font: inherit; font-size: 13px; cursor: pointer;
+  }
+  button.meer:hover { color: var(--dac-ink); border-color: var(--dac-ink-3); }
+  button.meer .icon { width: 14px; height: 14px; }
   .plan-days { display: grid; gap: 10px; }
   .plan-day {
     padding: 12px 13px;
@@ -528,7 +576,7 @@ export class DacScheduleSheet extends DacElement {
           </div>
           <span class="sub">${t(time.hint)}</span>
         </div>`
-      ).join("") + (kentDoel(this.device_) ? `
+      ).join("") + (meerKlaar(this.device_) ? meerHtml("same") : "") + (kentDoel(this.device_) ? `
         <div class="row">
           <label for="w-target">${t("Laden tot")}</label>
           <div class="time-field">
@@ -553,6 +601,8 @@ export class DacScheduleSheet extends DacElement {
         });
       }
 
+      if (meerKlaar(this.device_)) this.meerLuisteren_(holder, "same", () => this.saveWindow_());
+
       for (const time of TIMES) {
         const input = holder.querySelector(`[data-window="${time.key}"]`);
         // `change` en niet `input`: dat vuurt al zodra het eerste cijfer van
@@ -571,6 +621,7 @@ export class DacScheduleSheet extends DacElement {
       if (this.shadowRoot.activeElement === input) continue;
       if (input.value !== staat) input.value = staat;
     }
+    if (meerKlaar(this.device_)) this.paintMeer_(holder, "same", plan.window);
     const doelVeld = holder.querySelector("[data-window-target]");
     if (doelVeld && this.shadowRoot.activeElement !== doelVeld) {
       const staat = doelUit(plan.window.target);
@@ -603,6 +654,7 @@ export class DacScheduleSheet extends DacElement {
                 </div>
               </div>`
             ).join("")}
+            ${meerKlaar(this.device_) ? meerHtml(String(day)) : ""}
             ${kentDoel(this.device_) ? `
               <div class="row">
                 <label for="d-${day}-target">${t("Laden tot")}</label>
@@ -623,6 +675,7 @@ export class DacScheduleSheet extends DacElement {
         holder.querySelector(`[data-day="${day}"]`).addEventListener("change", () =>
           this.saveDays_()
         );
+        if (meerKlaar(this.device_)) this.meerLuisteren_(holder, String(day), () => this.saveDays_());
         const doelVeld = holder.querySelector(`[data-day-target="${day}"]`);
         if (doelVeld) {
           doelVeld.placeholder = t("algemeen");
@@ -662,7 +715,67 @@ export class DacScheduleSheet extends DacElement {
         const staat = doelUit(entry?.target);
         doelVeld.value = staat === null ? "" : String(staat);
       }
+      if (meerKlaar(this.device_)) this.paintMeer_(holder, String(day), entry);
     }
+  }
+
+  /**
+   * De extra klaar-tijden van een boiler (v0.269.0), onder de gewone: de bewaarde, plus de lege
+   * regels die net met "Nog een klaar-tijd" kwamen en nog niet bewaard zijn (`meerOpen_`). Alleen
+   * opnieuw opgebouwd als het aantal verandert, zodat een veld waarin iemand typt blijft staan.
+   */
+  paintMeer_(holder, sleutel, venster) {
+    const lijst = holder.querySelector(`[data-meer-lijst="${sleutel}"]`);
+    if (!lijst) return;
+    const bewaard = klaarTijden(venster ?? {}).slice(1);
+    this.meerOpen_ ??= {};
+    const open = Math.max(0, Math.min(MEER_MAX - bewaard.length, this.meerOpen_[sleutel] ?? 0));
+    const waarden = [...bewaard, ...Array(open).fill("")];
+    if (lijst.dataset.n !== String(waarden.length)) {
+      lijst.innerHTML = (waarden.length ? `<span class="sub">${t("Ook klaar om")}</span>` : "") + waarden.map((_, i) => `
+        <div class="time-field">
+          <input type="time" step="300" data-meer-tijd="${sleutel}:${i}"
+                 aria-label="${t("Ook klaar om")}">
+          <button type="button" class="wipe" data-meer-wis="${sleutel}:${i}"
+                  aria-label="${t("{veld} leegmaken", { veld: t("Ook klaar om") })}">${icons.close}</button>
+        </div>`).join("");
+      lijst.dataset.n = String(waarden.length);
+    }
+    waarden.forEach((waarde, i) => {
+      const input = lijst.querySelector(`[data-meer-tijd="${sleutel}:${i}"]`);
+      if (input && this.shadowRoot.activeElement !== input && input.value !== waarde) input.value = waarde;
+    });
+    const knop = holder.querySelector(`[data-meer="${sleutel}"]`);
+    if (knop) knop.hidden = waarden.length >= MEER_MAX;
+  }
+
+  /** Eén keer per blok: een extra tijd erbij, een tijd veranderd, of een tijd weg. */
+  meerLuisteren_(holder, sleutel, bewaren) {
+    const lijst = holder.querySelector(`[data-meer-lijst="${sleutel}"]`);
+    holder.querySelector(`[data-meer="${sleutel}"]`)?.addEventListener("click", () => {
+      this.meerOpen_ ??= {};
+      this.meerOpen_[sleutel] = (this.meerOpen_[sleutel] ?? 0) + 1;
+      this.paint_();
+      lijst?.querySelector(`[data-meer-tijd="${sleutel}:${Number(lijst.dataset.n) - 1}"]`)?.focus?.();
+    });
+    lijst?.addEventListener("change", (event) => {
+      if (event.target?.matches?.("[data-meer-tijd]")) bewaren();
+    });
+    lijst?.addEventListener("click", (event) => {
+      const wis = event.target?.closest?.("[data-meer-wis]");
+      if (!wis) return;
+      const input = lijst.querySelector(`[data-meer-tijd="${wis.dataset.meerWis}"]`);
+      if (input) input.value = "";
+      bewaren();
+    });
+  }
+
+  /** De klaar-tijden van een blok zoals ze op het scherm staan, de gewone en de extra. */
+  klaarUit_(holder, sleutel, gewoon) {
+    const meer = [...(holder.querySelector(`[data-meer-lijst="${sleutel}"]`)?.querySelectorAll("[data-meer-tijd]") ?? [])]
+      .map((input) => input.value);
+    if (this.meerOpen_) this.meerOpen_[sleutel] = 0;
+    return klaarVelden([gewoon, ...meer]);
   }
 
   /** De twee uitleggen onder de tijden: de som, en de prijshorizon. */
@@ -702,6 +815,14 @@ export class DacScheduleSheet extends DacElement {
     // auto erover doet hangt van de auto af, van hoe leeg hij is en van wat de
     // paal mag leveren. Hier een starttijd beloven zou een getal zijn waar
     // niemand achter kan staan.
+    if (this.device_.type === "boiler") {
+      // Niet de zin over de auto (tot v0.269.0 stond die hier ook bij een boiler).
+      const tijden = plan.per_day ? [doneBy] : klaarTijden(plan.window);
+      hint.textContent = t("Om {tijden} hoort het vat warm te zijn. De coach verwarmt op de goedkoopste uren daarvoor.", {
+        tijden: tijden.join(", "),
+      });
+      return;
+    }
     if (!PROGRAM_TYPES.includes(this.device_.type)) {
       hint.textContent = t("De auto moet om {tijd} opgeladen zijn. Hoe lang dat duurt hangt van de auto af, dus de coach begint zo vroeg als nodig is en laadt bij voorkeur op de goedkoopste uren daarvoor.", { tijd: doneBy });
       return;
@@ -756,8 +877,8 @@ export class DacScheduleSheet extends DacElement {
     if (!plan.enabled) return;
 
     const deadlines = plan.per_day
-      ? plan.days.filter((day) => day.enabled && day.done_by).map((day) => day.done_by)
-      : [plan.window.done_by].filter(Boolean);
+      ? plan.days.filter((day) => day.enabled).flatMap((day) => klaarTijden(day))
+      : klaarTijden(plan.window);
     if (!deadlines.length) return;
 
     const forecast = priceForecast(this.feed_, this.settings_?.contract);
@@ -813,6 +934,7 @@ export class DacScheduleSheet extends DacElement {
     }
     const doelVeld = holder.querySelector("[data-window-target]");
     if (doelVeld) window_.target = doelUit(doelVeld.value);
+    if (meerKlaar(this.device_)) Object.assign(window_, this.klaarUit_(holder, "same", window_.done_by));
     this.save_({ window: window_ });
   }
 
@@ -833,6 +955,7 @@ export class DacScheduleSheet extends DacElement {
       }
       const doelVeld = holder.querySelector(`[data-day-target="${day}"]`);
       if (doelVeld) entry.target = doelUit(doelVeld.value);
+      if (meerKlaar(this.device_)) Object.assign(entry, this.klaarUit_(holder, String(day), entry.done_by));
       days.push(entry);
     }
     this.save_({ days });

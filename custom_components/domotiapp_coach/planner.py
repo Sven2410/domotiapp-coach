@@ -610,6 +610,10 @@ class DayWindow:
     # Tot hoeveel procent de auto op deze klaar-tijd geladen moet zijn, of None:
     # dan de algemene limiet (v0.96.0). Alleen bij een laadpaal.
     target: float | None = None
+    # Meer klaar-tijden op dezelfde dag (v0.269.0), alleen bij een boiler: warm om 07:00 én om
+    # 18:00. Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00 klaar
+    # is." De paal houdt één "klaar om" (eis 5).
+    also_done_by: tuple[time, ...] = ()
 
 
 @dataclass
@@ -1604,10 +1608,24 @@ def resolve_window(now: datetime, days: dict[int, DayWindow]) -> Window:
         if day is None or not day.enabled or day.done_by is None:
             continue
 
-        deadline = _at(basis, day.done_by)
-        if deadline is None or deadline <= now:
-            if offset == 0 and deadline is not None:
-                gemist = deadline
+        # De eerste klaar-tijd van die dag die nog moet komen; bij een boiler kunnen het er meer
+        # zijn (v0.269.0), en na die van 07:00 is het die van 18:00.
+        # "Gemist" blijft wat het was: de klaar-tijd van vandaag is voorbij en de volgende ligt op een
+        # andere dag.
+        deadline = None
+        verlopen = None
+        for tijd in sorted({day.done_by, *day.also_done_by}):
+            moment = _at(basis, tijd)
+            if moment is None:
+                continue
+            if moment <= now:
+                verlopen = moment
+                continue
+            deadline = moment
+            break
+        if deadline is None:
+            if offset == 0 and verlopen is not None:
+                gemist = verlopen
             continue
 
         opens = _at(basis, day.not_before)
@@ -5618,6 +5636,14 @@ BOILER_VERGEEFS = 3
 # coach daardoor de hele nacht in `boiler-stekker-stuk`, en meldde hij het
 # juist wél in `boiler-leert`, waar niets aan de hand was.
 BOILER_VERDACHT = 1.0
+
+# En nooit binnen een etmaal na de laatste keer dat hij werkelijk iets trok (v0.269.0). In een
+# klantwoning kwam op 13-12-2026 elke paar uur de kritieke melding dat er geen stroom liep, terwijl
+# de thermostaat elke 3 à 4 uur gewoon verwarmde: het geleerde verbruik per uur was 1,66 kWh in
+# plaats van ongeveer 0,1, en dan "moest" een vat van 5,3 kWh na drie uur leeg zijn. Met deze grens
+# richt een verkeerd geleerd getal geen schade aan, en een stekker die echt stuk is merk je nog
+# dezelfde dag.
+BOILER_STIL_MIN = timedelta(hours=24)
 
 
 @dataclass

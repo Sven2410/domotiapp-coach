@@ -1065,6 +1065,35 @@ boiler_stekker_stuk = boiler_nacht.kopie(
                     "getrokken_op": "2026-09-07T06:00:00", "runs": 3},
 )
 
+# Een boiler met het schema uit (v0.269.0), zoals in een klantwoning op 13-12-2026: de stroom blijft erop
+# en de thermostaat doet het werk, elke 3 à 4 uur een beetje. Wat de coach eerder geleerd had klopte
+# niet (1,664 kWh per uur eruit, gemeten vanaf een "vol" vlak voor de beurt), en daardoor kwam elke
+# paar uur de kritieke melding dat er geen stroom liep. Twee dagen, met een bad en een herstart.
+boiler_schema_uit = dyn_geen_zon.kopie(
+    naam="boiler-schema-uit",
+    uitleg="een boiler met het schema uit: de stroom blijft erop, de thermostaat vraagt elke paar uur 0,4 kWh; geen valse melding over de stekker, en eruit per uur opnieuw geleerd",
+    auto=VOL, kabel_erin=None,
+    boiler=Boiler(element_w=2400.0, vat_kwh=5.3, verlies_kwh_h=0.1, speling_kwh=0.4,
+                  tappen={"18:50": 2.0}),
+    boiler_klaar_om=None,
+    boiler_geleerd={"heat_w": 2391.8, "vol_kwh": 5.312, "verbruik_kwh_h": 1.664,
+                    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-12-12T13:50:00",
+                    "getrokken_op": "2026-12-12T13:50:00", "runs": 5},
+    begin="2026-12-12 14:00", duur_uren=48,
+    gebeurtenissen=[("+1 02:00", "herstart", None)],
+)
+
+# Warm om 07:00 én om 18:00 (v0.269.0). Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om
+# 7.00 én 18.00 klaar is." Na de douche van 07:30 is 18:00 de volgende klaar-tijd, en niet die van morgen.
+boiler_twee_tijden = boiler_nacht.kopie(
+    naam="boiler-twee-tijden",
+    uitleg="een boiler die om 07:00 en om 18:00 warm moet zijn, met een douche om 07:30 en om 18:30: om 18:00 is het vat weer warm",
+    boiler=Boiler(inhoud_kwh=3.0, tappen={"07:30": 3.0, "18:30": 2.0}),
+    boiler_klaar_om="07:00", boiler_ook_klaar_om=["18:00"],
+    begin="2026-09-07 18:00", duur_uren=26,
+    gebeurtenissen=[("+1 12:00", "herstart", None)],
+)
+
 # --- de airco (v0.119.0) ------------------------------------------------------
 #
 # De eigenaar op 14-10-2026: "hij moet de airco aan zetten als er overschot is en als
@@ -2529,7 +2558,7 @@ ALLE = [
     vaatwasser_lokaal, vaatwasser_lokaal_deur, vaatwasser_lokaal_afstand_uit, vaatwasser_klep_dicht,
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
-    boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk,
+    boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     airco_zon, airco_plaatje, airco_bewoner, airco_goedkoop, airco_geen_zon, airco_cozytouch, airco_leren,
     *KLANTWONING,
     *BATTERIJ,

@@ -1921,6 +1921,38 @@ if (vl := v("boiler-stekker-stuk")):
     controle("stekker stuk: hij blijft niet eindeloos schakelen",
              len(vl.boiler_schakels) <= 20, f"{len(vl.boiler_schakels)} schakelingen")
 
+if (vl := v("boiler-schema-uit")):
+    uit_b = [t for t, a in vl.boiler_schakels if not a]
+    print(f"  boiler-schema-uit: {vl.boiler_kwh:.2f} kWh, {len(vl.boiler_schakels)} schakelingen, "
+          f"geleerd {vl.boiler_geleerd.get('verbruik_kwh_h')} kWh/u over {vl.boiler_geleerd.get('verbruik_uren')} u, "
+          f"laagste {vl.boiler_laagste:.1f} kWh")
+    controle("boiler schema uit: twee dagen met een bad en een herstart, geen melding dat er geen stroom loopt",
+             not any("geen stroom" in m for _, m in vl.meldingen), f"{[m for _, m in vl.meldingen]}")
+    controle("boiler schema uit: de coach zet de stroom er nooit af",
+             not uit_b, f"{[t.strftime('%d %H:%M') for t in uit_b]}")
+    controle("boiler schema uit: eruit per uur opnieuw geleerd, van vol tot vol (0,05 tot 0,3 kWh)",
+             0.05 < float(vl.boiler_geleerd.get("verbruik_kwh_h") or 0) < 0.3, f"{vl.boiler_geleerd}")
+    controle("boiler schema uit: het vat raakt niet leeg", (vl.boiler_laagste or 0) > 3.0, f"{vl.boiler_laagste}")
+
+if (vl := v("boiler-twee-tijden")):
+    aan_b = [t for t, a in vl.boiler_schakels if a]
+    print(f"  boiler-twee-tijden: vat {', '.join(f'{k} {w:.1f}' for k, w in vl.boiler_om.items())}, "
+          f"aan om {[t.strftime('%d %H:%M') for t in aan_b]}")
+    controle("boiler twee tijden: om 07:00 warm", (vl.boiler_om.get("2026-09-08 07:00") or 0) > 4.5, f"{vl.boiler_om}")
+    controle("boiler twee tijden: en om 18:00 weer warm, na de douche van 07:30",
+             (vl.boiler_om.get("2026-09-08 18:00") or 0) > 4.5, f"{vl.boiler_om}")
+    controle("boiler twee tijden: tussen de douche en 18:00 verwarmt hij, met een herstart ertussen",
+             any(dt.datetime(2026, 9, 8, 7, 30) <= t < dt.datetime(2026, 9, 8, 18, 0) for t in aan_b),
+             f"{[t.strftime('%d %H:%M') for t in aan_b]}")
+    controle("boiler twee tijden: geen melding over de stekker", not any("geen stroom" in m for _, m in vl.meldingen),
+             f"{[m for _, m in vl.meldingen]}")
+    # Beurten die de coach afbrak tellen mee voor de volgende meting van eruit per uur (v0.269.0,
+    # `kwh_sinds_echt`): zonder een echte volle beurt is dat alles wat erin ging.
+    echt_b = float(vl.boiler_geleerd.get("kwh_sinds_echt") or 0)
+    controle("boiler twee tijden: wat de afgebroken beurten erin deden telt mee voor eruit per uur",
+             (abs(echt_b - vl.boiler_kwh) < 0.1) if not vl.boiler_geleerd.get("vol_echt") else 0 <= echt_b <= vl.boiler_kwh + 0.01,
+             f"{echt_b} van {vl.boiler_kwh:.2f} kWh, vol_echt {vl.boiler_geleerd.get('vol_echt')}")
+
 # --- de airco (v0.119.0) -------------------------------------------------------
 #
 # De eigenaar op 14-10-2026: aan bij zon over of op een uur onder het gemiddelde van
