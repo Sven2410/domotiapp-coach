@@ -903,3 +903,36 @@ het aanwijzen "0,0 m³ op 06:00 tot 07:00". Met één decimaal in m³ is alles o
 het toont: "155 L verbruikt", "50 L op 06:00 tot 07:00" (`volume` in views/history.js). Gas blijft in m³, met twee
 decimalen onder de 1 m³ ("0,05 m³"), anders is een rustig uur ook nul. De kwartieropslag en de prijs per m³ blijven
 zoals ze waren; het is alleen hoe het er staat. Proef "water en gas" in test_rapport.mjs.
+
+
+## Per apparaat: elk apparaat bij naam, de kosten, en zijn verloop (v0.268.0)
+
+Een bewoner van een klantwoning hield op 13-12-2026 de app van zijn energiemeter naast de coach aan, "omdat ik daar
+snel bepaalde pieken in gebruik kan zien, en kosten per apparaat inzichtelijk heb". Met negen apparaten viel alles
+vanaf het zevende onder "Overige apparaten", ook in de lijst: "Nu kun je in principe nergens zien wat een betreffend
+apparaat heeft verbruikt die dag, tenzij die bij de eerste 6 hoort." Op 12-12 was dat bij hem 30% van het huis,
+grotendeels de boiler. Drie dingen erbij, voor elke installatie:
+
+- **Elk apparaat een eigen regel in de lijst.** In de balken blijft het zevende en verder grijs onder "Overige
+  apparaten" (zes kleuren is wat de dataviz-reeks onderscheidbaar houdt), maar `apparaatReeksen` houdt die apparaten
+  apart bij in `leden`, en de lijst noemt ze bij naam met een grijs vlakje (`alleApparaten`). Aanwijzen in de balken
+  zet de lijst op dat vak, ook voor de grijze.
+- **De kosten per apparaat, achter de kWh.** Elk vak tegen de inkoopprijs van dat vak, ook voor wat uit de eigen zon of
+  de thuisbatterij kwam: dat is wat het apparaat "kost" als je het los ziet. Dezelfde prijs als In geld (`prijsOp`,
+  dus een eerder contract, een vast tarief en de tijdvakken van Portugal gaan vanzelf goed) en dezelfde som als de
+  kolom Kosten in het rapport (`vakKosten`, `koopPrijs_`; `deviceRows_` gebruikt hem sinds deze uitgave ook, en telt
+  een vak onder nul niet meer mee). Een geschat apparaat (≈) krijgt ook kosten. Zonder bekende prijs blijft de kolom weg.
+- **Tik op een apparaat voor zijn verloop** (`kiesApparaat_`, `paintVerloop_`). Erboven zijn kWh, zijn kosten en zijn
+  piek met het moment. Bij Dag het vermogen per kwartier uit de kwartieropslag: het gemiddelde als lijn, de piek in
+  elk kwartier licht erboven, en de hoogste piek als stip met de waarde. Bij Week, Maand en Jaar zijn kWh per vak als
+  balken. Een apparaat met alleen een energieteller heeft geen bewaard vermogen; dan ook bij Dag de kWh per uur.
+  Aanwijzen in het verloop zegt de waarde van dat kwartier of vak. De lijn staat op het echte moment, zodat een dag
+  van 23 of 25 uur klopt. Nog een keer tikken klapt hem dicht; bij een andere periode blijft hetzelfde apparaat open.
+
+Op een scherm smaller dan 360 px valt het deel (%) uit de lijst, anders blijft er van de naam niets over.
+
+Wat de app van de energiemeter nog meer heeft, de tussenmeters in de meterkast, staat er niet in; in de coach kan zo'n
+meter als groep (`docs/groepen.md`) of als apparaat Overig.
+
+Proeven in test_rapport.mjs: negen apparaten allemaal bij naam, met kosten ook voor een geschat apparaat; de kosten
+in de lijst gelijk aan het rapport, vast en dynamisch; en tikken voor het verloop, op een dag en over een week.

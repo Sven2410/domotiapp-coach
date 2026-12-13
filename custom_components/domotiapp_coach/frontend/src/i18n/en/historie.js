@@ -72,6 +72,19 @@ export const HISTORIE = {
   "In dit vak verbruikte geen van je apparaten iets.": "None of your devices used anything in this bar.",
   "≈ is geschat uit het vermogen, voor een apparaat zonder energieteller.": "≈ is estimated from the power, for a device without an energy meter.",
   "Samen komen de schattingen boven wat het huis verbruikte, dus er staat geen deel bij.": "Together the estimates exceed what the home used, so no share is shown.",
+  // Per apparaat: de kosten en het verloop van één apparaat (v0.268.0)
+  "De kosten zijn tegen je tarief, ook voor wat uit je zon of je thuisbatterij kwam.": "The costs use your rate, also for what came from your solar panels or your home battery.",
+  "De kosten zijn tegen de inkoopprijs van dat moment, ook voor wat uit je zon of je thuisbatterij kwam.": "The costs use the purchase price of that moment, also for what came from your solar panels or your home battery.",
+  "Tik op een apparaat voor zijn verloop.": "Tap a device to see its usage over time.",
+  "piek {piek} om {wanneer}": "peak {piek} at {wanneer}",
+  "piek {piek} op {wanneer}": "peak {piek} on {wanneer}",
+  "Even geduld, het verloop wordt opgehaald.": "One moment, fetching the usage over time.",
+  "De lijn is het gemiddelde vermogen per kwartier, de lichte lijn erboven de piek in dat kwartier.": "The line is the average power per quarter hour, the light line above it the peak in that quarter hour.",
+  "Van dit apparaat is geen vermogen bewaard, dus dit is zijn verbruik per uur.": "No power was stored for this device, so this is its consumption per hour.",
+  "Zijn verbruik per dag.": "Its consumption per day.",
+  "Zijn verbruik per maand.": "Its consumption per month.",
+  "Vermogen per kwartier": "Power per quarter hour",
+  "{wanneer}: gemiddeld {gem}, piek {piek}": "{wanneer}: average {gem}, peak {piek}",
 
   // views/history.js: gas en water
   "Gas": "Gas",

@@ -4943,9 +4943,11 @@ proef("Tijdlijn: de kaart staat bij Dag en Week, en zegt het bij Maand; alleen a
 function nepEl(tag = "div") {
   return {
     tag, className: "", textContent: "", hidden: false, kinderen: [], style: { setProperty() {} },
+    dataset: {}, attributen: {}, luisteraars: {},
     append(...k) { this.kinderen.push(...k); },
     replaceChildren(...k) { this.kinderen = k; },
-    setAttribute() {},
+    setAttribute(naam, waarde) { this.attributen[naam] = waarde; },
+    addEventListener(soort, fn) { this.luisteraars[soort] = fn; },
   };
 }
 function metNepDocument(fn) {
@@ -5873,6 +5875,8 @@ proef("per apparaat: geen batterij, een vaste kleur op de volgorde van Apparaten
   assert.equal(overig.label, "Overige apparaten");
   assert.deepEqual(overig.vakken, [0.3, 0.2]);
   assert.equal(overig.exact, false, "een geschatte erin maakt het geheel geschat");
+  assert.deepEqual(overig.leden.map((r) => [r.id, r.kleur, r.label]), [["g", "rest", "App g"], ["h", "rest", "App h"]],
+    "Overige houdt elk apparaat apart bij (v0.268.0)");
   assert.equal(reeksen[1].label, "App c");
   // Een andere periode met andere gegevens verandert de kleur van c niet.
   const later = apparaatReeksen(devices, new Map([["c", { rows: new Map([[0, 9]]), exact: true }]]), tijden, 7200000);
@@ -5894,22 +5898,23 @@ proef("per apparaat: de lijst met kWh, het deel van het huis, en de rest van het
   metNepDocument(() => el.paintAppLijst_(null));
   const rijen = () => lijst.kinderen.map((li) => li.kinderen.map((k) => k.textContent));
   assert.deepEqual(rijen(), [
-    ["", "Laadpaal", "10,0 kWh", "50%"],
-    ["", "Wasmachine", "≈ 1,50 kWh", "8%"],
-    ["", "Rest van het huis", "8,50 kWh", "43%"],
+    ["", "Laadpaal", "10,0 kWh", "", "50%"],
+    ["", "Wasmachine", "≈ 1,50 kWh", "", "8%"],
+    ["", "Rest van het huis", "8,50 kWh", "", "43%"],
   ]);
+  assert.ok(lijst.klassen.has("zonder-kosten"), "zonder prijs geen kolom kosten");
   assert.equal(lijst.kinderen[2].className, "rest");
   assert.ok(!lijst.klassen.has("zonder-deel"));
   assert.match(vak["#apparaten-note"].textContent, /≈ is geschat uit het vermogen/);
 
   metNepDocument(() => el.paintAppLijst_(0));
-  assert.deepEqual(rijen(), [["", "Laadpaal", "6,00 kWh", "60%"], ["", "Rest van het huis", "4,00 kWh", "40%"]],
+  assert.deepEqual(rijen(), [["", "Laadpaal", "6,00 kWh", "", "60%"], ["", "Rest van het huis", "4,00 kWh", "", "40%"]],
     "één vak: alleen wat daarin verbruikte");
 
   // Schattingen boven het huis: geen deel, geen rest, en de zin zegt waarom.
   el.appHuis_ = [5, 5];
   metNepDocument(() => el.paintAppLijst_(null));
-  assert.deepEqual(rijen(), [["", "Laadpaal", "10,0 kWh", ""], ["", "Wasmachine", "≈ 1,50 kWh", ""]]);
+  assert.deepEqual(rijen(), [["", "Laadpaal", "10,0 kWh", "", ""], ["", "Wasmachine", "≈ 1,50 kWh", "", ""]]);
   assert.ok(lijst.klassen.has("zonder-deel"));
   assert.match(vak["#apparaten-note"].textContent, /boven wat het huis verbruikte/);
 
@@ -5921,6 +5926,168 @@ proef("per apparaat: de lijst met kWh, het deel van het huis, en de rest van het
 
   const html = Object.create(Historie.prototype).render();
   assert.ok(html.includes('id="apparaten-card" hidden') && html.includes("Per apparaat"), "de kaart staat in Historie");
+});
+
+// --- Per apparaat: elk apparaat bij naam, de kosten, en zijn verloop (v0.268.0) ------
+//
+// Een bewoner van een klantwoning op 13-12-2026 hield de app van zijn energiemeter aan "omdat ik daar
+// snel bepaalde pieken in gebruik kan zien, en kosten per apparaat inzichtelijk heb", en vanaf het
+// zevende apparaat viel alles onder "Overige apparaten", ook in de lijst.
+const { euro } = await import("../custom_components/domotiapp_coach/frontend/src/format.js");
+function apparatenKaart() {
+  const el = Object.create(Historie.prototype);
+  const lijst = nepEl("ul");
+  lijst.klassen = new Set();
+  lijst.classList = { toggle: (k, aan) => (aan ? lijst.klassen.add(k) : lijst.klassen.delete(k)) };
+  const stage = { ...nepEl("div"), innerHTML: "", querySelector: () => null, getBoundingClientRect: () => ({ width: 400 }) };
+  const vak = {
+    "#apparaten-lijst": lijst, "#apparaten-note": nepEl("p"), "#app-verloop": nepEl("div"),
+    "#app-verloop-naam": nepEl("b"), "#app-verloop-cijfers": nepEl("span"), "#app-verloop-stage": stage,
+    "#app-verloop-waarde": nepEl("div"), "#app-verloop-note": nepEl("p"),
+  };
+  el.$ = (sel) => vak[sel];
+  el.$$ = () => [];
+  return { el, lijst, vak, stage };
+}
+
+proef("per apparaat: negen apparaten staan allemaal bij naam in de lijst, ook die in Overige (v0.268.0)", async () => {
+  const { apparaatReeksen, alleApparaten } = await import("../custom_components/domotiapp_coach/frontend/src/views/history.js");
+  const tijden = [0, 3600000];
+  const namen = ["Kraan", "Laadpaal", "Vaatwasser", "Airco boven", "Airco beneden", "Droger", "Wasmachine", "Boiler", "Koelkast"];
+  const devices = namen.map((naam, i) => ({ id: `d${i}`, type: "overig", name: naam, entity: `sensor.d${i}` }));
+  devices.splice(5, 0, { id: "accu", type: "thuisbatterij", name: "Accu", entity: "sensor.accu" });
+  const stats = new Map(namen.map((_, i) => [`d${i}`, { rows: new Map([[0, 0.5 + i], [3600000, 0.25]]), exact: i !== 8 }]));
+  const reeksen = apparaatReeksen(devices, stats, tijden, 7200000);
+  assert.equal(reeksen.length, 7, "zes kleuren en Overige in de balken");
+  assert.deepEqual(reeksen.at(-1).leden.map((r) => r.label), ["Wasmachine", "Boiler", "Koelkast"]);
+  assert.deepEqual(alleApparaten(reeksen).map((r) => r.label), namen, "elk apparaat apart, op de volgorde van Apparaten");
+
+  const { el, lijst, vak } = apparatenKaart();
+  el.appReeksen_ = reeksen;
+  el.appHuis_ = null;
+  el.appTijden_ = tijden;
+  el.appPrijs_ = () => 0.3;
+  metNepDocument(() => el.paintAppLijst_(null));
+  const getoond = lijst.kinderen.map((li) => li.kinderen[1].textContent);
+  assert.deepEqual([...getoond].sort(), [...namen].sort(), "alle negen in de lijst, geen Overige apparaten");
+  const boiler = lijst.kinderen.find((li) => li.kinderen[1].textContent === "Boiler");
+  assert.equal(boiler.kinderen[0].style.background, "var(--dac-app-rest)", "grijs zoals in de balk");
+  assert.equal(boiler.kinderen[2].textContent, "7,75 kWh");
+  assert.equal(boiler.kinderen[3].textContent, euro(7.5 * 0.3 + 0.25 * 0.3), "de kosten achter de kWh");
+  const koelkast = lijst.kinderen.find((li) => li.kinderen[1].textContent === "Koelkast");
+  assert.equal(koelkast.kinderen[2].textContent, "≈ 8,75 kWh");
+  assert.equal(koelkast.kinderen[3].textContent, euro(8.5 * 0.3 + 0.25 * 0.3), "een geschat apparaat krijgt ook kosten");
+  assert.ok(!lijst.klassen.has("zonder-kosten"));
+  assert.equal(boiler.dataset.id, "d7");
+  assert.equal(boiler.attributen.role, "button", "een regel is een knop voor het verloop");
+  assert.match(vak["#apparaten-note"].textContent, /inkoopprijs van dat moment, ook voor wat uit je zon of je thuisbatterij kwam/);
+  assert.match(vak["#apparaten-note"].textContent, /Tik op een apparaat voor zijn verloop/);
+
+  // Eén vak: de prijs van dat vak.
+  el.appPrijs_ = (tijd) => (tijd === 0 ? 0.4 : 0.1);
+  metNepDocument(() => el.paintAppLijst_(1));
+  const wasmachine = lijst.kinderen.find((li) => li.kinderen[1].textContent === "Wasmachine");
+  assert.equal(wasmachine.kinderen[2].textContent, "0,25 kWh");
+  assert.equal(wasmachine.kinderen[3].textContent, euro(0.025));
+});
+
+proef("per apparaat: de kosten in de lijst zijn die van het rapport, vast en dynamisch (v0.268.0)", async () => {
+  const { apparaatReeksen } = await import("../custom_components/domotiapp_coach/frontend/src/views/history.js");
+  const dag = new Date(2026, 11, 12);
+  const tijden = [0, 1, 2].map((uur) => new Date(2026, 11, 12, uur).getTime());
+  const devices = [
+    { id: "boiler", type: "boiler", name: "Boiler", entity: "sensor.boiler_w", energy_entity: "sensor.boiler_kwh" },
+    { id: "was", type: "wasmachine", name: "Wasmachine", entity: "sensor.was_w" },
+  ];
+  const stats = new Map([
+    ["boiler", { rows: new Map([[tijden[0], 1.2], [tijden[2], 2]]), exact: true }],
+    ["was", { rows: new Map([[tijden[1], 0.6], [tijden[2], 0.3]]), exact: false }],
+  ]);
+  for (const [soort, contract, prijzen, verwacht] of [
+    ["dynamisch", { type: "dynamic", dynamic: {} }, new Map([[tijden[0], 0.31], [tijden[1], 0.22], [tijden[2], 0.45]]),
+      { Boiler: 1.2 * 0.31 + 2 * 0.45, Wasmachine: 0.6 * 0.22 + 0.3 * 0.45 }],
+    ["vast", { type: "fixed", fixed: { all_in_price: 0.27 } }, new Map(), { Boiler: 3.2 * 0.27, Wasmachine: 0.9 * 0.27 }],
+  ]) {
+    const { el, lijst, vak } = apparatenKaart();
+    el.settings_ = { devices, contract };
+    el.feed_ = new Map();
+    el.prices_ = prijzen;
+    el.devices_ = stats;
+    el.period_ = "day";
+    el.periodeStart_ = () => dag;
+    el.rows_ = {};
+    el.buckets_ = () => tijden.map((tijd) => ({ start: new Date(tijd) }));
+    const rapport = Object.fromEntries(el.deviceRows_().map((rij) => [rij.label, rij.euro]));
+    for (const [naam, bedrag] of Object.entries(verwacht)) assert.ok(Math.abs(rapport[naam] - bedrag) < 1e-9, `${soort}: het rapport, ${naam}`);
+
+    el.appReeksen_ = apparaatReeksen(devices, stats, tijden, tijden[2] + 3600000);
+    el.appHuis_ = null;
+    el.appTijden_ = tijden;
+    el.appPrijs_ = el.koopPrijs_();
+    metNepDocument(() => el.paintAppLijst_(null));
+    for (const li of lijst.kinderen) {
+      const naam = li.kinderen[1].textContent;
+      assert.equal(li.kinderen[3].textContent, euro(rapport[naam]), `${soort}: ${naam} gelijk aan het rapport`);
+    }
+    assert.match(vak["#apparaten-note"].textContent,
+      soort === "vast" ? /tegen je tarief, ook voor wat uit je zon/ : /inkoopprijs van dat moment/);
+  }
+});
+
+proef("per apparaat: tik op een apparaat voor zijn verloop met de piek, ook over een week (v0.268.0)", async () => {
+  const { apparaatReeksen } = await import("../custom_components/domotiapp_coach/frontend/src/views/history.js");
+  const dag = new Date(2026, 11, 12);
+  const tijden = Array.from({ length: 24 }, (_, uur) => new Date(2026, 11, 12, uur).getTime());
+  const devices = [{ id: "boiler", type: "boiler", name: "Boiler", entity: "sensor.boiler_w" }];
+  const stats = new Map([["boiler", { rows: new Map([[tijden[14], 1.6], [tijden[15], 1.9], [tijden[16], 1.8]]), exact: false }]]);
+  const kwartier = (uur, minuut, gemiddeld, piek) => {
+    const start = new Date(2026, 11, 12, uur, minuut);
+    return { start, utc: start, laagste: 0, gemiddeld, piek, seconden: 900 };
+  };
+  const rijen = [kwartier(14, 30, 1800, 2100), kwartier(14, 45, 2000, 2140), kwartier(15, 0, 1900, 2050), kwartier(3, 0, 0, 5)];
+  const vragen = [];
+  const { el, vak, stage } = apparatenKaart();
+  el.hass_ = { callWS: async (vraag) => { vragen.push(vraag); return { "sensor.boiler_w": rijen.map((r) => ({ start: r.utc.getTime() / 1000, laagste: r.laagste, piek: r.piek, gemiddeld: r.gemiddeld, seconden: r.seconden })) }; } };
+  el.settings_ = { devices, contract: { type: "fixed", fixed: { all_in_price: 0.3 } } };
+  el.period_ = "day";
+  el.periodeStart_ = () => dag;
+  el.appReeksen_ = apparaatReeksen(devices, stats, tijden, tijden[23] + 3600000);
+  el.appHuis_ = null;
+  el.appTijden_ = tijden;
+  el.appPrijs_ = () => 0.3;
+
+  await metNepDocument(() => el.kiesApparaat_("boiler"));
+  await new Promise((klaar) => setTimeout(klaar, 0));
+  assert.equal(vragen.length, 1);
+  assert.deepEqual(vragen[0].entity_ids, ["sensor.boiler_w"], "de kwartieren van alleen dit apparaat");
+  assert.equal(vak["#app-verloop"].hidden, false);
+  assert.equal(vak["#app-verloop-naam"].textContent, "Boiler");
+  const cijfers = vak["#app-verloop-cijfers"].textContent;
+  assert.ok(cijfers.startsWith("≈ 5,30 kWh · "), cijfers);
+  assert.ok(cijfers.includes(euro(5.3 * 0.3)), "de kosten erboven");
+  assert.match(cijfers, /piek 2[.,]1\d* kW om 14:45|piek 2[.,]?140 W om 14:45/, "de piek en wanneer");
+  assert.ok(stage.innerHTML.includes('class="verloop-lijn"') && stage.innerHTML.includes('class="verloop-piek"'), "een lijn per kwartier");
+  assert.ok(stage.innerHTML.includes('class="verloop-top"'), "de hoogste piek als stip");
+
+  // Dezelfde periode nog eens tekenen haalt niets opnieuw op.
+  await el.laadVerloop_();
+  assert.equal(vragen.length, 1);
+
+  // Een week: de kWh per dag als balken, de piek met de dag erbij.
+  el.period_ = "week";
+  el.appTijden_ = [0, 1, 2, 3, 4, 5, 6].map((d) => new Date(2026, 11, 7 + d).getTime());
+  el.periodeStart_ = () => new Date(2026, 11, 7);
+  el.appReeksen_ = apparaatReeksen(devices, new Map([["boiler", { rows: new Map([[el.appTijden_[5], 5.3]]), exact: false }]]),
+    el.appTijden_, new Date(2026, 11, 14).getTime());
+  await el.laadVerloop_();
+  assert.equal(vragen.length, 2, "een andere periode haalt opnieuw op");
+  assert.ok(!stage.innerHTML.includes("verloop-lijn") && stage.innerHTML.includes("<path d="), "balken per dag");
+  assert.match(vak["#app-verloop-cijfers"].textContent, / op 12 dec/);
+  assert.match(vak["#app-verloop-note"].textContent, /Zijn verbruik per dag/);
+
+  // Nog een keer tikken klapt hem dicht.
+  await metNepDocument(() => el.kiesApparaat_("boiler"));
+  assert.equal(vak["#app-verloop"].hidden, true);
 });
 
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------
