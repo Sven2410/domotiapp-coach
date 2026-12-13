@@ -19,7 +19,7 @@
 import { DacElement, define } from "../base.js";
 import { icons } from "../icons.js";
 import { LOGO_URL } from "../theme.js";
-import { energy, euro, geldBedrag, huisNu, percent, signedPower } from "../format.js";
+import { energy, euro, geldBedrag, huisNu, percent, signedPower, vanHuis } from "../format.js";
 import { deviceLabel, deviceLabelMap } from "../devices.js";
 import { datum, getal, locale, nt, t, tijd, tn } from "../i18n.js";
 
@@ -351,13 +351,18 @@ export function perVak(rijen, tijden, einde) {
  * onder "Overige apparaten". Een vak telt nooit onder nul (een teller die
  * opnieuw begint).
  *
+ * Sinds v0.268.0 houdt "Overige apparaten" elk apparaat apart bij in `leden`, zodat de lijst
+ * eronder elk apparaat bij naam noemt (`alleApparaten`). Een bewoner van een klantwoning op
+ * 13-12-2026, met negen apparaten: "Nu kun je in principe nergens zien wat een betreffend
+ * apparaat heeft verbruikt die dag, tenzij die bij de eerste 6 hoort."
+ *
  * @returns {{id: string, label: string, kleur: number|"rest", vakken: number[],
- *   totaal: number, exact: boolean}[]} op de volgorde van Apparaten
+ *   totaal: number, exact: boolean, entity?: string, leden?: object[]}[]} op de volgorde van Apparaten
  */
 export function apparaatReeksen(devices, stats, tijden, einde) {
   const labels = deviceLabelMap(devices ?? []);
   const reeksen = [];
-  const overig = { id: "__overig__", label: t("Overige apparaten"), kleur: "rest", vakken: tijden.map(() => 0), totaal: 0, exact: true };
+  const overig = { id: "__overig__", label: t("Overige apparaten"), kleur: "rest", vakken: tijden.map(() => 0), totaal: 0, exact: true, leden: [] };
   let plek = 0;
   for (const device of devices ?? []) {
     if (!device || device.type === "thuisbatterij" || (!device.entity && !device.energy_entity)) continue;
@@ -367,16 +372,53 @@ export function apparaatReeksen(devices, stats, tijden, einde) {
     const vakken = perVak(gevonden.rows, tijden, einde).map((kwh) => Math.max(0, kwh));
     const totaal = vakken.reduce((som, kwh) => som + kwh, 0);
     if (totaal < 0.01) continue;
+    const reeks = {
+      id: device.id,
+      label: labels.get(device.id) ?? deviceLabel(device),
+      kleur: plek > APP_KLEUREN ? "rest" : plek,
+      vakken,
+      totaal,
+      exact: gevonden.exact !== false,
+      entity: device.entity || null,
+    };
     if (plek > APP_KLEUREN) {
       vakken.forEach((kwh, i) => { overig.vakken[i] += kwh; });
       overig.totaal += totaal;
-      overig.exact &&= gevonden.exact !== false;
+      overig.exact &&= reeks.exact;
+      overig.leden.push(reeks);
       continue;
     }
-    reeksen.push({ id: device.id, label: labels.get(device.id) ?? deviceLabel(device), kleur: plek, vakken, totaal, exact: gevonden.exact !== false });
+    reeksen.push(reeks);
   }
   if (overig.totaal >= 0.01) reeksen.push(overig);
   return reeksen;
+}
+
+/** Elk apparaat apart (v0.268.0): "Overige apparaten" uit de balken weer in zijn leden. */
+export const alleApparaten = (reeksen) => (reeksen ?? []).flatMap((reeks) => reeks.leden ?? [reeks]);
+
+/**
+ * Wat een apparaat kostte (v0.268.0): elk vak tegen de inkoopprijs van dat vak, ook wat uit de
+ * eigen zon of de thuisbatterij kwam. Dezelfde som voor de lijst in Historie en de kolom Kosten
+ * in het rapport (`deviceRows_`). `compleet` is false als een vak met verbruik geen prijs heeft.
+ *
+ * @param {number[]} kwhs het verbruik per vak
+ * @param {number[]} tijden het begin van elk vak
+ * @param {(tijd: number) => number|null} prijsVan de inkoopprijs van een vak
+ */
+export function vakKosten(kwhs, tijden, prijsVan) {
+  let euro = 0;
+  let compleet = true;
+  kwhs.forEach((kwh, i) => {
+    if (!(kwh > 0)) return;
+    const prijs = prijsVan(tijden[i]);
+    if (prijs === null || prijs === undefined || !Number.isFinite(Number(prijs))) {
+      compleet = false;
+      return;
+    }
+    euro += kwh * Number(prijs);
+  });
+  return { euro, compleet };
 }
 
 /** How one bucket is named in the read-out above the chart. */
@@ -792,6 +834,16 @@ class DacViewHistory extends DacElement {
           </div>
           <div id="apparaten-stage"></div>
           <ul class="app-lijst" id="apparaten-lijst"></ul>
+          <!-- Het verloop van één apparaat (v0.268.0): tik op een regel van de lijst. -->
+          <div class="app-verloop" id="app-verloop" hidden>
+            <div class="app-verloop-kop">
+              <b id="app-verloop-naam"></b>
+              <span id="app-verloop-cijfers"></span>
+            </div>
+            <div id="app-verloop-stage"></div>
+            <div class="app-verloop-waarde" id="app-verloop-waarde"></div>
+            <p class="note" id="app-verloop-note"></p>
+          </div>
           <p class="note" id="apparaten-note"></p>
         </section>
 
@@ -926,7 +978,7 @@ class DacViewHistory extends DacElement {
     this.addEventListener("pointerdown", (event) => {
       if (event.pointerType === "mouse") return;
       const path = event.composedPath();
-      if (!path.some((node) => ["stage", "gas-stage", "water-stage", "apparaten-stage", "fasen-stage"].includes(node?.id))) {
+      if (!path.some((node) => ["stage", "gas-stage", "water-stage", "apparaten-stage", "fasen-stage", "apparaten-lijst", "app-verloop"].includes(node?.id))) {
         this.clearPick_();
         this.clearGasPick_();
         this.clearAppPick_();
@@ -2477,13 +2529,13 @@ class DacViewHistory extends DacElement {
     const stats = this.devices_ ?? new Map();
     if (!stats.size) return [];
 
-    const prices = this.prices_ ?? new Map();
-    const rate = tariff(this.feed_, this.settings_?.contract);
     const labels = deviceLabelMap(this.settings_?.devices);
     // In de vakken van de grafiek, zodat elk vak zijn eigen prijs krijgt: een
     // schatting uit het vermogen komt sinds v0.121.0 per uur (`fetchDevices`).
     const tijden = this.rows_ ? this.buckets_().map((row) => row.start.getTime()) : [];
     const einde = periodEnd(this.period_, this.periodeStart_()).getTime();
+    // Dezelfde prijs per vak en dezelfde som als de lijst in Historie (v0.268.0, `vakKosten`).
+    const prijsVan = this.koopPrijs_();
 
     return (this.settings_?.devices ?? [])
       .map((device) => {
@@ -2491,18 +2543,28 @@ class DacViewHistory extends DacElement {
         if (!found) return null;
 
         const paren = tijden.length
-          ? perVak(found.rows, tijden, einde).map((value, i) => [tijden[i], value])
-          : [...found.rows];
-        let kwh = 0;
-        let cost = 0;
-        for (const [time, value] of paren) {
-          kwh += value;
-          cost += value * (prices.get(time) ?? rate.buy ?? 0);
-        }
+          ? perVak(found.rows, tijden, einde).map((value, i) => [tijden[i], Math.max(0, value)])
+          : [...found.rows].map(([time, value]) => [time, Math.max(0, value)]);
+        const kwh = paren.reduce((som, [, value]) => som + value, 0);
+        const { euro: cost } = vakKosten(paren.map(([, value]) => value), paren.map(([time]) => time), prijsVan);
         return { label: labels.get(device.id) ?? deviceLabel(device), kwh, euro: cost, exact: found.exact };
       })
       .filter((row) => row && row.kwh > 0.01)
       .sort((a, b) => b.kwh - a.kwh);
+  }
+
+  /**
+   * De inkoopprijs van een vak van de grafiek (v0.268.0), zoals In geld hem neemt (`prijsOp`):
+   * de prijs van dat vak bij een dynamisch contract, het tarief van het contract van toen bij
+   * een vast, de tijdvakken in Portugal. Null als hij niet bekend is.
+   */
+  koopPrijs_() {
+    const contract = this.settings_?.contract;
+    const rate = tariff(this.feed_, contract);
+    const prices = this.prices_ ?? new Map();
+    const ligging = this.ligging_();
+    const lengte = this.vakLengte_();
+    return (tijd) => prijsOp(contract, rate, prices, tijd, ligging, lengte).koop ?? null;
   }
 
   /** Terug naar de cijfers van de hele periode. */
@@ -3129,6 +3191,11 @@ class DacViewHistory extends DacElement {
     const huis = this.meters_().solar.length > 0 || this.geenPanelen_() ? vakken.map((row) => row.used) : null;
     this.appReeksen_ = reeksen;
     this.appHuis_ = huis;
+    this.appTijden_ = tijden;
+    this.appPrijs_ = this.koopPrijs_();
+    this.appPick_ = null;
+    // Het gekozen apparaat blijft gekozen bij een andere periode, als het er dan ook is.
+    if (this.appGekozen_ && !alleApparaten(reeksen).some((reeks) => reeks.id === this.appGekozen_)) this.appGekozen_ = null;
     this.$("#apparaten-titel").textContent = t("Wat je apparaten verbruikten");
     this.paintAppLijst_(null);
 
@@ -3186,6 +3253,7 @@ class DacViewHistory extends DacElement {
       return Math.min(tijden.length - 1, Math.max(0, Math.floor((x - inset) / colW)));
     };
     const pick = (index) => {
+      this.appPick_ = index;
       this.$("#apparaten-titel").textContent = t("Wat je apparaten verbruikten op {wanneer}", { wanneer: bucketTitle(this.period_, vakken[index].start) });
       this.paintAppLijst_(index);
       svg.querySelectorAll(".b").forEach((balk, i) => balk.classList.toggle("dim", i !== index));
@@ -3205,41 +3273,77 @@ class DacViewHistory extends DacElement {
     svg.addEventListener("pointerleave", (event) => {
       if (event.pointerType === "mouse") this.clearAppPick_();
     });
+
+    this.laadVerloop_();
   }
 
   /**
-   * De lijst onder de balken: per apparaat zijn kWh en zijn deel van het huis,
+   * De lijst onder de balken: per apparaat zijn kWh, wat het kostte en zijn deel van het huis,
    * van groot naar klein, over de hele periode of over één vak (`index`).
    * Een deel staat er alleen als de apparaten samen in het huis passen; een
    * schatting uit het vermogen kan te hoog uitvallen, en "112 %" kan niemand
    * plaatsen (dezelfde regel als in het rapport).
+   *
+   * Sinds v0.268.0 heeft elk apparaat een eigen regel, ook vanaf het zevende (dat in de balken
+   * onder "Overige apparaten" valt), met de kosten erbij zoals het rapport ze rekent
+   * (`vakKosten`). Tik op een regel voor het verloop van dat apparaat (`paintVerloop_`). Een
+   * bewoner van een klantwoning op 13-12-2026 hield er een tweede app voor aan, "omdat ik daar
+   * snel bepaalde pieken in gebruik kan zien, en kosten per apparaat inzichtelijk heb".
    */
   paintAppLijst_(index) {
     const reeksen = this.appReeksen_ ?? [];
+    const apparaten = alleApparaten(reeksen);
     const waarde = (reeks) => (index === null ? reeks.totaal : reeks.vakken[index]);
     const huis = this.appHuis_ ? (index === null ? this.appHuis_.reduce((a, b) => a + b, 0) : this.appHuis_[index]) : null;
-    const samen = reeksen.reduce((totaal, reeks) => totaal + waarde(reeks), 0);
+    const samen = apparaten.reduce((totaal, reeks) => totaal + waarde(reeks), 0);
     const deelKlopt = huis !== null && huis > 0 && samen <= huis * 1.02;
+    const tijden = this.appTijden_ ?? [];
+    const prijsVan = this.appPrijs_ ?? (() => null);
+    const kosten = (reeks) => {
+      const { euro: bedrag, compleet } = index === null
+        ? vakKosten(reeks.vakken, tijden, prijsVan)
+        : vakKosten([reeks.vakken[index]], [tijden[index]], prijsVan);
+      return compleet ? bedrag : null;
+    };
 
-    const rijen = reeksen
+    const rijen = apparaten
       .filter((reeks) => waarde(reeks) >= 0.005)
       .sort((a, b) => waarde(b) - waarde(a))
       .map((reeks) => ({
+        id: reeks.id,
         label: reeks.label,
         kleur: reeks.kleur === "rest" ? "var(--dac-app-rest)" : `var(--dac-app-${reeks.kleur})`,
         kwh: waarde(reeks),
+        euro: kosten(reeks),
         exact: reeks.exact,
       }));
+    const metKosten = rijen.some((rij) => rij.euro !== null);
     if (deelKlopt && huis - samen >= 0.05) {
-      rijen.push({ label: t("Rest van het huis"), kleur: null, kwh: huis - samen, exact: true, rest: true });
+      rijen.push({ label: t("Rest van het huis"), kleur: null, kwh: huis - samen, euro: null, exact: true, rest: true });
     }
 
     // Zonder deel geen lege kolom: op een smal scherm is dat ruimte voor de naam.
-    this.$("#apparaten-lijst").classList.toggle("zonder-deel", !deelKlopt);
-    this.$("#apparaten-lijst").replaceChildren(
+    const lijst = this.$("#apparaten-lijst");
+    lijst.classList.toggle("zonder-deel", !deelKlopt);
+    lijst.classList.toggle("zonder-kosten", !metKosten);
+    lijst.replaceChildren(
       ...rijen.map((rij) => {
         const li = document.createElement("li");
         if (rij.rest) li.className = "rest";
+        else {
+          li.className = rij.id === this.appGekozen_ ? "app-kies gekozen" : "app-kies";
+          li.dataset.id = rij.id;
+          li.tabIndex = 0;
+          li.setAttribute("role", "button");
+          li.setAttribute("aria-expanded", String(rij.id === this.appGekozen_));
+          li.addEventListener("click", () => this.kiesApparaat_(rij.id));
+          li.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              this.kiesApparaat_(rij.id);
+            }
+          });
+        }
         const vlak = document.createElement("i");
         if (rij.kleur) vlak.style.background = rij.kleur;
         const naam = document.createElement("span");
@@ -3248,10 +3352,13 @@ class DacViewHistory extends DacElement {
         const kwh = document.createElement("span");
         kwh.className = "app-kwh";
         kwh.textContent = `${rij.exact ? "" : "≈ "}${getal(rij.kwh, rij.kwh < 10 ? 2 : 1)} kWh`;
+        const prijs = document.createElement("span");
+        prijs.className = "app-euro";
+        prijs.textContent = rij.euro !== null ? euro(rij.euro) : "";
         const deel = document.createElement("span");
         deel.className = "app-deel";
         deel.textContent = deelKlopt ? `${Math.round((rij.kwh / huis) * 100)}%` : "";
-        li.append(vlak, naam, kwh, deel);
+        li.append(vlak, naam, kwh, prijs, deel);
         return li;
       })
     );
@@ -3262,11 +3369,213 @@ class DacViewHistory extends DacElement {
     if (huis !== null && !deelKlopt && samen > 0) {
       zinnen.push(t("Samen komen de schattingen boven wat het huis verbruikte, dus er staat geen deel bij."));
     }
+    if (metKosten) {
+      zinnen.push(vlakkePrijs(this.settings_?.contract)
+        ? t("De kosten zijn tegen je tarief, ook voor wat uit je zon of je thuisbatterij kwam.")
+        : t("De kosten zijn tegen de inkoopprijs van dat moment, ook voor wat uit je zon of je thuisbatterij kwam."));
+    }
+    if (rijen.some((rij) => !rij.rest)) zinnen.push(t("Tik op een apparaat voor zijn verloop."));
     this.$("#apparaten-note").textContent = zinnen.join(" ");
   }
 
+  /** Een apparaat in de lijst aanwijzen of weer loslaten (v0.268.0). */
+  kiesApparaat_(id) {
+    this.appGekozen_ = this.appGekozen_ === id ? null : id;
+    for (const li of this.$$("#apparaten-lijst li.app-kies")) {
+      const aan = li.dataset.id === this.appGekozen_;
+      li.classList.toggle("gekozen", aan);
+      li.setAttribute("aria-expanded", String(aan));
+    }
+    this.laadVerloop_();
+    if (this.appGekozen_) this.$("#app-verloop")?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }
+
+  /**
+   * De kwartieren van het gekozen apparaat over deze periode (v0.268.0), uit de kwartieropslag:
+   * het vermogen per kwartier met het laagste, het gemiddelde en de piek, zoals Per fase en het
+   * verloop in het rapport. Eén keer per apparaat en periode.
+   */
+  async laadVerloop_() {
+    const reeks = alleApparaten(this.appReeksen_).find((r) => r.id === this.appGekozen_);
+    if (!reeks) {
+      this.appVerloop_ = null;
+      this.paintVerloop_();
+      return;
+    }
+    const start = this.periodeStart_();
+    const sleutel = `${reeks.id}|${reeks.entity}|${this.period_}|${start.getTime()}`;
+    if (this.appVerloop_?.sleutel !== sleutel) {
+      const run = (this.verloopRun_ = (this.verloopRun_ ?? 0) + 1);
+      this.appVerloop_ = { sleutel, id: reeks.id, rijen: null };
+      this.paintVerloop_();
+      const gevonden = reeks.entity && this.hass_
+        ? await quarters(this.hass_, [reeks.entity], start, periodEnd(this.period_, start))
+        : new Map();
+      if (run !== this.verloopRun_) return;
+      this.appVerloop_ = { sleutel, id: reeks.id, rijen: gevonden.get(reeks.entity) ?? [] };
+    }
+    this.paintVerloop_();
+  }
+
+  /**
+   * Het verloop van één apparaat (v0.268.0): zijn kWh, wat het kostte en zijn piek erboven, en
+   * daaronder op een dag het vermogen per kwartier (het gemiddelde als lijn, de piek erboven
+   * licht, de hoogste piek als stip), over een week of langer zijn kWh per vak. Zoals de app van
+   * een energiemeter het per meter laat zien. Zonder bewaard vermogen (een apparaat met alleen
+   * een energieteller) ook op een dag de kWh per uur.
+   */
+  paintVerloop_() {
+    const vak = this.$("#app-verloop");
+    if (!vak) return;
+    const reeks = alleApparaten(this.appReeksen_).find((r) => r.id === this.appVerloop_?.id);
+    vak.hidden = !reeks;
+    if (!reeks) return;
+
+    const tijden = this.appTijden_ ?? [];
+    const { euro: bedrag, compleet } = vakKosten(reeks.vakken, tijden, this.appPrijs_ ?? (() => null));
+    const rijen = this.appVerloop_.rijen;
+    const vat = rijen ? samenvatting(rijen) : null;
+    const cijfers = [`${reeks.exact ? "" : "≈ "}${getal(reeks.totaal, reeks.totaal < 10 ? 2 : 1)} kWh`];
+    if (compleet) cijfers.push(euro(bedrag));
+    if (vat && vat.piek > 0) {
+      cijfers.push(this.period_ === "day"
+        ? t("piek {piek} om {wanneer}", { piek: watt(vat.piek), wanneer: piekMoment(this.period_, vat.piekOp) })
+        : t("piek {piek} op {wanneer}", { piek: watt(vat.piek), wanneer: piekMoment(this.period_, vat.piekOp) }));
+    }
+    this.$("#app-verloop-naam").textContent = reeks.label;
+    this.$("#app-verloop-cijfers").textContent = cijfers.join(" · ");
+    this.$("#app-verloop-waarde").textContent = "";
+
+    const stage = this.$("#app-verloop-stage");
+    const kleur = reeks.kleur === "rest" ? "var(--dac-ink-2)" : `var(--dac-app-${reeks.kleur})`;
+    if (rijen === null) {
+      stage.innerHTML = "";
+      this.$("#app-verloop-note").textContent = t("Even geduld, het verloop wordt opgehaald.");
+      return;
+    }
+    const W = Math.max(MIN_W, Math.round(stage.getBoundingClientRect?.().width ?? 0) || MIN_W);
+    const H = W < 420 ? 140 : 170;
+    const BOTTOM = H - BOTTOM_PAD;
+    const kwartieren = this.period_ === "day" ? vakken(rijen, KORRELS.quarter) : [];
+
+    if (kwartieren.length) {
+      this.verloopLijn_(stage, kwartieren, kleur, W, H, BOTTOM);
+      this.$("#app-verloop-note").textContent = t("De lijn is het gemiddelde vermogen per kwartier, de lichte lijn erboven de piek in dat kwartier.");
+      return;
+    }
+    this.verloopBalken_(stage, reeks, tijden, kleur, W, H, BOTTOM);
+    const zinnen = [this.period_ === "day"
+      ? t("Van dit apparaat is geen vermogen bewaard, dus dit is zijn verbruik per uur.")
+      : this.period_ === "year" ? t("Zijn verbruik per maand.") : t("Zijn verbruik per dag.")];
+    this.$("#app-verloop-note").textContent = zinnen.join(" ");
+  }
+
+  /** Op een dag: het vermogen per kwartier, met de piek licht erboven en de hoogste als stip. */
+  verloopLijn_(stage, kwartieren, kleur, W, H, BOTTOM) {
+    // Op het echte moment, zodat een dag van 23 of 25 uur (zomer- en wintertijd) klopt.
+    const dag = this.periodeStart_();
+    const begin = vanHuis(dag).getTime();
+    const lengte = vanHuis(periodEnd(this.period_, dag)).getTime() - begin;
+    const op = (moment) => 4 + Math.min(1, Math.max(0, (moment - begin) / lengte)) * (W - 8);
+    const x = (vak) => op(vak.utc ? vak.utc.getTime() : vanHuis(vak.start).getTime());
+    const hoogste = Math.max(1, ...kwartieren.map((vak) => vak.piek));
+    const y = (w) => BOTTOM - (Math.max(0, w) / (hoogste * 1.1)) * (BOTTOM - TOP);
+    const pad = (veld) => {
+      let d = "";
+      let vorige = null;
+      for (const vak of kwartieren) {
+        // Een gat van meer dan een kwartier (de sensor zweeg) wordt geen schuine lijn.
+        const sprong = vorige === null || (vak.utc ?? vak.start) - (vorige.utc ?? vorige.start) > 16 * 60000;
+        d += `${sprong ? "M" : "L"}${x(vak).toFixed(1)} ${y(vak[veld]).toFixed(1)} `;
+        vorige = vak;
+      }
+      return d.trim();
+    };
+    const top = kwartieren.reduce((a, b) => (b.piek > a.piek ? b : a));
+    const uren = [0, 6, 12, 18].map((uur) => {
+      const px = op(vanHuis(new Date(dag.getFullYear(), dag.getMonth(), dag.getDate(), uur)).getTime());
+      return `<text class="tick" x="${px.toFixed(1)}" y="${H - 6}" text-anchor="${uur ? "middle" : "start"}">${String(uur).padStart(2, "0")}:00</text>`;
+    }).join("");
+    stage.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${t("Vermogen per kwartier")}">`
+      + `<line class="verloop-as" x1="0" x2="${W}" y1="${BOTTOM}" y2="${BOTTOM}"/>`
+      + `<path class="verloop-piek" d="${pad("piek")}" stroke="${kleur}"/>`
+      + `<path class="verloop-lijn" d="${pad("gemiddeld")}" stroke="${kleur}"/>`
+      + `<circle class="verloop-top" cx="${x(top).toFixed(1)}" cy="${y(top.piek).toFixed(1)}" r="3.5" fill="${kleur}"/>`
+      + `<text class="tick" x="${Math.min(W - 4, Math.max(4, x(top))).toFixed(1)}" y="${Math.max(10, y(top.piek) - 7).toFixed(1)}" text-anchor="${x(top) > W * 0.8 ? "end" : x(top) < W * 0.2 ? "start" : "middle"}">${watt(top.piek)}</text>`
+      + `${uren}<line class="fase-cursor" id="verloop-cursor" x1="0" x2="0" y1="${TOP}" y2="${BOTTOM}" hidden/></svg>`;
+
+    const svg = stage.querySelector("svg");
+    const pick = (event) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * W;
+      const vak = kwartieren.reduce((a, b) => (Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a));
+      const cursor = svg.querySelector("#verloop-cursor");
+      cursor.setAttribute("x1", x(vak).toFixed(1));
+      cursor.setAttribute("x2", x(vak).toFixed(1));
+      cursor.removeAttribute("hidden");
+      this.$("#app-verloop-waarde").textContent = t("{wanneer}: gemiddeld {gem}, piek {piek}", {
+        wanneer: tijd(vak.start, { hour: "2-digit", minute: "2-digit" }),
+        gem: watt(vak.gemiddeld),
+        piek: watt(vak.piek),
+      });
+    };
+    this.verloopAanwijzen_(svg, pick);
+  }
+
+  /** Over een week of langer, of zonder bewaard vermogen: de kWh per vak van de grafiek. */
+  verloopBalken_(stage, reeks, tijden, kleur, W, H, BOTTOM) {
+    const top = Math.max(0.001, ...reeks.vakken);
+    const colW = Math.min(W / Math.max(1, tijden.length), 64);
+    const inset = (W - colW * tijden.length) / 2;
+    const barW = Math.max(1.5, colW - (colW < 9 ? 1 : Math.min(8, colW * 0.22)));
+    const schaal = (BOTTOM - 8) / (top * 1.05);
+    const balken = reeks.vakken
+      .map((kwh, i) => {
+        const h = kwh * schaal;
+        if (h < 0.4) return "";
+        return `<path d="${block(inset + i * colW + (colW - barW) / 2, barW, BOTTOM - h, h, Math.min(4, barW / 2))}" fill="${kleur}"/>`;
+      })
+      .join("");
+    const every = Math.max(1, Math.ceil(tijden.length / Math.max(4, Math.floor(W / 46))));
+    const ticks = tijden
+      .map((tijdstip, i) => (i % every === 0
+        ? `<text class="tick" x="${inset + i * colW + colW / 2}" y="${H - 6}" text-anchor="middle">${bucketLabel(this.period_, new Date(tijdstip))}</text>`
+        : ""))
+      .join("");
+    stage.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${t("Verbruik per apparaat")}">`
+      + `<line class="verloop-as" x1="0" x2="${W}" y1="${BOTTOM}" y2="${BOTTOM}"/>${balken}${ticks}</svg>`;
+    const svg = stage.querySelector("svg");
+    const pick = (event) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((event.clientX - box.left) / box.width) * W;
+      const i = Math.min(tijden.length - 1, Math.max(0, Math.floor((px - inset) / colW)));
+      const kwh = reeks.vakken[i];
+      const { euro: bedrag, compleet } = vakKosten([kwh], [tijden[i]], this.appPrijs_ ?? (() => null));
+      const delen = [`${getal(kwh, kwh < 10 ? 2 : 1)} kWh`];
+      if (compleet && kwh > 0) delen.push(euro(bedrag));
+      this.$("#app-verloop-waarde").textContent = `${bucketTitle(this.period_, new Date(tijden[i]))}: ${delen.join(", ")}`;
+    };
+    this.verloopAanwijzen_(svg, pick);
+  }
+
+  /** Aanwijzen in het verloop: met de vinger slepen, of met de muis eroverheen. */
+  verloopAanwijzen_(svg, pick) {
+    if (!svg?.addEventListener) return;
+    svg.addEventListener("pointerdown", (event) => {
+      this.verloopScrub_ = true;
+      pick(event);
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (this.verloopScrub_ || event.pointerType === "mouse") pick(event);
+    });
+    for (const done of ["pointerup", "pointercancel"]) svg.addEventListener(done, () => { this.verloopScrub_ = false; });
+  }
+
   clearAppPick_() {
-    if (!this.appReeksen_ || this.$("#apparaten-card")?.hidden) return;
+    // Alleen als er een vak aangewezen stond: de lijst opnieuw tekenen midden in een tik op een
+    // regel zou die tik laten verdwijnen (v0.268.0).
+    if (!this.appReeksen_ || this.$("#apparaten-card")?.hidden || this.appPick_ === null || this.appPick_ === undefined) return;
+    this.appPick_ = null;
     this.$("#apparaten-titel").textContent = t("Wat je apparaten verbruikten");
     this.paintAppLijst_(null);
     for (const balk of this.$$("#apparaten-stage .b")) balk.classList.remove("dim");
@@ -3605,15 +3914,40 @@ DacViewHistory.css = /* css */ `
   .app-lijst { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 2px; }
   .app-lijst li {
     display: grid;
-    grid-template-columns: 12px minmax(0, 1fr) auto 3.2em;
+    grid-template-columns: 12px minmax(0, 1fr) auto auto 3.2em;
     align-items: center;
     gap: 10px;
     padding: 6px 0;
     border-top: 1px solid var(--dac-border);
     font-size: 13px;
   }
-  .app-lijst.zonder-deel li { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  .app-lijst.zonder-deel li { grid-template-columns: 12px minmax(0, 1fr) auto auto; }
   .app-lijst.zonder-deel .app-deel { display: none; }
+  .app-lijst.zonder-kosten li { grid-template-columns: 12px minmax(0, 1fr) auto 3.2em; }
+  .app-lijst.zonder-kosten .app-euro { display: none; }
+  .app-lijst.zonder-kosten.zonder-deel li { grid-template-columns: 12px minmax(0, 1fr) auto; }
+  /* Een regel is een knop voor het verloop van dat apparaat (v0.268.0). */
+  .app-lijst li.app-kies { cursor: pointer; border-radius: 6px; }
+  .app-lijst li.app-kies:hover { background: var(--dac-surface-hi); }
+  .app-lijst li.app-kies:focus-visible { outline: 2px solid var(--dac-border-hi); outline-offset: -2px; }
+  .app-lijst li.gekozen { background: var(--dac-surface-hi); }
+  .app-lijst li.gekozen .app-naam { font-weight: 600; }
+  /* Op een smal scherm (280 tot 360 px) gaat het deel eruit, anders blijft er van de naam niets over. */
+  @media (max-width: 360px) {
+    .app-lijst li, .app-lijst.zonder-deel li { grid-template-columns: 12px minmax(0, 1fr) auto auto; gap: 8px; }
+    .app-lijst.zonder-kosten li { grid-template-columns: 12px minmax(0, 1fr) auto; }
+    .app-lijst .app-deel { display: none; }
+  }
+  .app-euro { color: var(--dac-ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+  .app-verloop { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dac-border); }
+  .app-verloop[hidden] { display: none; }
+  .app-verloop-kop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; margin-bottom: 6px; }
+  .app-verloop-kop b { color: var(--dac-ink); }
+  .app-verloop-kop span { color: var(--dac-ink-2); font-variant-numeric: tabular-nums; }
+  .app-verloop-waarde { min-height: 1.4em; font-size: 12px; color: var(--dac-ink-2); font-variant-numeric: tabular-nums; }
+  .verloop-lijn { fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+  .verloop-piek { fill: none; stroke-width: 1; stroke-opacity: 0.35; stroke-linejoin: round; }
+  .verloop-as { stroke: var(--dac-border); stroke-width: 1; }
   .app-lijst li:first-child { border-top: 0; }
   .app-lijst i { width: 12px; height: 12px; border-radius: 3px; display: block; }
   .app-lijst li.rest i { border: 1px dashed var(--dac-border-hi); box-sizing: border-box; }
