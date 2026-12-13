@@ -138,6 +138,7 @@ from .planner import (
     plan_airco,
     Boiler,
     BOILER_KIJKEN,
+    BOILER_STIL_MIN,
     BOILER_VERDACHT,
     BOILER_VERGEEFS,
     DRAAIT,
@@ -823,6 +824,9 @@ BOILER_DRAAI_DEEL = 0.2
 # Hoe lang er stroom op moet staan voor "hij vraagt niets" ook werkelijk "het
 # vat is vol" betekent. Een meetstekker meldt niet elke seconde, en een
 # thermostaat die net dichtvalt mag even de tijd krijgen.
+# Over hoeveel uren "eruit per uur" van een boiler hoogstens gemiddeld wordt (v0.269.0): een week,
+# zodat het een badavond meeneemt en toch bijleert als het huis anders gaat douchen.
+BOILER_VERBRUIK_GEHEUGEN = 7 * 24.0
 BOILER_AANLOOP = timedelta(minutes=3)
 BOILER_STIL = timedelta(minutes=3)
 # Hoe vaak hij even kijkt of het vat nog warm is. Met de stroom eraf kan de
@@ -948,6 +952,9 @@ OPSTART_OPNIEUW = timedelta(minutes=1)
 BRON_WACHT_MIN = timedelta(minutes=5)
 BRON_WACHT_PAAL = ("cheap-hour", "easy-pace")
 BRON_WACHT_BOILER = ("cheapest-hour",)
+# Waarvoor de coach een boiler aanzette als hij een beurt afmaakt (v0.269.0, `_one_boiler`): om te
+# verwarmen, niet om even te kijken (`proef`).
+BOILER_AFMAKEN = ("deadline", "cheapest-hour", "zon", "leren", "afmaken")
 BRON_WACHT_PROGRAMMA = ("cheapest-start",)
 # Hoeveel uur vooruit de zon uit de eigen opwek gaat (v0.151.0): tot morgenavond.
 ZON_VOORUIT_UREN = 40
@@ -8427,15 +8434,22 @@ class ChargerCoach:
         # Hoeveel er uit het vat gegaan moet zijn sinds hij voor het laatst
         # werkelijk stroom trok. Dat is de maat waaraan "hij vraagt niets"
         # gelegd wordt; zie `BOILER_VERDACHT` in planner.py.
+        # Pas na een etmaal stilte (v0.269.0, `BOILER_STIL_MIN`): een verkeerd geleerd verbruik
+        # mag geen valse kritieke melding geven.
         zou_nodig = None
         getrokken = geleerd.get("getrokken_op")
-        if getrokken is not None and geleerd.get("verbruik_kwh_h"):
+        if getrokken is not None and geleerd.get("verbruik_kwh_h") and now - getrokken >= BOILER_STIL_MIN:
             uren = max(0.0, (now - getrokken).total_seconds() / 3600.0)
             zou_nodig = uren * float(geleerd["verbruik_kwh_h"])
 
         if vol:
+            # Of de coach deze boiler zelf schakelt. Met het schema uit, of zonder dat hij mag
+            # sturen, zet hij niets aan, en dan zegt de melding over de stekker dat ook niet.
+            stuurt = window.enabled and (
+                level == LEVEL_STEER or (level == LEVEL_PROPOSE and device_id in self._approved)
+            )
             geleerd = await self._async_boiler_vol(
-                settings, device, naam, sessie, geleerd, now, zou_nodig
+                settings, device, naam, sessie, geleerd, now, zou_nodig, stuurt
             )
             sessie = self._boiler[device_id]
 
@@ -8484,6 +8498,21 @@ class ChargerCoach:
             window, boiler,
             surplus_w=surplus,
         )
+        # Een beurt die de coach voor warmte aanzette maakt hij af zolang de boiler nog vraagt
+        # (v0.269.0), ook als de som al "genoeg" zegt: dan klopt de som niet, want een vol vat vraagt
+        # niets. Zo meet hij aan het eind "vol", en rekent hij daarna vanaf een vers vol vat. Zonder
+        # dit ging de stroom eraf zodra de klaar-tijd voorbij was, midden in de beurt, en bleef het
+        # laatste "vol" een dag oud. Met twee klaar-tijden (07:00 en 18:00) dacht hij daardoor na de
+        # douche van 07:30 dat er voor 18:00 nog genoeg in zat; gezien in `boiler-twee-tijden`.
+        if (aan and draait and not decision.charge and decision.rule == "genoeg"
+                and sessie.get("reden_aan") in BOILER_AFMAKEN):
+            decision = Decision(
+                True, 0,
+                t("De boiler vraagt nog warmte, dus hij maakt deze beurt af."),
+                plan=t("Hij gaat uit zodra de boiler zelf afslaat."),
+                rule="afmaken",
+            )
+
         # Na de opstart, op de schatting van de zon terwijl de voorspeller eraan komt: niet op prijs aanzetten
         # (v0.253.0, `_bron_wacht_tot`). Staat hij al aan, dan blijft hij aan.
         wacht = self._bron_wacht_tot(settings, now)
@@ -8537,10 +8566,16 @@ class ChargerCoach:
             # aanzetting: hij mag over meerdere goedkope blokken verdeeld
             # worden. Dus naar de opslag, waar het ook een herstart overleeft.
             if sessie["beurt_kwh"] > 0:
-                await self._async_boiler_bewaren(
-                    settings, device_id, geleerd,
-                    {"kwh_sinds_vol": float(geleerd.get("kwh_sinds_vol") or 0.0) + sessie["beurt_kwh"]},
-                )
+                nieuw_uit: dict[str, Any] = {
+                    "kwh_sinds_vol": float(geleerd.get("kwh_sinds_vol") or 0.0) + sessie["beurt_kwh"],
+                    "kwh_sinds_echt": float(geleerd.get("kwh_sinds_echt") or 0.0) + sessie["beurt_kwh"],
+                }
+                # Hij trok werkelijk stroom (v0.269.0): de stekker doet het. Tot dan telde alleen een
+                # volle beurt, en na een nacht met beurten die de coach zelf afbrak leek hij na een
+                # etmaal een stekker die niets doet.
+                if sessie["beurt_kwh"] > BOILER_MIN_KWH:
+                    nieuw_uit["getrokken_op"] = now
+                await self._async_boiler_bewaren(settings, device_id, geleerd, nieuw_uit)
                 sessie["beurt_kwh"] = 0.0
             return
         # Past het element nog onder de zekeringen, na wie er hoger staat in de
@@ -8590,6 +8625,7 @@ class ChargerCoach:
         geleerd: dict[str, Any],
         now: datetime,
         zou_nodig: float | None = None,
+        stuurt: bool = True,
     ) -> dict[str, Any]:
         """Het vat is vol: leren wat deze beurt zei, en de beurt wegschrijven.
 
@@ -8620,18 +8656,34 @@ class ChargerCoach:
             # koud naar vol, en dat is een grens uit de natuurkunde en geen
             # gemiddelde.
             nieuw["vol_kwh"] = round(max(float(geleerd.get("vol_kwh") or 0.0), erin), 3)
-            # Wat er per uur uit het vat gaat: afkoelen en douchen samen, over
-            # de tijd sinds hij voor het laatst vol was. Onder het uur zegt dat
-            # niets.
-            vorig = geleerd.get("vol_sinds")
+            # Wat er per uur uit het vat gaat: afkoelen en douchen samen, van vol tot vol. Het begin is
+            # de vorige echte volle beurt (`vol_echt`), niet `vol_sinds`: dat schuift ook op bij
+            # een stroom die erop blijft staan en een thermostaat die even niets vraagt, en dat is
+            # niet vol maar "nog niet koud genoeg". Tot v0.269.0 telde het van daar, een paar
+            # minuten voor de beurt: dan was eruit per uur ongeveer het vermogen van het element. In
+            # een klantwoning op 13-12-2026 1,66 kWh per uur, waar het vat 0,1 verloor. Onder het uur
+            # zegt het niets.
+            #
+            # Gewogen naar de uren (`verbruik_uren`, tot `BOILER_VERBRUIK_GEHEUGEN`): een bad van
+            # 4 kWh in vier uur weegt even zwaar als die vier uur, en niet als een hele beurt van
+            # zijn eigen. Zonder `verbruik_uren` is het getal nog van de oude som, en dan vervangt
+            # de eerste nieuwe meting het. Zonder `vol_echt` (een boiler van voor v0.269.0) meet de
+            # eerste echte beurt niets en begint hij daar.
+            vorig = geleerd.get("vol_echt")
             if vorig is not None:
                 uren = (now - vorig).total_seconds() / 3600.0
                 if uren >= 1.0:
-                    per_uur = erin / uren
+                    # Alles wat er sinds die volle beurt in ging, ook in beurten die de coach eerder
+                    # afbrak; een "vol" zonder beurt ertussen zet die teller niet terug.
+                    erin_echt = sessie["beurt_kwh"] + float(geleerd.get("kwh_sinds_echt") or 0.0)
                     oud_u = geleerd.get("verbruik_kwh_h")
-                    nieuw["verbruik_kwh_h"] = round(
-                        (oud_u * n + per_uur) / (n + 1) if oud_u and n else per_uur, 3
-                    )
+                    gewicht = min(BOILER_VERBRUIK_GEHEUGEN, float(geleerd.get("verbruik_uren") or 0.0))
+                    if not oud_u:
+                        gewicht = 0.0
+                    nieuw["verbruik_kwh_h"] = round((float(oud_u or 0.0) * gewicht + erin_echt) / (gewicht + uren), 3)
+                    nieuw["verbruik_uren"] = round(min(BOILER_VERBRUIK_GEHEUGEN, gewicht + uren), 2)
+            nieuw["vol_echt"] = now
+            nieuw["kwh_sinds_echt"] = 0.0
             nieuw["runs"] = min(METING_MAX_N, n + 1)
             sessie["gemeld"].discard("vergeefs")
             # Het verslag gaat naar de geschiedenis en niet naar de telefoon:
@@ -8675,15 +8727,29 @@ class ChargerCoach:
             sessie["vergeefs"] = int(sessie.get("vergeefs") or 0) + 1
             if sessie["vergeefs"] >= BOILER_VERGEEFS and "vergeefs" not in sessie["gemeld"]:
                 sessie["gemeld"].add("vergeefs")
-                await self._async_tell(
-                    t(
+                getrokken = geleerd.get("getrokken_op")
+                stil_uren = round((now - getrokken).total_seconds() / 3600.0) if getrokken is not None else None
+                if stuurt:
+                    tekst = t(
                         "De coach zet {naam} wel aan, maar er loopt geen stroom: {n} keer achter elkaar "
                         "vroeg hij niets terwijl er warm water bij moest. Kijk of de stekker en de "
                         "schakelaar doen wat ze horen te doen.",
                         naam=naam, n=sessie["vergeefs"],
-                    ),
-                    kritiek=True, plek=self._plek(device),
-                )
+                    )
+                elif stil_uren is not None:
+                    # Met het schema uit schakelt de coach niets (v0.269.0); dan zegt hij alleen wat hij ziet.
+                    tekst = t(
+                        "{naam} vraagt al {uren} uur geen stroom, terwijl de stroom erop staat. "
+                        "Kijk of de stekker doet wat hij hoort te doen.",
+                        naam=naam, uren=stil_uren,
+                    )
+                else:
+                    tekst = t(
+                        "{naam} vraagt geen stroom, terwijl de stroom erop staat. "
+                        "Kijk of de stekker doet wat hij hoort te doen.",
+                        naam=naam,
+                    )
+                await self._async_tell(tekst, kritiek=True, plek=self._plek(device))
 
         samen = await self._async_boiler_bewaren(settings, device_id, geleerd, nieuw)
         self._boiler[device_id] = {
@@ -8806,13 +8872,13 @@ class ChargerCoach:
             if not isinstance(rij, dict) or rij.get("device") != device_id:
                 continue
             uit: dict[str, Any] = {}
-            for sleutel in ("heat_w", "vol_kwh", "verbruik_kwh_h", "kwh_sinds_vol"):
+            for sleutel in ("heat_w", "vol_kwh", "verbruik_kwh_h", "verbruik_uren", "kwh_sinds_vol", "kwh_sinds_echt"):
                 try:
                     waarde = rij.get(sleutel)
                     uit[sleutel] = None if waarde is None else float(waarde)
                 except (TypeError, ValueError):
                     uit[sleutel] = None
-            for sleutel in ("vol_sinds", "getrokken_op"):
+            for sleutel in ("vol_sinds", "getrokken_op", "vol_echt"):
                 moment = _tijdstip(rij.get(sleutel))
                 uit[sleutel] = moment.replace(tzinfo=None) if moment is not None else None
             try:
@@ -8841,7 +8907,13 @@ class ChargerCoach:
             "heat_w": samen.get("heat_w"),
             "vol_kwh": samen.get("vol_kwh"),
             "verbruik_kwh_h": samen.get("verbruik_kwh_h"),
+            # Over hoeveel uren het verbruik per uur gemeten is (v0.269.0); zie `_async_boiler_vol`.
+            "verbruik_uren": samen.get("verbruik_uren"),
             "kwh_sinds_vol": round(float(samen.get("kwh_sinds_vol") or 0.0), 3),
+            # De laatste echte volle beurt en wat er sindsdien in ging (v0.269.0): het begin van
+            # "eruit per uur", los van `vol_sinds`, dat ook een "vol" zonder beurt is.
+            "vol_echt": samen["vol_echt"].isoformat() if samen.get("vol_echt") else None,
+            "kwh_sinds_echt": round(float(samen.get("kwh_sinds_echt") or 0.0), 3),
             "vol_sinds": samen["vol_sinds"].isoformat() if samen.get("vol_sinds") else None,
             "getrokken_op": samen["getrokken_op"].isoformat() if samen.get("getrokken_op") else None,
             "runs": int(samen.get("runs") or 0),
@@ -15120,18 +15192,31 @@ class ChargerCoach:
                 return None
             return max(10.0, min(100.0, waarde))
 
+        def klaar(bron: dict[str, Any]) -> tuple[time | None, tuple[time, ...]]:
+            # Bij een boiler mag een dag meer klaar-tijden hebben (v0.269.0, `also_done_by`). Staat
+            # alleen een extra tijd ingevuld, dan is de vroegste de gewone.
+            eerste = tijd(bron, "done_by")
+            if device.get("type") != "boiler":
+                return eerste, ()
+            meer = sorted({m for m in (_time(w) for w in (bron.get("also_done_by") or [])) if m is not None})
+            if eerste is None and meer:
+                eerste, meer = meer[0], meer[1:]
+            return eerste, tuple(m for m in meer if m != eerste)
+
         for entry in (settings.get("strategy") or {}).get("schedules") or []:
             if entry.get("device") != device.get("id") or not entry.get("enabled"):
                 continue
 
             if not entry.get("per_day"):
                 times = entry.get("window") or {}
+                eerste, meer = klaar(times)
                 elke_dag = DayWindow(
                     enabled=True,
                     not_before=tijd(times, "not_before"),
                     start_by=tijd(times, "start_by"),
-                    done_by=tijd(times, "done_by"),
+                    done_by=eerste,
                     target=doel(times),
+                    also_done_by=meer,
                 )
                 return dict.fromkeys(range(7), elke_dag)
 
@@ -15140,12 +15225,14 @@ class ChargerCoach:
                 weekdag = day.get("day")
                 if not isinstance(weekdag, int) or not 0 <= weekdag <= 6:
                     continue
+                eerste, meer = klaar(day)
                 uit[weekdag] = DayWindow(
                     enabled=bool(day.get("enabled")),
                     not_before=tijd(day, "not_before"),
                     start_by=tijd(day, "start_by"),
-                    done_by=tijd(day, "done_by"),
+                    done_by=eerste,
                     target=doel(day),
+                    also_done_by=meer,
                 )
             return uit
 

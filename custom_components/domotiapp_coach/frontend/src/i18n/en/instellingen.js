@@ -351,6 +351,10 @@ export const INSTELLINGEN = {
   "Uit. Snel staat aan: hij laadt op vol vermogen.": "Off. Fast is on: it charges at full power.",
   "Uit. De coach bepaalt zelf wanneer en kijkt puur naar het gunstigste moment.":
     "Off. The coach decides when, looking only at the best moment.",
+  "Uit. De coach stuurt hem niet; de thermostaat van de boiler doet het zelf.": "Off. The coach does not control it; the boiler's own thermostat does the work.",
+  "Ook klaar om": "Also ready at",
+  "Nog een klaar-tijd": "Another ready time",
+  "Om {tijden} hoort het vat warm te zijn. De coach verwarmt op de goedkoopste uren daarvoor.": "At {tijden} the tank should be hot. The coach heats it in the cheapest hours before that.",
   "Aan, maar er staat nog geen enkele tijd in.": "On, but no time has been set yet.",
   "Per dag · {dagen}": "Per day · {dagen}",
   "tot {doel}%": "up to {doel}%",

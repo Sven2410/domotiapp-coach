@@ -6090,6 +6090,33 @@ proef("per apparaat: tik op een apparaat voor zijn verloop met de piek, ook over
   assert.equal(vak["#app-verloop"].hidden, true);
 });
 
+// --- De boiler: Schema uit zegt wat het is, en meer klaar-tijden op een dag (v0.269.0) ----
+proef("boiler: Schema uit zegt dat de thermostaat het doet, en warm om 07:00 én om 18:00 (v0.269.0)", async () => {
+  const sheet = await import("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js");
+  const { planSummary, planTimes, klaarTijden, klaarVelden, meerKlaar, MEER_MAX, blankPlan } = sheet;
+  const uit = blankPlan("b");
+  assert.equal(planSummary(uit, "", "boiler"), "Uit. De coach stuurt hem niet; de thermostaat van de boiler doet het zelf.");
+  assert.match(planSummary(uit, "", "vaatwasser"), /gunstigste moment/, "andere apparaten houden hun zin");
+  assert.ok(meerKlaar({ type: "boiler" }) && !meerKlaar({ type: "laadpaal" }) && !meerKlaar({ type: "vaatwasser" }),
+    "alleen een boiler; de paal houdt één klaar om (eis 5)");
+  assert.equal(MEER_MAX, 3, "zoals also_done_by in websocket.py");
+
+  const twee = { ...blankPlan("b"), enabled: true, window: { not_before: "", start_by: "", done_by: "07:00", also_done_by: ["18:00"] } };
+  assert.deepEqual(klaarTijden(twee.window), ["07:00", "18:00"]);
+  assert.deepEqual(planTimes(twee), ["07:00", "18:00"]);
+  assert.equal(planSummary(twee, "", "boiler"), "Elke dag · klaar om 07:00, 18:00");
+  // Opslaan: de vroegste wordt de gewone, lege en dubbele vallen weg, en nooit meer dan er mogen.
+  assert.deepEqual(klaarVelden(["18:00", "", "07:00", "18:00"]), { done_by: "07:00", also_done_by: ["18:00"] });
+  assert.deepEqual(klaarVelden(["", "21:00"]), { done_by: "21:00", also_done_by: [] }, "de gewone leeg: de extra schuift op");
+  assert.deepEqual(klaarVelden(["06:00", "07:00", "12:00", "18:00", "22:00"]).also_done_by, ["07:00", "12:00", "18:00"]);
+  assert.deepEqual(klaarTijden({ done_by: "" }), []);
+
+  const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  assert.ok(bron.includes("Om {tijden} hoort het vat warm te zijn"), "de uitleg onder het schema gaat over het vat, niet over de auto");
+  const ws = readFileSync(new URL("../custom_components/domotiapp_coach/websocket.py", import.meta.url), "utf-8");
+  assert.match(ws, /vol\.Optional\("also_done_by"\): vol\.All\(\[_TIME\], vol\.Length\(max=3\)\)/);
+});
+
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------
 //
 // De eigenaar op 15-10-2026: "nee sturen niet voor growatt alleen uitlezen", en "dat ik

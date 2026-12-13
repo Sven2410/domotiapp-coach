@@ -21487,6 +21487,110 @@ finally:
         else:
             sys.modules[k] = v
 
+print("=== 301. een boiler met het schema uit: eruit per uur van vol tot vol, geen valse kritiek (v0.269.0) ===")
+# In een klantwoning, 13-12-2026: een boiler aan een smart plug met het schema uit. De thermostaat
+# verwarmde elke 3 à 4 uur zo'n 0,4 kWh, en toch kwam elke paar uur de kritieke melding "De coach zet
+# ... wel aan, maar er loopt geen stroom". Eruit per uur stond op 1,664 kWh, geleerd vanaf een "vol"
+# van een paar minuten voor de beurt.
+inst301 = instellingen(devices=[BOILER])
+inst301["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": False, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": ""}, "days": [],
+}]
+BEGIN301 = dt.datetime(2026, 12, 12, 14, 0)
+inst301["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2391.8, "vol_kwh": 5.312, "verbruik_kwh_h": 1.664,
+    "kwh_sinds_vol": 0.0, "vol_sinds": BEGIN301.isoformat(), "getrokken_op": BEGIN301.isoformat(), "runs": 5,
+}]
+hass301, store301, coach301 = bouw({**huis73, "switch.boiler": "on", "sensor.boiler_vermogen": "0"}, inst301)
+vat301 = {"inhoud": 5.3, "vraagt": False, "werkt": True}
+
+
+def thermostaat301(minuten):
+    """Een vat dat 0,1 kWh per uur verliest; de thermostaat vraagt bij 0,4 kWh eruit, op 2,4 kW."""
+    uren = minuten / 60.0
+    vat301["inhoud"] -= 0.1 * uren
+    if vat301["inhoud"] <= 5.3 - 0.4:
+        vat301["vraagt"] = True
+    aan = hass301.states.get("switch.boiler").state == "on"
+    if aan and vat301["vraagt"] and vat301["werkt"]:
+        vat301["inhoud"] += 2.4 * uren
+        if vat301["inhoud"] >= 5.3:
+            vat301["inhoud"], vat301["vraagt"] = 5.3, False
+        return 2400
+    return 0
+
+
+meld301 = []
+
+
+async def ronde301(nu, watt):
+    hass301.services.verstuurd.clear()
+    hass301.states.zet("sensor.boiler_vermogen", str(watt))
+    await hass301.afmaken()
+    await coach301._round(nu)
+    await hass301.afmaken()
+    for domein, dienst, gegevens in hass301.services.verstuurd:
+        if gegevens.get("entity_id") == "switch.boiler":
+            hass301.states.zet("switch.boiler", "on" if dienst == "turn_on" else "off")
+    meld301.extend(d[2]["message"] for d in hass301.services.verstuurd if d[0] == "notify")
+
+
+def stand301():
+    return (store301.instellingen.get("boiler_learned") or [{}])[0]
+
+
+klok301 = BEGIN301
+watt301 = 0
+while klok301 < BEGIN301 + dt.timedelta(hours=30):
+    if klok301 == BEGIN301 + dt.timedelta(hours=5):
+        vat301["inhoud"] -= 3.0  # een bad
+    if klok301 == BEGIN301 + dt.timedelta(hours=15):
+        # Een herstart halverwege: een nieuwe coach met dezelfde opslag.
+        coach301 = coachmod.ChargerCoach(hass301)
+        coach301._sleep = lambda seconds: asyncio.sleep(0)
+        coach301._restore(store301.instellingen)
+    asyncio.run(ronde301(klok301, watt301))
+    klok301 += dt.timedelta(minutes=2)
+    watt301 = thermostaat301(2)
+print(f"  na 30 uur: {stand301()}")
+controle("de stroom blijft erop: met het schema uit schakelt de coach niets uit",
+         hass301.states.get("switch.boiler").state == "on", "")
+controle("in 30 uur met een bad en een herstart geen enkele melding dat er geen stroom loopt",
+         not [m for m in meld301 if "geen stroom" in m], f"{meld301}")
+controle("eruit per uur is opnieuw geleerd, van vol tot vol: tussen 0,05 en 0,3 kWh",
+         0.05 < float(stand301().get("verbruik_kwh_h") or 0) < 0.3, f"{stand301()}")
+controle("en over hoeveel uur, voor het volgende gemiddelde",
+         float(stand301().get("verbruik_uren") or 0) > 20, f"{stand301()}")
+
+# Nu doet de stekker het niet meer: de stroom staat erop en er komt niets. Na een etmaal zegt hij het,
+# één keer, en niet dat de coach hem aanzet: dat deed hij niet.
+vat301["werkt"] = False
+eind301 = klok301 + dt.timedelta(hours=27)
+while klok301 < eind301:
+    asyncio.run(ronde301(klok301, 0))
+    klok301 += dt.timedelta(minutes=5)
+stuk301 = [m for m in meld301 if "geen stroom" in m]
+print(f"  {stuk301}")
+controle("een stekker die echt niets doet: na een etmaal één melding",
+         len(stuk301) == 1 and "vraagt al" in stuk301[0] and "uur geen stroom, terwijl de stroom erop staat" in stuk301[0],
+         f"{stuk301}")
+controle("en die zegt niet dat de coach hem aanzet", not any("De coach zet" in m for m in stuk301), f"{stuk301}")
+
+# Meer klaar-tijden lezen: bij een boiler wel, bij een laadpaal niet (eis 5).
+inst301b = {"strategy": {"schedules": [
+    {"device": "b", "enabled": True, "per_day": False,
+     "window": {"done_by": "", "also_done_by": ["18:00", "07:00", "", "x"]}},
+    {"device": "p", "enabled": True, "per_day": True,
+     "days": [{"day": 0, "enabled": True, "done_by": "07:00", "also_done_by": ["18:00"]}]},
+]}}
+dagen301 = coachmod.ChargerCoach._days(inst301b, {"id": "b", "type": "boiler"})
+controle("een boiler: de vroegste is de gewone klaar-tijd, de rest extra",
+         dagen301[2].done_by == dt.time(7, 0) and dagen301[2].also_done_by == (dt.time(18, 0),), f"{dagen301[2]}")
+paal301 = coachmod.ChargerCoach._days(inst301b, {"id": "p", "type": "laadpaal"})
+controle("een laadpaal houdt één klaar-tijd", paal301[0].also_done_by == () and paal301[0].done_by == dt.time(7, 0),
+         f"{paal301[0]}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
