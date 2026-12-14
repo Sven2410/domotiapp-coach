@@ -59,6 +59,18 @@ vast_avond = vast_zonnig.kopie(
     naam="vast-avond-erin", uitleg="vast contract, kabel om 18:30 erin, klaar om 06:00",
     begin="2026-09-07 18:25", kabel_erin="18:30", duur_uren=13,
 )
+# Een prijs vanaf een datum (v0.272.0): de energiebelasting van 2027 bij een vast contract, met de
+# prijzen van de leverancier op 14-12-2026. De bus laadt na de avondpiek, over middernacht, en de
+# coach start om 00:30 opnieuw op.
+vast_nieuwjaar = vast_avond.kopie(
+    naam="vast-nieuwjaar", uitleg="vast contract over de jaarwisseling: tot middernacht 0,24171, daarna 0,237366, herstart 00:30",
+    begin="2026-12-31 18:25", vast_prijs=0.24171, vast_vanaf=(("2027-01-01", 0.237366),),
+    gebeurtenissen=[("00:30", "herstart", None)],
+)
+vast_nieuwjaar_zonder = vast_nieuwjaar.kopie(
+    naam="vast-nieuwjaar-zonder", uitleg="dezelfde nacht zonder de prijs vanaf 1 januari: alles tegen 0,24171",
+    vast_vanaf=(),
+)
 # De herinnering om de auto aan te sluiten (v0.212.0). In een klantwoning werd de bus op 08-11-2026 vergeten.
 vast_vergeten = vast_zonnig.kopie(
     naam="vast-vergeten-aan-te-sluiten",
@@ -2589,7 +2601,7 @@ anker_ochtend_helder = anker_ochtend.kopie(
 )
 
 ALLE = [
-    vast_vergeten, vast_op_tijd_erin,
+    vast_vergeten, vast_op_tijd_erin, vast_nieuwjaar, vast_nieuwjaar_zonder,
     alfen_auto_weg, alfen_auto_weg_gast, alfen_auto_terug, alfen_auto_oprit, paal_offline, paal_offline_nacht, klaar_equalizer,
     paal_offline_herladen, paal_offline_herladen_nacht, alfen_offline_herladen,
     internet_storing, internet_storing_herstart, alfen_internet_storing,

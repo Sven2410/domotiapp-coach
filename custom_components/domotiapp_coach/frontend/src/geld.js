@@ -39,6 +39,7 @@
 import { contractAt } from "./data-source.js";
 import { ptPrijsOp } from "./tarifas.js";
 import { huisNu, vanHuis } from "./format.js";
+import { opDag } from "./vanaf.js";
 
 /**
  * De dag waarop salderen ophoudt. Gelijk aan `NETTING_ENDS` in const.py: de
@@ -282,11 +283,14 @@ export function prijsOp(contract, rate, prijzen, when, ligging = null, lengte = 
   // Portugal (v0.137.0): de tijdvakken van de ERSE, zoals `_pt_rijen` in coach.py.
   // Historie rekent op de klok van het huis; de tijdvakken willen het echte moment (v0.138.2).
   if (contract?.country === "PT" && !c.period) return ptPrijsOp(contract.pt, vanHuis(new Date(when)), lengte);
-  const koop = c.period?.all_in_price > 0 ? c.buy : (prijzen?.get(t) ?? rate?.buy ?? null);
+  // Een vast contract: de prijs vanaf een datum die die dag gold (v0.272.0, `contractAt`).
+  const vast = contract?.type !== "dynamic" && !c.period ? c.buy : null;
+  const koop = c.period?.all_in_price > 0 ? c.buy : (prijzen?.get(t) ?? vast ?? rate?.buy ?? null);
   if (koop === null || koop === undefined) return { koop: null, terug: null };
   const metSalderen = salderen(contract, when);
   if (contract?.type === "dynamic" && !(c.period?.all_in_price > 0)) {
-    const d = contract.dynamic ?? {};
+    // De belasting en de opslag van die dag (v0.272.0).
+    const d = opDag(contract.dynamic ?? {}, "dynamic", when) ?? {};
     if (!terugleverBekend(contract, when)) return { koop, terug: c.feedIn ?? rate?.feedIn ?? null };
     const markt = koop / (1 + (Number(d.vat_percent) || 0) / 100) - (Number(d.energy_tax) || 0) - (Number(d.supplier_markup) || 0);
     // Zon op en onder rekent met het echte moment (v0.138.2).

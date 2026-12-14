@@ -7980,6 +7980,83 @@ proef("Coach Assist bezig: de puntjes komen en gaan (v0.243.0)", () => {
   assert.equal(bezigNu({ bezig: { tot: "geen tijd" } }, nu), false, "een tijd die niet te lezen is telt niet");
 });
 
+proef("een prijs vanaf een datum: de tweeling, Historie, de catalogus en Contract (v0.272.0)", async () => {
+  const vanaf = await import("../custom_components/domotiapp_coach/frontend/src/vanaf.js");
+  const ds = await import("../custom_components/domotiapp_coach/frontend/src/data-source.js");
+  const cat = await import("../custom_components/domotiapp_coach/frontend/src/leveranciers.js");
+  // Dezelfde gevallen als test_prijsopbouw.py.
+  const vast = { all_in_price: 0.24171, feed_in_tariff: 0.07, prices_from: [{ from: "2027-01-01", all_in_price: 0.237366 }] };
+  assert.equal(vanaf.opDag(vast, "fixed", new Date(2026, 11, 31, 23, 59)).all_in_price, 0.24171);
+  assert.equal(vanaf.opDag(vast, "fixed", new Date(2027, 0, 1, 0, 0)).all_in_price, 0.237366);
+  assert.equal(vanaf.opDag(vast, "fixed", "2027-01-01").prices_from, undefined, "zonder regels in het antwoord");
+  assert.deepEqual(vanaf.opDag({ all_in_price: 0.3 }, "fixed", "2027-01-01"), { all_in_price: 0.3 }, "zonder regels zoals het was");
+  const dyn = { energy_tax: 0.09161, supplier_markup: 0.015, vat_percent: 21, prices_from: [
+    { from: "2027-07-01", supplier_markup: 0.02, energy_tax: null }, { from: "2027-01-01", energy_tax: 0.08802, supplier_markup: null }] };
+  assert.deepEqual(vanaf.opDag(dyn, "dynamic", "2027-03-01"), { energy_tax: 0.08802, supplier_markup: 0.015, vat_percent: 21 });
+  assert.deepEqual(vanaf.opDag(dyn, "dynamic", "2027-07-01"), { energy_tax: 0.08802, supplier_markup: 0.02, vat_percent: 21 });
+  // De reserve met Nord Pool, zoals `_all_in`.
+  assert.ok(Math.abs(ds.allInFrom(0.10, dyn, new Date(2026, 11, 31, 23, 45)) - 0.2499981) < 1e-9);
+  assert.ok(Math.abs(ds.allInFrom(0.10, dyn, new Date(2027, 0, 1, 0, 0)) - 0.2456542) < 1e-9);
+  assert.ok(Math.abs(ds.allInFrom(0.10, dyn) - 0.2499981) < 1e-9, "zonder moment de velden zelf");
+  const reserve = ds.allInPrijzen(new Map([[new Date(2026, 11, 31, 23).getTime(), 0.10], [new Date(2027, 0, 1, 0).getTime(), 0.10]]),
+    null, { type: "dynamic", dynamic: { ...dyn, source: "market" } });
+  assert.deepEqual([...reserve.values()].map((p) => Math.round(p * 1e7) / 1e7), [0.2499981, 0.2456542], "de prijzen voor Historie per uur");
+  // Historie: een week over de jaarwisseling, stroom en gas.
+  const contract = { type: "fixed", netting: false, fixed: vast,
+    gas: { type: "fixed", price: 1.540645, periods: [], prices_from: [{ from: "2027-01-01", price: 1.559545 }] } };
+  assert.equal(ds.contractAt(contract, new Date(2026, 11, 31, 23)).buy, 0.24171);
+  assert.equal(ds.contractAt(contract, new Date(2027, 0, 1, 0)).buy, 0.237366);
+  assert.equal(ds.contractAt(contract, new Date(2026, 11, 31, 23)).gas, 1.540645);
+  assert.equal(ds.contractAt(contract, new Date(2027, 0, 1, 0)).gas, 1.559545);
+  const nu = { buy: 0.24171, feedIn: 0.07 };
+  assert.equal(geld.prijsOp(contract, nu, new Map(), new Date(2026, 11, 31, 23)).koop, 0.24171);
+  assert.equal(geld.prijsOp(contract, nu, new Map(), new Date(2027, 0, 1, 0)).koop, 0.237366, "In geld volgt de dag, niet het tarief van nu");
+  // Een eerder contract gaat nog steeds voor.
+  const eerder = { ...contract, periods: [{ from: "2027-01-01", to: "2027-01-31", all_in_price: 0.3 }] };
+  assert.equal(geld.prijsOp(eerder, nu, new Map(), new Date(2027, 0, 5)).koop, 0.3);
+  // De catalogus: de energiebelasting van volgend jaar als regel vanaf 1 januari, en niet als die er niet is.
+  const v26 = cat.voorstel("easyenergy", "dynamic", "stroom", 2026);
+  assert.deepEqual(v26.velden.prices_from, [{ from: "2027-01-01", energy_tax: 0.08802, supplier_markup: null }]);
+  assert.equal(cat.voorstel("easyenergy", "dynamic", "stroom", 2027).velden.prices_from, undefined);
+  // Contract: het blok bij vast, dynamisch en gas, en de regels op datum.
+  const Contract = geregistreerd.get("dac-view-contract");
+  const html = Contract.prototype.render.call(Object.create(Contract.prototype));
+  for (const prefix of ["fx", "dyn", "gas"]) {
+    assert.ok(html.includes(`id="${prefix}-vanaf-blok"`) && html.includes(`data-vanaf-erbij="${prefix}"`), prefix);
+  }
+  assert.ok(html.includes('id="gas-vanaf-rij" data-installateur'), "alleen voor de installateur, net als de prijs");
+  const el = Object.create(Contract.prototype);
+  el.draft_ = { contract: { type: "dynamic", fixed: {}, dynamic: { energy_tax: 0.09161, prices_from: [
+    { from: "2027-07-01", energy_tax: null, supplier_markup: 0.02 }, { from: "2027-01-01", energy_tax: 0.08802, supplier_markup: null }] },
+    gas: { type: "fixed", price: 1.54, periods: [] }, periods: [] } };
+  const host = { innerHTML: "", querySelectorAll: () => [] };
+  el.$ = () => host;
+  el.paintVanaf_("dyn");
+  assert.deepEqual(el.draft_.contract.dynamic.prices_from.map((r) => r.from), ["2027-01-01", "2027-07-01"], "op datum");
+  assert.ok(host.innerHTML.indexOf('value="2027-01-01"') < host.innerHTML.indexOf('value="2027-07-01"'));
+  assert.ok(host.innerHTML.includes('data-vanaf="dyn:0:energy_tax" value="0.08802"') && host.innerHTML.includes('data-vanaf="dyn:0:supplier_markup" value=""'),
+    "een leeg veld blijft leeg");
+  el.paintVanaf_("gas");
+  assert.deepEqual(el.draft_.contract.gas.prices_from, [], "gas krijgt een lege lijst");
+  // Een nieuw contract: het oude bij de eerdere met de prijs die gisteren gold; de energiebelasting
+  // van later blijft, de opslag van de vorige leverancier niet.
+  const nieuw = Object.create(Contract.prototype);
+  const jaar = new Date().getFullYear();
+  nieuw.draft_ = { contract: { type: "fixed", supplier: "x", start: "2025-01-01", periods: [],
+    fixed: { all_in_price: 0.3, prices_from: [{ from: "2020-01-01", all_in_price: 0.25 }, { from: `${jaar + 1}-01-01`, all_in_price: 0.2 }] },
+    dynamic: { energy_tax: 0.09, supplier_markup: 0.02, prices_from: [{ from: `${jaar + 1}-01-01`, energy_tax: 0.08, supplier_markup: 0.03 }] },
+    gas: { type: "fixed", price: 1.5, periods: [], prices_from: [{ from: "2020-01-01", price: 1.4 }] } } };
+  nieuw.paint_ = () => {}; nieuw.afterChange_ = () => {}; nieuw.vraagControle_ = () => {};
+  nieuw.nieuwContract_("stroom");
+  const c = nieuw.draft_.contract;
+  assert.equal(c.periods[0].all_in_price, 0.25, "de prijs die gisteren gold");
+  assert.deepEqual(c.fixed.prices_from, []);
+  assert.deepEqual(c.dynamic.prices_from, [{ from: `${jaar + 1}-01-01`, energy_tax: 0.08, supplier_markup: null }]);
+  nieuw.nieuwContract_("gas");
+  assert.equal(c.gas.periods[0].price, 1.4);
+  assert.deepEqual(c.gas.prices_from, []);
+});
+
 for (const [naam, fn] of proeven) {
   try {
     await fn();

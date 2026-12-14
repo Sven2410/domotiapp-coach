@@ -383,4 +383,15 @@ export const CONTRACT = {
   "Leverancier en looptijd": "Supplier and term",
   "Inclusief energiebelasting, opslag en btw.": "Including energy tax, supplier markup and VAT.",
   "Inclusief belasting.": "Including tax.",
+  // Een prijs vanaf een datum (v0.272.0).
+  "Prijs vanaf een datum": "Price from a date",
+  "Datum toevoegen": "Add a date",
+  "All-in (€ per kWh)": "All-in (€ per kWh)",
+  "All-in (€ per m³)": "All-in (€ per m³)",
+  "Verandert je prijs op een datum binnen je contract, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in. Vanaf die dag rekent de coach ermee, ook in Historie.":
+    "Does your price change on a date within your contract, like the energy tax on 1 January? Enter the date and the new all-in price. From that day the coach uses it, in History too.",
+  "Verandert de energiebelasting of de opslag op een datum, zoals op 1 januari? Vul de datum en de nieuwe bedragen in, zonder btw. Leeg houdt het bedrag van ervoor.":
+    "Does the energy tax or the supplier markup change on a date, like on 1 January? Enter the date and the new amounts, excluding VAT. Empty keeps the amount from before.",
+  "Verandert je gasprijs op een datum, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in.":
+    "Does your gas price change on a date, like the energy tax on 1 January? Enter the date and the new all-in price.",
 };

@@ -555,7 +555,9 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
         # een sensor met de all-in gasprijs. Nul of leeg is onbekend, en dan
         # staat er geen bedrag.
         "gas": {"type": CONTRACT_FIXED, "supplier": "", "price": 0.0, "entity": "", "start": "", "end": "",
-                "reminder_days": 30, "periods": []},
+                "reminder_days": 30, "periods": [],
+                # Een prijs vanaf een datum (v0.272.0), zoals bij `fixed`.
+                "prices_from": []},
         # Water: een prijs per m³, all-in, en eerdere contracten.
         "water": {"supplier": "", "price": 0.0, "periods": []},
         "fixed": {
@@ -577,6 +579,14 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
             # afrekenperiode. Een leverancier die vanaf 1-1-2027 per kWh rekent kan
             # de schalen dan laten stoppen, of doorlopen tot de jaarafrekening.
             "feed_in_scales_until": "",
+            # Een prijs vanaf een datum binnen dit contract (v0.272.0): de
+            # energiebelasting verandert elk jaar op 1 januari, en de leverancier
+            # rekent die door, ook bij een vaste leveringsprijs. Elke regel is
+            # {"from": "2027-01-01", "all_in_price": 0.237366}; de laatste met een
+            # datum tot en met vandaag geldt, anders `all_in_price`. Voor de
+            # sturing, de vooruitblik, Historie en het rapport. Zie
+            # `prijsopbouw.op_dag`.
+            "prices_from": [],
         },
         "dynamic": {
             "source": DYNAMIC_ALL_IN,
@@ -631,6 +641,11 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
             # dan `feed_in_fixed` min de terugleverkosten waard.
             "feed_in_mode": FEED_IN_MARKET,
             "feed_in_fixed": 0.0,
+            # De energiebelasting en de opslag vanaf een datum (v0.272.0), zoals bij
+            # `fixed`: {"from": "2027-01-01", "energy_tax": 0.08802}; een leeg veld
+            # houdt de waarde van ervoor. Voor de reserve met Nord Pool
+            # (`_all_in`), de prijslijst, de opbouw en de controle.
+            "prices_from": [],
         },
     },
     # Wie welke melding krijgt, en de zekeringmelding zelf. De eigenaar op 06-09-2026:

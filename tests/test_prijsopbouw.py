@@ -277,6 +277,72 @@ controle("teruglevering: niet verkocht is nul, vast is de prijs, OMIE maal de fa
          and ta.terug({"excedente": {"modo": "omie", "fator": 75}}, 0.08) == 0.06
          and ta.terug({"excedente": {"modo": "omie", "fator": 75}}) is None)
 
+print("een prijs vanaf een datum (v0.272.0)")
+# Een vast contract en een dynamisch contract over de jaarwisseling, met de energiebelasting
+# van 2027 (de leverancier van een vast contract op 14-12-2026; de Fiscale sleuteltabel 2027).
+VAST = {"all_in_price": 0.24171, "feed_in_tariff": 0.07,
+        "prices_from": [{"from": "2027-01-01", "all_in_price": 0.237366}]}
+controle("vast: op 31-12 de oude prijs, op 1-1 de nieuwe",
+         po.op_dag(VAST, "fixed", dt.date(2026, 12, 31))["all_in_price"] == 0.24171
+         and po.op_dag(VAST, "fixed", dt.date(2027, 1, 1))["all_in_price"] == 0.237366
+         and po.op_dag(VAST, "fixed", "2027-06-30")["all_in_price"] == 0.237366)
+controle("een tijdstip telt als zijn dag: 31-12 23:59 oud, 1-1 00:00 nieuw",
+         po.op_dag(VAST, "fixed", dt.datetime(2026, 12, 31, 23, 59))["all_in_price"] == 0.24171
+         and po.op_dag(VAST, "fixed", dt.datetime(2027, 1, 1, 0, 0))["all_in_price"] == 0.237366)
+controle("het antwoord heeft geen regels meer, en de rest blijft",
+         "prices_from" not in po.op_dag(VAST, "fixed", "2027-01-01")
+         and po.op_dag(VAST, "fixed", "2027-01-01")["feed_in_tariff"] == 0.07
+         and VAST["all_in_price"] == 0.24171 and len(VAST["prices_from"]) == 1)
+controle("zonder regels precies zoals het was",
+         po.op_dag({"all_in_price": 0.3}, "fixed", "2027-01-01") == {"all_in_price": 0.3}
+         and po.op_dag({"all_in_price": 0.3, "prices_from": []}, "fixed", "2027-01-01") == {"all_in_price": 0.3, "prices_from": []})
+DYN = {"energy_tax": 0.09161, "supplier_markup": 0.015, "vat_percent": 21,
+       "prices_from": [{"from": "2027-07-01", "supplier_markup": 0.02, "energy_tax": None},
+                       {"from": "2027-01-01", "energy_tax": 0.08802, "supplier_markup": None}]}
+controle("dynamisch: op volgorde van datum, en een leeg veld houdt de waarde van ervoor",
+         po.op_dag(DYN, "dynamic", "2027-03-01") == {"energy_tax": 0.08802, "supplier_markup": 0.015, "vat_percent": 21}
+         and po.op_dag(DYN, "dynamic", "2027-07-01") == {"energy_tax": 0.08802, "supplier_markup": 0.02, "vat_percent": 21})
+controle("een regel zet alleen zijn eigen velden",
+         po.op_dag({"price": 1.54, "prices_from": [{"from": "2027-01-01", "price": 1.559545, "all_in_price": 9}]},
+                   "gas", "2027-01-01") == {"price": 1.559545})
+# De som van de werkbon: Nord Pool 0,10 met de reserve.
+voor = po.inkoop(0.10, po.op_dag(DYN, "dynamic", dt.datetime(2026, 12, 31, 23, 45)))["totaal"]
+na = po.inkoop(0.10, po.op_dag(DYN, "dynamic", dt.datetime(2027, 1, 1, 0, 0)))["totaal"]
+print(f"  markt 0,10: {voor:.6f} op 31-12 23:45, {na:.6f} op 1-1 00:00")
+controle("(0,10 + 0,09161 + 0,015) x 1,21 en (0,10 + 0,08802 + 0,015) x 1,21",
+         abs(voor - 0.2499981) < 1e-9 and abs(na - 0.2456542) < 1e-9, f"{voor} {na}")
+CONTRACT = {"type": "fixed", "fixed": VAST, "dynamic": DYN,
+            "gas": {"price": 1.540645, "periods": [], "prices_from": [{"from": "2027-01-01", "price": 1.559545}]}}
+op = po.contract_op(CONTRACT, "2027-01-01")
+controle("het hele contract: vast, gas en dynamisch, en nog eens doorgeven verandert niets",
+         op["fixed"]["all_in_price"] == 0.237366 and op["gas"]["price"] == 1.559545
+         and op["dynamic"]["energy_tax"] == 0.08802 and po.contract_op(op, "2026-01-01") == op
+         and CONTRACT["gas"]["price"] == 1.540645)
+# De controle over middernacht: een all-in sensor die de nieuwe belasting al heeft.
+def oud(h):
+    return dt.datetime(2026, 12, 31, h)
+NIEUWJAAR = dt.datetime(2027, 1, 1, 0)
+# Op vijf decimalen, zoals Nord Pool en een leverancier ze geven.
+MARKT_NJ = {oud(22): (oud(23), 0.10234), oud(23): (NIEUWJAAR, 0.09871),
+            NIEUWJAAR: (NIEUWJAAR + dt.timedelta(hours=1), 0.09512)}
+ALL_IN_NJ = {s: (e, round(po.inkoop(m, po.op_dag(DYN, "dynamic", s))["totaal"], 5)) for s, (e, m) in MARKT_NJ.items()}
+zonder = {k: v for k, v in DYN.items() if k != "prices_from"}
+controle("de controle legt elk blok naast de belasting van zijn dag",
+         po.controleer(ALL_IN_NJ, MARKT_NJ, DYN, NIEUWJAAR)["status"] == "correct"
+         and po.controleer(ALL_IN_NJ, MARKT_NJ, zonder, NIEUWJAAR)["status"] == "afwijking",
+         f"{po.controleer(ALL_IN_NJ, MARKT_NJ, DYN, NIEUWJAAR)}")
+# "Ja, dit klopt": een lege lijst verandert niets aan een bevestiging van voor deze uitgave,
+# een regel wel.
+kaal = {"type": "fixed", "fixed": {"all_in_price": 0.24171}, "dynamic": {"energy_tax": 0.09161},
+        "gas": {"price": 1.54, "periods": []}}
+leeg = {"type": "fixed", "fixed": {"all_in_price": 0.24171, "prices_from": []},
+        "dynamic": {"energy_tax": 0.09161, "prices_from": []}, "gas": {"price": 1.54, "periods": [], "prices_from": []}}
+controle("lege regels houden de bevestiging, een regel vraagt opnieuw",
+         po.vingerafdruk(kaal) == po.vingerafdruk(leeg)
+         and po.vingerafdruk(leeg) != po.vingerafdruk({**leeg, "fixed": VAST})
+         and po.vingerafdruk(leeg) != po.vingerafdruk({**leeg, "gas": CONTRACT["gas"]})
+         and po.vingerafdruk(leeg) != po.vingerafdruk({**leeg, "dynamic": {"energy_tax": 0.09161, "prices_from": DYN["prices_from"]}}))
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

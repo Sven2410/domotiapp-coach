@@ -152,7 +152,9 @@ is, ook zonder reserve.
 `prijsopbouw.py` tegenover geld.js: `zon_op_onder` en `zonOpOnder`, `overdag` en `overdag`,
 `bonus` en `bonusOp`, `markt_terug` en `marktTerug`, `terug` en `terugOp`. Proeven:
 test_prijsopbouw.py, proef 166 tot 168 in test_coach.py, en "geld.js rekent teruglevering en
-de bonus zoals prijsopbouw.py" in test_rapport.mjs.
+de bonus zoals prijsopbouw.py" in test_rapport.mjs. En sinds v0.272.0 een prijs vanaf een datum:
+`op_dag` en `contract_op` tegenover `opDag` en `contractOp` in vanaf.js, met dezelfde gevallen in
+test_prijsopbouw.py en "een prijs vanaf een datum" in test_rapport.mjs.
 
 ## Teruglevering apart: marktprijs of vast bedrag (v0.132.0)
 
@@ -477,3 +479,68 @@ vooruitblik en de prijsgrafiek een uur ten opzichte van "nu". De prijs op de teg
 rekent `ptPrijsOp` in de tijd van Lissabon.
 
 Proef 180 in test_coach.py en "Portugal op het overzicht en op Contract" in test_rapport.mjs.
+
+## Een prijs vanaf een datum: de energiebelasting op 1 januari (v0.272.0)
+
+De energiebelasting verandert elk jaar op 1 januari, en een leverancier rekent die door, ook bij een vaste
+leveringsprijs. Bij een vast contract gaf de leverancier op 14-12-2026
+(incl. btw):
+
+| | tot 01-01-2027 | vanaf 01-01-2027 |
+|---|---|---|
+| stroom all-in | 0,241710 | 0,237366 |
+| gas totaal | 1,540645 | 1,559545 |
+
+En bij een dynamisch contract zakt de energiebelasting op stroom (zonder btw) van 0,09161 naar 0,08802 (de
+Fiscale sleuteltabel 2027, `BELASTING` in leveranciers.js). De coach kon alleen de teruglevering na 1 januari
+2027 apart bewaren (v0.134.0); de inkoopprijs, de gasprijs en de velden van de reserve met Nord Pool moesten op
+oudejaarsavond met de hand om. Zonder dat rekende de coach vanaf 1 januari stroom 0,43 cent per kWh te duur, gas
+1,89 cent per m³ te goedkoop, en de reserve met de belasting van een jaar eerder; en de controle bij Contract zag
+een verschil dat geen fout van de leverancier was.
+
+**De vorm.** Elk deel van het contract heeft een lijst `prices_from`, met regels `{"from": "JJJJ-MM-DD", veld:
+waarde}`:
+
+| deel | velden |
+|---|---|
+| `fixed` | `all_in_price` |
+| `gas` | `price` |
+| `dynamic` | `energy_tax`, `supplier_markup` (zonder btw) |
+
+De regels met een datum tot en met die dag gelden op volgorde van datum; een ingevuld veld neemt het over, een leeg
+veld houdt de waarde van ervoor. Zonder regels is alles zoals het was. `op_dag` en `contract_op` in prijsopbouw.py
+doen het, `opDag` en `contractOp` in vanaf.js zijn de tweeling voor het paneel (Wat gelijk moet blijven). De dag
+is die van het huis: om middernacht in de tijd van Home Assistant (`_dag_van` in coach.py). Een herstart op
+1 januari kiest de goede prijs vanzelf, want er is niets te onthouden: de prijs volgt uit het contract en de dag.
+
+**Waar het geldt.**
+
+- De sturing: `_tariff` met de dag van nu, `_all_in` met het moment van de prijs (de reserve,
+  `_async_reserveverloop`, en de prijslijst `_prices` per blok, die over middernacht loopt), en de terugleverprijs
+  met de opslag van die dag (`prijsopbouw.terug`).
+- De controle en de opbouw bij Contract: `controleer` legt elk blok naast de belasting van zijn eigen dag, en de
+  opbouw van nu toont die van vandaag.
+- Terugkijken: `_vast_op` (opnieuw uitrekenen), de prijs per moment van een verslag (`_async_prijs_functie`, met
+  `_tarief_dag` bij een vast contract: alleen de inkoopprijs volgt de dag, salderen en de schaal blijven zoals de
+  coach ze nu ziet), en het herrekenen van het kasboek van de batterij.
+- Historie en het rapport: `contractAt` (stroom en gas van die dag), `prijsOp` (een vast contract neemt de prijs van
+  de dag in plaats van het tarief van nu), `allInFrom` en `allInPrijzen` per uur, en `prijsBij` in het bestand voor
+  Excel. Een eerder contract (`periods`) gaat nog steeds voor.
+
+Een vast contract plant met de prijs van nu over de hele nacht: het is één prijs per plan, en een verschil van een
+halve cent over middernacht verandert geen keuze tussen zon en net. In het virtuele huis (`vast-nieuwjaar`, een
+bus die over middernacht laadt met een herstart om 00:30) rekent de coach om 23:59 met 0,24171 en om 00:00 met
+0,237366; de nacht kost € 3,67 tegen € 3,71 zonder de regel, en dat verschil is de 8,0 kWh na middernacht maal
+0,4344 cent.
+
+**In het paneel.** Bij Contract staat onder de all-in prijs (vast), onder de belasting en opslag (dynamisch) en onder
+de gasprijs een blok "Prijs vanaf een datum": per regel de datum en de bedragen, op datum gesorteerd, en "Datum
+toevoegen" met de eerstvolgende 1 januari. Alleen voor de installateur, zoals de prijs zelf. De catalogus stelt bij
+een dynamisch contract de energiebelasting van volgend jaar voor als die al bekend is (`voorstel`); een regel die er
+al stond blijft. "Ik heb een nieuw contract afgesloten" zet het oude contract bij de eerdere met de prijs die
+gisteren gold; de regels van vast en gas vervallen, die van de energiebelasting blijven (dat is wettelijk), die van
+de opslag niet.
+
+**Bevestigen.** Een lege lijst verandert niets aan "Ja, dit klopt", ook niet voor een bevestiging van voor deze
+uitgave (`LATER`, `LATER_VAST`, en bij gas een lege lijst die niet meetelt). Een regel erbij vraagt opnieuw om te
+kijken. Na 1 januari verandert er niets aan wat er opgeslagen is, dus de bevestiging blijft staan.

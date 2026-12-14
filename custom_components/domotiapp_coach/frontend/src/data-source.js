@@ -19,6 +19,7 @@
 import { apparaatFase, brandFields, canAlwaysOn, carsFor, groepFase, programOf, valueLabel } from "./devices.js";
 import { countdown, duration, huisNu, huisTijd, toKwh, toWatts } from "./format.js";
 import { ptPrijsOp } from "./tarifas.js";
+import { contractOp, opDag } from "./vanaf.js";
 import { locale, nt, t } from "./i18n.js";
 
 /** Een woord uit een tabel van devices.js, in de taal van nu (v0.139.0). */
@@ -104,7 +105,9 @@ function readPrice(feed, entityId) {
  *
  * Both figures are entered without VAT, the way they are quoted on a contract.
  */
-export function allInFrom(market, dynamic) {
+export function allInFrom(market, dynamic, when = null) {
+  // De belasting en de opslag van die dag (v0.272.0, `opDag`), zoals `_all_in` in coach.py.
+  if (when !== null && when !== undefined) dynamic = opDag(dynamic, "dynamic", when);
   const tax = Number(dynamic?.energy_tax) || 0;
   const markup = Number(dynamic?.supplier_markup) || 0;
   const vat = Number(dynamic?.vat_percent) || 0;
@@ -131,7 +134,8 @@ export function priceNow(feed, contract) {
   }
 
   if (contract.type !== "dynamic") {
-    const value = Number(contract.fixed?.all_in_price);
+    // De prijs vanaf een datum die vandaag geldt (v0.272.0).
+    const value = Number(opDag(contract.fixed, "fixed", huisNu())?.all_in_price);
     return Number.isFinite(value) ? value : null;
   }
 
@@ -143,7 +147,7 @@ export function priceNow(feed, contract) {
   if (dynamic.source === "all_in") return readPrice(feed, dynamic.all_in_entity) ?? vanCoach;
 
   const market = readPrice(feed, dynamic.market_entity);
-  return market === null ? vanCoach : allInFrom(market, dynamic);
+  return market === null ? vanCoach : allInFrom(market, dynamic, huisNu());
 }
 
 /**
@@ -276,13 +280,13 @@ export function allInPrijzen(eigen, reserve, contract) {
   const d = contract?.dynamic ?? {};
   const uit = new Map();
   for (const [tijd, prijs] of eigen ?? new Map()) {
-    uit.set(tijd, d.source === "market" ? allInFrom(prijs, d) : prijs);
+    uit.set(tijd, d.source === "market" ? allInFrom(prijs, d, new Date(tijd)) : prijs);
   }
   // Een reservesensor kan all-in zijn; de kale marktprijs die sinds v0.129.0
   // vanzelf de reserve is (`reserveEntity_` in views/history.js) niet.
   const reserveAllIn = Boolean(d.fallback_entity) && d.fallback_source === "all_in";
   for (const [tijd, prijs] of reserve ?? new Map()) {
-    if (!uit.has(tijd)) uit.set(tijd, reserveAllIn ? prijs : allInFrom(prijs, d));
+    if (!uit.has(tijd)) uit.set(tijd, reserveAllIn ? prijs : allInFrom(prijs, d, new Date(tijd)));
   }
   return uit;
 }
@@ -420,7 +424,7 @@ export function priceForecast(feed, contract) {
     const end =
       row.end ?? (next ? next.start : new Date(row.start.getTime() + length));
     const value = row.value * scale;
-    return { start: row.start, end, price: allIn ? value : allInFrom(value, dynamic) };
+    return { start: row.start, end, price: allIn ? value : allInFrom(value, dynamic, row.start) };
   });
 }
 
@@ -493,13 +497,15 @@ export function contractAt(contract, when) {
   const gasPeriode = binnen(contract?.gas?.periods);
   const waterPeriode = binnen(contract?.water?.periods);
   const fixed = contract?.type !== "dynamic";
-  const huidig = Number(contract?.fixed?.all_in_price);
+  // De prijs vanaf een datum die die dag gold (v0.272.0, `contractOp`).
+  const opDie = lokaal === null ? contract : contractOp(contract, lokaal);
+  const huidig = Number(opDie?.fixed?.all_in_price);
   const huidigTerug = fixed
     ? (Number(contract?.fixed?.feed_in_tariff) || 0) - (Number(contract?.fixed?.feed_in_costs) || 0)
     : null;
   // Dynamisch gas heeft geen vaste prijs: die komt uit de sensor (`gasPrijzen` in balans).
   const gasVast = (contract?.gas?.type ?? "fixed") !== "dynamic";
-  const huidigGas = gasVast && Number(contract?.gas?.price) > 0 ? Number(contract.gas.price) : null;
+  const huidigGas = gasVast && Number(opDie?.gas?.price) > 0 ? Number(opDie.gas.price) : null;
   const huidigWater = Number(contract?.water?.price) > 0 ? Number(contract.water.price) : null;
   const getal = (v) => (Number(v) > 0 ? Number(v) : null);
   return {
@@ -537,7 +543,8 @@ export function tariff(feed, contract) {
   const fixed = contract?.type !== "dynamic";
 
   if (fixed) {
-    const value = Number(contract?.fixed?.all_in_price);
+    // De prijs vanaf een datum die vandaag geldt (v0.272.0).
+    const value = Number(opDag(contract?.fixed, "fixed", huisNu())?.all_in_price);
     return {
       buy: Number.isFinite(value) ? value : null,
       feedIn:
