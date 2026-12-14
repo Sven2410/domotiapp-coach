@@ -2402,3 +2402,39 @@ melding: "... bestaat niet meer in Home Assistant. Kies een andere, of haal hem 
 opnieuw (`_sensor_weg`, in de opslag), in het log als info. Komt hij terug: "doet het weer"; verdwijnt hij weer, dan
 weer één melding. Wat nog in het register staat (de integratie niet geladen) blijft "hapert". Een YAML-sensor zonder
 unique_id staat in de toestanden en valt er niet onder. Het paneel zet onder het veld al "bestaat niet" in rood. Proef 299.
+
+## Meer klaar-tijden op een dag: 07:00 én 19:00 (v0.270.0)
+
+Een bewoner van een klantwoning op 13-12-2026, bij de twee klaar-tijden voor de boiler: "Zou eventueel bij een auto
+ook kunnen. Moet op maandag om 7u vol zijn, moet op dinsdag om 7u én 19u vol zijn (want ik moet dinsdags trainen)."
+Tot nu toe kende de paal per dag één klaar-tijd. Kwam de auto dinsdag om 17:00 thuis, dan plande de coach naar
+woensdag 07:00, en was hij om 19:00 misschien niet vol genoeg.
+
+**Hetzelfde als bij de boiler** (v0.269.0, docs/boiler.md): met "Nog een klaar-tijd" komen er tot drie bij, voor elke
+dag of per dag (`also_done_by`). Welke typen het mogen staat in `MEER_KLAAR_TYPES` (planner.py) en dezelfde lijst in
+schedule-sheet.js; test_rapport.mjs legt ze naast elkaar. Het blijft alleen "klaar om" (eis 5). `resolve_window` neemt
+de eerstvolgende die nog moet komen, en alles wat bij een klaar-tijd hoort geldt per tijd: het plan eindigt een uur
+ervoor (eis 2), de klaar-tijdregel, de avondpiek met de klaar-tijdregel erdoorheen (eis 4), en "laden tot" van die
+dag, voor elke tijd van die dag.
+
+**De herinnering om de auto aan te sluiten gaat per klaar-tijd.** `_volgende_klaar` geeft de vorige klaar-tijd mee,
+en `herinnering_moment` neemt de gekozen tijd (21:00) alleen als die na de vorige ligt. Anders hoort die tijd bij de
+vorige: maandag 21:00 gaat over dinsdag 07:00, niet over 19:00. Voor 19:00 komt hij dan alleen als de coach het anders
+niet meer haalt, een half uur voor het laatste moment. Ligt ook dat vóór 07:00, of is er geen accustand, dan geen
+herinnering voor 19:00: anders kwam hij meteen nadat de auto om 07:10 wegreed.
+
+**Wie de extra tijden niet kent, laat ze staan.** De klaar-tijd op de laadpaalkaart (time.py) schrijft alleen
+`done_by`; `schema_bijwerken` (storage.py) houdt de extra tijden dan aan, per venster en per dag. Wie ze kent stuurt
+ze altijd mee, ook leeg. De kaart leest ze als `ook_klaar_om` naast `klaar_om` (`paal_schema`, voor elke dag en in
+`schema_dagen`); dat is toegevoegd aan het contract, er is niets hernoemd.
+
+**In het virtuele huis**: `auto-twee-tijden` (dynamisch, klaar om 07:00 en 19:00, de bus 50% in de nacht naar 80%,
+weg om 07:10, terug om 17:00 op 40%, een herstart om 17:30) is om 18:00 weer op 80%. `auto-twee-tijden-vast` (vast
+contract, terug om 18:00 op 40%) laadt in de avondpiek, alleen met de klaar-tijdregel, en is om 18:50 op 80%.
+
+**Een gebeurtenis na het einde van een scenario gaat nu fout.** Bij het bouwen bleek dat "+1 02:00" in een scenario
+dat 's avonds begint de nacht daarna is, na het einde: "+1" telt vanaf de eerste keer dat de tijd nog komt. Zo
+gebeurde de herstart in zes scenario's nooit (`paal-offline-herladen-nacht`, `vaatwasser-herstart`, `herstart-groep`,
+`opstart-growatt-*`, `opstart-batterij-*` en `boiler-twee-tijden`). Ze staan nu op de bedoelde tijd, en `draai` in
+virtueel.py weigert een scenario met een gebeurtenis na het einde.
+

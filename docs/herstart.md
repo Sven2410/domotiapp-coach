@@ -249,3 +249,8 @@ Zie de werkbon van 28-10-2026 in de privénotities:
 - een laadbeurt die langer dan een half uur uit stond;
 - het kasboek van de batterij tussen twee opslagen;
 - leren dat halverwege was (het laadrendement, de stap van de accustand).
+- een zonvoorspeller die na een herstart niet terugkomt (gemeten in v0.270.0). Na de wachttijd rekent de coach met de
+  schatting uit de eigen opwek en het weer, en na een donkere week voor een heldere dag laadt hij de batterij dan 's
+  nachts van het net: `opstart-growatt-nooit` € 2,52 tegen € 1,10 zonder herstart, `opstart-batterij-nooit` € 0,17
+  tegen € -0,32. Tot v0.270.0 viel de herstart in die twee scenario's na het einde, en leek het niets te kosten. Een
+  mogelijke oplossing: de laatste verwachting van vóór de herstart bewaren en die gebruiken zolang er geen nieuwe is.

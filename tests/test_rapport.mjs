@@ -6097,8 +6097,8 @@ proef("boiler: Schema uit zegt dat de thermostaat het doet, en warm om 07:00 én
   const uit = blankPlan("b");
   assert.equal(planSummary(uit, "", "boiler"), "Uit. De coach stuurt hem niet; de thermostaat van de boiler doet het zelf.");
   assert.match(planSummary(uit, "", "vaatwasser"), /gunstigste moment/, "andere apparaten houden hun zin");
-  assert.ok(meerKlaar({ type: "boiler" }) && !meerKlaar({ type: "laadpaal" }) && !meerKlaar({ type: "vaatwasser" }),
-    "alleen een boiler; de paal houdt één klaar om (eis 5)");
+  assert.ok(meerKlaar({ type: "boiler" }) && meerKlaar({ type: "laadpaal" }) && !meerKlaar({ type: "vaatwasser" }),
+    "een boiler, en sinds v0.270.0 een laadpaal; een vaatwasser houdt één klaar om");
   assert.equal(MEER_MAX, 3, "zoals also_done_by in websocket.py");
 
   const twee = { ...blankPlan("b"), enabled: true, window: { not_before: "", start_by: "", done_by: "07:00", also_done_by: ["18:00"] } };
@@ -6115,6 +6115,24 @@ proef("boiler: Schema uit zegt dat de thermostaat het doet, en warm om 07:00 én
   assert.ok(bron.includes("Om {tijden} hoort het vat warm te zijn"), "de uitleg onder het schema gaat over het vat, niet over de auto");
   const ws = readFileSync(new URL("../custom_components/domotiapp_coach/websocket.py", import.meta.url), "utf-8");
   assert.match(ws, /vol\.Optional\("also_done_by"\): vol\.All\(\[_TIME\], vol\.Length\(max=3\)\)/);
+});
+
+// --- De laadpaal: klaar om 07:00 én om 19:00 (v0.270.0) -----------------------------
+proef("laadpaal: meer klaar-tijden op een dag, met laden tot, zoals de boiler (v0.270.0)", async () => {
+  const sheet = await import("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js");
+  const { planSummary, planTimes, blankPlan, MEER_KLAAR_TYPES, timesFor } = sheet;
+  const paal = { ...blankPlan("p"), enabled: true,
+    window: { not_before: "", start_by: "", done_by: "07:00", also_done_by: ["19:00"], target: 80 } };
+  assert.deepEqual(planTimes(paal), ["07:00", "19:00"]);
+  assert.equal(planSummary(paal, "goedkoopst", "laadpaal"), "Elke dag · klaar om 07:00, 19:00 · tot 80%");
+  // Nog steeds alleen "klaar om" (eis 5).
+  assert.deepEqual(timesFor({ type: "laadpaal" }).map((tijd) => tijd.key), ["done_by"]);
+  // Dezelfde typen als planner.py.
+  const planner = readFileSync(new URL("../custom_components/domotiapp_coach/planner.py", import.meta.url), "utf-8");
+  const py = planner.match(/^MEER_KLAAR_TYPES = \(([^)]*)\)/m)[1].match(/"([a-z]+)"/g).map((w) => w.slice(1, -1));
+  assert.deepEqual(MEER_KLAAR_TYPES, py, "MEER_KLAAR_TYPES gelijk aan planner.py");
+  const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  assert.ok(bron.includes("{ tijd: tijden.join(\", \") }"), "de uitleg onder het schema noemt elke klaar-tijd");
 });
 
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------

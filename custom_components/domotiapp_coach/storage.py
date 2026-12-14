@@ -96,10 +96,23 @@ def schema_bijwerken(
         entry["priority"] = priority
     if per_day is not None:
         entry["per_day"] = bool(per_day)
+    # Wie de extra klaar-tijden niet kent (v0.270.0, `also_done_by`), laat ze staan: de klaar-tijd op
+    # de kaart van de paal (time.py) of een kaart van voor die tijd schrijft alleen `done_by`, en dan
+    # verdween die van 19:00 ongemerkt. Wie ze wel kent, stuurt ze altijd mee, ook leeg.
     if window is not None:
+        oud = entry.get("window") if isinstance(entry.get("window"), dict) else {}
         entry["window"] = dict(window)
+        if "also_done_by" not in window and oud.get("also_done_by"):
+            entry["window"]["also_done_by"] = list(oud["also_done_by"])
     if days is not None:
-        entry["days"] = [dict(day) for day in days]
+        oude = {d.get("day"): d for d in (entry.get("days") or []) if isinstance(d, dict)}
+        entry["days"] = []
+        for day in days:
+            nieuw = dict(day)
+            oud = oude.get(nieuw.get("day")) or {}
+            if "also_done_by" not in nieuw and oud.get("also_done_by"):
+                nieuw["also_done_by"] = list(oud["also_done_by"])
+            entry["days"].append(nieuw)
 
     uit["schedules"] = schedules
     return uit

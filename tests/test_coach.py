@@ -8032,7 +8032,7 @@ controle("het plan en de klaar-tijd met de zone van het huis",
          a144["plan"] and all(str(b["start"]).endswith("+02:00") for b in a144["plan"])
          and str(a144["klaar_om_volgende"]).endswith("+02:00"), f"{a144['plan'][:1]} {a144['klaar_om_volgende']}")
 controle("zeven dagen, elke dag 06:00 als het schema niet per dag is",
-         a144["schema_dagen"] == [{"aan": True, "klaar_om": "06:00"}] * 7, f"{a144['schema_dagen']}")
+         a144["schema_dagen"] == [{"aan": True, "klaar_om": "06:00", "ook_klaar_om": []}] * 7, f"{a144['schema_dagen']}")
 controle("de stand in vaste sleutels",
          sys.modules["domotiapp_coach.entiteit"].paal_stand({"rule": "disconnected"}) == "geen_auto"
          and sys.modules["domotiapp_coach.entiteit"].paal_stand({"rule": "surplus", "charge": True}) == "laadt_zon"
@@ -8047,7 +8047,7 @@ per144 = {"strategy": {"schedules": [{"device": "dev-laadpaal", "enabled": True,
                                                {"day": 6, "enabled": False, "done_by": "06:00"}]}]}}
 s144 = sys.modules["domotiapp_coach.entiteit"].paal_schema(per144, "dev-laadpaal")
 controle("per dag: maandag is dag 0, een dag die er niet staat is uit",
-         s144["per_dag"] and s144["schema_dagen"][0] == {"aan": True, "klaar_om": "07:30"}
+         s144["per_dag"] and s144["schema_dagen"][0] == {"aan": True, "klaar_om": "07:30", "ook_klaar_om": []}
          and s144["schema_dagen"][6]["aan"] is False and s144["schema_dagen"][3]["aan"] is False, f"{s144}")
 klaar144 = tijd144[0]
 klaar144._settings = per144
@@ -21587,9 +21587,67 @@ inst301b = {"strategy": {"schedules": [
 dagen301 = coachmod.ChargerCoach._days(inst301b, {"id": "b", "type": "boiler"})
 controle("een boiler: de vroegste is de gewone klaar-tijd, de rest extra",
          dagen301[2].done_by == dt.time(7, 0) and dagen301[2].also_done_by == (dt.time(18, 0),), f"{dagen301[2]}")
-paal301 = coachmod.ChargerCoach._days(inst301b, {"id": "p", "type": "laadpaal"})
-controle("een laadpaal houdt één klaar-tijd", paal301[0].also_done_by == () and paal301[0].done_by == dt.time(7, 0),
+paal301 = coachmod.ChargerCoach._days(inst301b, {"id": "p", "type": "vaatwasser"})
+controle("een vaatwasser houdt één klaar-tijd", paal301[0].also_done_by == () and paal301[0].done_by == dt.time(7, 0),
          f"{paal301[0]}")
+
+print("=== 302. een laadpaal met meer klaar-tijden op een dag: 07:00 en 19:00 (v0.270.0) ===")
+inst302 = {"strategy": {"schedules": [
+    {"device": "p", "enabled": True, "per_day": True,
+     "days": [{"day": 1, "enabled": True, "done_by": "07:00", "also_done_by": ["19:00"]},
+              {"day": 2, "enabled": True, "done_by": "07:00"}]},
+]}}
+dagen302 = coachmod.ChargerCoach._days(inst302, {"id": "p", "type": "laadpaal"})
+controle("een laadpaal leest de extra klaar-tijd van dinsdag",
+         dagen302[1].done_by == dt.time(7, 0) and dagen302[1].also_done_by == (dt.time(19, 0),)
+         and dagen302[2].also_done_by == (), f"{dagen302}")
+# Dinsdag 10-11-2026: om 07:30 is de volgende 19:00, om 19:30 woensdag 07:00.
+for nu302, verwacht302 in ((dt.datetime(2026, 11, 10, 5, 0), dt.datetime(2026, 11, 10, 7, 0)),
+                           (dt.datetime(2026, 11, 10, 7, 30), dt.datetime(2026, 11, 10, 19, 0)),
+                           (dt.datetime(2026, 11, 10, 19, 30), dt.datetime(2026, 11, 11, 7, 0))):
+    venster302 = coachmod.resolve_window(nu302, dagen302)
+    controle(f"om {nu302:%a %H:%M} is de klaar-tijd {verwacht302:%a %H:%M}", venster302.deadline == verwacht302,
+             f"{venster302.deadline}")
+# Het eerste uur ervoor: het plan eindigt om 18:00 (eis 2).
+controle("en het plan eindigt een uur ervoor, om 18:00",
+         sys.modules["domotiapp_coach.planner"].plan_end(coachmod.resolve_window(dt.datetime(2026, 11, 10, 17, 0), dagen302).deadline)
+         == dt.datetime(2026, 11, 10, 18, 0), "")
+
+# Wie de extra tijden niet kent, laat ze staan: de klaar-tijd op de kaart (time.py) schrijft alleen `done_by`.
+strat302 = {"schedules": [{"device": "p", "enabled": True, "per_day": False,
+                           "window": {"done_by": "07:00", "also_done_by": ["19:00"]},
+                           "days": [{"day": 1, "enabled": True, "done_by": "07:00", "also_done_by": ["19:00"]}]}]}
+uit302 = schema_bijwerken(strat302, "p", window={"not_before": "", "start_by": "", "done_by": "06:30"},
+                          days=[{"day": 1, "enabled": True, "done_by": "06:30"}])
+controle("een venster zonder also_done_by laat de extra tijden staan",
+         uit302["schedules"][0]["window"] == {"not_before": "", "start_by": "", "done_by": "06:30", "also_done_by": ["19:00"]}
+         and uit302["schedules"][0]["days"][0].get("also_done_by") == ["19:00"], f"{uit302}")
+uit302b = schema_bijwerken(strat302, "p", window={"done_by": "07:00", "also_done_by": []},
+                           days=[{"day": 1, "enabled": True, "done_by": "07:00", "also_done_by": []}])
+controle("en wie ze leeg meestuurt, haalt ze weg",
+         uit302b["schedules"][0]["window"]["also_done_by"] == [] and uit302b["schedules"][0]["days"][0].get("also_done_by") == [],
+         f"{uit302b}")
+controle("en het origineel blijft zoals het was", strat302["schedules"][0]["window"]["also_done_by"] == ["19:00"], "")
+s302 = sys.modules["domotiapp_coach.entiteit"].paal_schema({"strategy": strat302}, "p")
+controle("de kaart krijgt ook_klaar_om erbij, per dag en voor elke dag",
+         s302["ook_klaar_om"] == ["19:00"] and s302["schema_dagen"][3] == {"aan": True, "klaar_om": "07:00", "ook_klaar_om": ["19:00"]},
+         f"{s302}")
+bron302 = (pathlib.Path(__file__).resolve().parent.parent
+           / "custom_components" / "domotiapp_coach" / "time.py").read_text(encoding="utf-8")
+controle("de klaar-tijd op de kaart neemt de extra tijden mee, zonder de nieuwe",
+         '["ook_klaar_om"] if m != klok]' in bron302 and 'venster["also_done_by"] = meer' in bron302, "")
+
+# De herinnering: na 07:00 gaat het over 19:00, maar 21:00 van gisteren hoort bij 07:00. Dus geen herinnering zodra
+# de auto om 07:10 wegrijdt, wel als hij 19:00 anders niet meer haalt.
+h302, i302, c302 = bouw254(VAST254)
+i302["strategy"]["schedules"][0]["window"]["also_done_by"] = ["19:00"]
+c302._herinnerd["dev-laadpaal"] = dt.datetime(2026, 11, 10, 7, 0).isoformat()
+her302 = gang254(h302, c302, i302, M254(7, 15, 10), M254(16, 0, 10), stap=15)
+print(f"  {her302}")
+controle("geen herinnering vlak na 07:00 voor de klaar-tijd van 19:00",
+         not any(tijd < "09:00" for tijd, _d, _t in her302), f"{her302}")
+controle("wel een, voor 19:00, op tijd om nog vol te komen",
+         len({tijd for tijd, _d, _t in her302}) == 1 and all(tijd < "13:00" for tijd, _d, _t in her302), f"{her302}")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

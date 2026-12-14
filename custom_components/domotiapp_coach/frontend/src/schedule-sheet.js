@@ -164,12 +164,14 @@ export const planTimes = (plan) =>
     .filter(Boolean);
 
 /**
- * Of dit apparaat meer klaar-tijden op een dag kent (v0.269.0): alleen een boiler, warm om 07:00
- * én om 18:00. Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00
- * klaar is." De paal houdt één "klaar om" (eis 5). In de opslag `also_done_by` naast `done_by`;
- * `_days` in coach.py leest het, `resolve_window` in planner.py kiest de eerstvolgende.
+ * Of dit apparaat meer klaar-tijden op een dag kent (v0.269.0): een boiler, warm om 07:00 én om
+ * 18:00. Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00 klaar
+ * is." Sinds v0.270.0 ook een laadpaal, nog steeds alleen "klaar om" (eis 5): "moet op dinsdag
+ * om 7u én 19u vol zijn". In de opslag `also_done_by` naast `done_by`; `_days` in coach.py leest
+ * het, `resolve_window` in planner.py kiest de eerstvolgende. Zoals `MEER_KLAAR_TYPES` in planner.py.
  */
-export const meerKlaar = (device) => device?.type === "boiler";
+export const MEER_KLAAR_TYPES = ["boiler", "laadpaal"];
+export const meerKlaar = (device) => MEER_KLAAR_TYPES.includes(device?.type);
 
 /** Hoeveel klaar-tijden er bij één komen, zoals `also_done_by` in websocket.py. */
 export const MEER_MAX = 3;
@@ -216,7 +218,7 @@ export function planSummary(plan, modus = "", soort = "") {
   return t("Elke dag · {delen}", { delen: parts.join(" · ") });
 }
 
-/** Het blok voor de extra klaar-tijden van een boiler (v0.269.0); de regels zet `paintMeer_` erin. */
+/** Het blok voor de extra klaar-tijden van een boiler (v0.269.0) en een laadpaal (v0.270.0); de regels zet `paintMeer_` erin. */
 function meerHtml(sleutel) {
   return `
     <div class="row meer-tijden">
@@ -824,7 +826,9 @@ export class DacScheduleSheet extends DacElement {
       return;
     }
     if (!PROGRAM_TYPES.includes(this.device_.type)) {
-      hint.textContent = t("De auto moet om {tijd} opgeladen zijn. Hoe lang dat duurt hangt van de auto af, dus de coach begint zo vroeg als nodig is en laadt bij voorkeur op de goedkoopste uren daarvoor.", { tijd: doneBy });
+      // Elke klaar-tijd van dat venster (v0.270.0), zoals bij de boiler.
+      const tijden = plan.per_day ? [doneBy] : klaarTijden(plan.window);
+      hint.textContent = t("De auto moet om {tijd} opgeladen zijn. Hoe lang dat duurt hangt van de auto af, dus de coach begint zo vroeg als nodig is en laadt bij voorkeur op de goedkoopste uren daarvoor.", { tijd: tijden.join(", ") });
       return;
     }
 
