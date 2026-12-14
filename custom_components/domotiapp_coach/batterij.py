@@ -2265,6 +2265,27 @@ def auto_grens(b: Batterij, over_kwh: float | None) -> float | None:
     return grens
 
 
+def met_boiler(besluit: Besluit, boiler_drempel: bool, b: Batterij | None = None) -> Besluit:
+    """De boiler draait op de zondrempel van de bewoner: dan geeft de batterij niets af (v0.271.0).
+
+    Met een drempel onder het vermogen van het element, de hysterese of de nalooptijd komt "de rest" van het net,
+    zoals de bewoner koos. Een batterij die nul op de meter doet, leverde die rest anders zelf, en laadde daarna weer
+    op van de zon: in `boiler-zon-drempel-accu` 17 keer van richting in een dag. Zoals bij de laadpaal (`_met_paal`):
+    zon opslaan mag wel. Een batterij met een laadschema doet buiten zijn vakken zelf nul op de meter; die houdt de
+    coach niet tegen, en dan blijft het besluit zoals het was.
+    """
+    if not boiler_drempel or besluit.stand not in (NUL, ONTLADEN, HANDELEN):
+        return besluit
+    if b is not None and b.kan_vasthouden:
+        return besluit
+    besluit.stand = ZONNELADEN if besluit.stand == NUL else STANDBY
+    besluit.power_w = 0.0
+    besluit.reason = t("De boiler draait op je zondrempel. De rest komt van het net, niet uit de batterij.") + (
+        " " + t("Zonoverschot gaat er nog wel in.") if besluit.stand == ZONNELADEN else "")
+    besluit.rule = "boiler-drempel"
+    return besluit
+
+
 def _met_paal(
     besluit: Besluit, paal_laadt: bool, b: Batterij | None = None, over_kwh: float | None = None,
     *, grens: float | None = None, helpt: bool = False,

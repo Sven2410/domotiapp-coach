@@ -26,7 +26,7 @@ const esc = (s) =>
 /** Of dit apparaat iets heeft om in te stellen, los van het schema. */
 export const heeftVoorkeuren = (device) =>
   device?.type === "laadpaal" || device?.type === "thuisbatterij" || device?.type === "airco"
-  || canSkipRelease(device);
+  || device?.type === "boiler" || canSkipRelease(device);
 
 const vink = (attr, sleutel, kop, uitleg) => `
   <label class="check">
@@ -241,12 +241,47 @@ function airco() {
 }
 
 /**
+ * Wat de boiler bij de drempel zegt (v0.271.0): wat er van het net komt, met het gemeten vermogen
+ * van het element (`heat_w` in `boiler_learned`). Zonder meting geen getal dat niemand mat.
+ */
+export function zonDrempelZin(drempel, heatW) {
+  const d = Number(drempel);
+  const w = Number(heatW) > 0 ? Math.round(Number(heatW)) : null;
+  if (!(d > 0)) {
+    return w
+      ? t("Leeg: vanaf {w} W, wat het element trekt. Dan draait hij helemaal op zon.", { w })
+      : t("Leeg: pas als de zon het hele element draagt. Dan draait hij helemaal op zon.");
+  }
+  if (w && d < w) return t("Vanaf {drempel} W: de rest, tot {rest} W, komt van het net.", { drempel: Math.round(d), rest: w - Math.round(d) });
+  return t("Vanaf {drempel} W overschot gaat hij aan.", { drempel: Math.round(d) });
+}
+
+/**
+ * Een boiler (v0.271.0): aan op zonoverschot vanaf een eigen drempel, met hysterese en nalooptijd. Een
+ * bewoner van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten." Leeg is
+ * zoals het was: alleen als de zon het hele element draagt. `onder` is of er bij zon iets voor de boiler
+ * gaat (de voorrang bij zon).
+ */
+function boiler(device, { heatW = null, onder = false } = {}) {
+  const drempel = device?.boiler?.sun_from_w;
+  return blok(t("Aan op zon"), `
+    ${getal("data-vk-boiler", "sun_from_w", t("Aan vanaf zonoverschot (W)"), 'min="1" max="20000" step="50"',
+      heatW ? String(Math.round(heatW)) : t("het element"), zonDrempelZin(drempel, heatW))}
+    ${getal("data-vk-boiler", "sun_hysteresis_w", t("Hysterese (W)"), 'min="0" max="20000" step="50"', "0",
+      t("Hij gaat pas weer uit als het overschot zoveel onder je drempel zakt. Zo springt hij niet aan en uit."))}
+    ${getal("data-vk-boiler", "sun_overrun_min", t("Nalooptijd (minuten)"), 'min="0" max="240" step="1"', "0",
+      t("Zakt het overschot eronder, bijvoorbeeld door een wolk, dan loopt hij nog zo lang door."))}
+    ${onder ? `<span class="sub">${t("Bij zon staat de boiler niet bovenaan. Wat hoger staat neemt de zon eerst; pas wat daarna over is telt voor de boiler.")}</span>` : ""}`);
+}
+
+/**
  * De velden voor dit apparaat, zonder waarden; `vulVoorkeuren` zet ze. `zon` is of er
  * zonnepanelen zijn (`heeftZon` in toepassing.js): zonder geen modus Zon en geen "Zon: beginnen
  * vanaf" (v0.186.0), tenzij Zon al gekozen was. Onbekend telt als wel.
  */
-export function voorkeurHtml(device, { zon = true } = {}) {
+export function voorkeurHtml(device, { zon = true, heatW = null, onder = false } = {}) {
   if (device?.type === "laadpaal") return laadpaal(device, zon);
+  if (device?.type === "boiler") return boiler(device, { heatW, onder });
   if (device?.type === "thuisbatterij") return thuisbatterij(device);
   if (device?.type === "airco") return airco();
   if (canSkipRelease(device)) return vaatwasser(device);
@@ -283,6 +318,9 @@ export function vulVoorkeuren(root, device, actief = null, contract = null, gebr
   for (const el of root.querySelectorAll("[data-vk-airco]")) {
     const sleutel = el.dataset.vkAirco;
     zet(el, (device?.airco ?? {})[sleutel] ?? (sleutel === "run_on" ? "zon" : undefined));
+  }
+  for (const el of root.querySelectorAll("[data-vk-boiler]")) {
+    zet(el, (device?.boiler ?? {})[el.dataset.vkBoiler]);
   }
   for (const el of root.querySelectorAll("[data-vk-auto]")) {
     const [id, sleutel] = el.dataset.vkAuto.split(":");
@@ -462,6 +500,15 @@ export function voorkeurWijziging(el) {
     if (n === null) return { airco: { target_c: null } };
     if (!Number.isFinite(n)) return null;
     return { airco: { target_c: Math.min(35, Math.max(7, Math.round(n * 2) / 2)) } };
+  }
+  if (el.dataset.vkBoiler) {
+    // Leeg is zoals het was; nul of minder bij de drempel ook (de server weigert 0).
+    const sleutel = el.dataset.vkBoiler;
+    const n = getalVan();
+    if (n === null || (sleutel === "sun_from_w" && n <= 0)) return { boiler: { [sleutel]: null } };
+    if (!Number.isFinite(n)) return null;
+    const grens = { sun_from_w: [1, 20000], sun_hysteresis_w: [0, 20000], sun_overrun_min: [0, 240] }[sleutel];
+    return grens ? { boiler: { [sleutel]: binnen(Math.round(n), ...grens) } } : null;
   }
   if (el.dataset.vkAuto) {
     const [id, sleutel] = el.dataset.vkAuto.split(":");

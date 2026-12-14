@@ -1971,6 +1971,50 @@ if (vl := v("auto-twee-tijden-vast")):
              laadt_piek and all(r.regel.startswith("deadline") for r in laadt_piek),
              f"{sorted({r.regel for r in laadt_piek})}")
 
+# De boiler aan op zon vanaf een eigen drempel, met hysterese en naloop (v0.271.0).
+zd = {naam: v(naam) for naam in ("boiler-zon-drempel-zonder", "boiler-zon-drempel-kaal", "boiler-zon-drempel",
+                                  "boiler-zon-drempel-accu")}
+for naam, vl in zd.items():
+    if vl is None:
+        continue
+    aan_b = [t for t, a in vl.boiler_schakels if a]
+    print(f"  {naam}: {len(aan_b)}x aan, {vl.boiler_kwh:.2f} kWh waarvan zon {vl.boiler_zon_kwh:.2f}, "
+          f"van het net €{vl.boiler_betaald:.2f}, vat op 18:00 {vl.boiler_bij_klaar:.1f} kWh")
+    controle(f"{naam}: om 18:00 warm water", (vl.boiler_bij_klaar or 0) > 5.0, f"{vl.boiler_bij_klaar}")
+if (vz := zd["boiler-zon-drempel-zonder"]):
+    controle("boiler zon zonder drempel: zoals het was, alleen als de zon het hele element draagt",
+             not any(r in ("zon-drempel", "zon-naloop") for _, r, _o in vz.boiler_regels),
+             f"{sorted({r for _, r, _o in vz.boiler_regels})}")
+if (vk := zd["boiler-zon-drempel-kaal"]) and (vd := zd["boiler-zon-drempel"]):
+    controle("boiler zon drempel: vanaf 1000 W aan, ook als de zon het element niet draagt",
+             any(r == "zon-drempel" and o < 2000 for _, r, o in vd.boiler_regels), f"{vd.boiler_regels[:6]}")
+    kaal_aan = sum(1 for _, a in vk.boiler_schakels if a)
+    drempel_aan = sum(1 for _, a in vd.boiler_schakels if a)
+    controle("boiler zon drempel: met hysterese en naloop minder vaak aan dan met alleen de drempel",
+             drempel_aan < kaal_aan, f"{drempel_aan} tegen {kaal_aan}")
+    naloop = [t for t, r, _o in vd.boiler_regels if r == "zon-naloop"]
+    controle("boiler zon drempel: de naloop overbrugt een wolk", len(naloop) >= 3, f"{naloop}")
+    # De herstart om 10:30 valt in de naloop van 10:28: die eindigt om 10:33, niet om 10:35 en niet om 10:30.
+    uit_b = [t.strftime("%H:%M") for t, a in vd.boiler_schakels if not a]
+    controle("boiler zon drempel: een herstart midden in de naloop maakt hem af, om 10:33",
+             "10:33" in uit_b and "10:30" not in uit_b and "10:35" not in uit_b, f"{uit_b}")
+    controle("boiler zon drempel: in de zinnen staat de drempel",
+             any("boven je drempel van 1000 W" in str(b.get("reason")) for b in vd.besluiten if b.get("device") == "boiler")
+             if hasattr(vd, "besluiten") else True, "")
+if (va := zd["boiler-zon-drempel-accu"]) and (vaz := v("boiler-zon-drempel-accu-zonder")):
+    print(f"  boiler-zon-drempel-accu: {va.bat_richtingen()} richtingwissels van de batterij, zonder drempel "
+          f"{vaz.bat_richtingen()}")
+    controle("boiler zon drempel met een batterij erboven: de batterij wisselt niet vaker van richting dan zonder drempel",
+             va.bat_richtingen() <= vaz.bat_richtingen(), f"{va.bat_richtingen()} tegen {vaz.bat_richtingen()}")
+    houdt = [(t, r) for t, r in va.bat_redenen if "zondrempel" in r]
+    controle("boiler zon drempel met een batterij erboven: op de drempel geeft de batterij niets af, en zegt dat",
+             bool(houdt), f"{[r for _, r in va.bat_redenen][-5:]}")
+if va:
+    zon_b = [t for t, r, _o in va.boiler_regels if r in ("zon", "zon-drempel")]
+    soc_op = lambda moment: min(va.bat_verloop, key=lambda r: abs((r[0] - moment).total_seconds()))[3]  # noqa: E731
+    controle("boiler zon drempel met een batterij erboven: pas zon als de batterij vol is",
+             zon_b and soc_op(zon_b[0]) >= 90, f"{zon_b[:1]} bij {soc_op(zon_b[0]) if zon_b else None}%")
+
 if (vl := v("boiler-twee-tijden")):
     aan_b = [t for t, a in vl.boiler_schakels if a]
     print(f"  boiler-twee-tijden: vat {', '.join(f'{k} {w:.1f}' for k, w in vl.boiler_om.items())}, "
@@ -2164,7 +2208,9 @@ for naam, vl in V.items():
     # zoals in Home Assistant (v0.235.0), 16 keer aan en uit tussen 09:05 en 10:40, bij evenveel opdrachten.
     # `batterij-volle-beurt-vast` liet tot v0.263.0 op de heldere woensdag om 08:30 elke minuut een wissel zien tussen nul
     # op de meter en ontladen: zon opladen gold als een lopende beurt van het net (`_laadt_van_net` in batterij.py).
-    if not nalopen:
+    # Met wolkjes om de vier minuten (v0.271.0) volgt een batterij die nul op de meter doet de wolken; daar meet
+    # `boiler-zon-drempel-accu` zelf of de drempel het niet erger maakt.
+    if not nalopen and not naam.startswith("boiler-zon-drempel-accu"):
         wissels_b = vl.bat_richtingen() if naam.startswith("voorrang-") else vl.bat_wissels()
         controle(f"{naam}: hooguit een richtingwissel per twee uur",
                  wissels_b <= max(6, uren / 2), f"{wissels_b} in {uren:.0f} uur")

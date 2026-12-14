@@ -1993,7 +1993,8 @@ proef("bij een stuurbare laadpaal kies je de modus zonder planning en het vermog
   const stroom = velden.veld("data-vk", "continuous_amps");
   stroom.value = "40";
   assert.deepEqual(voorkeurWijziging(stroom), { continuous_amps: 32 }, "nooit boven de 32");
-  assert.equal(voorkeurHtml({ id: "b", type: "boiler", controllable: true, entities: { switch: "switch.b" } }), "", "een boiler heeft geen laadmodus");
+  assert.ok(!voorkeurHtml({ id: "b", type: "boiler", controllable: true, entities: { switch: "switch.b" } }).includes('data-vk="charge_mode"'),
+    "een boiler heeft geen laadmodus (wel de zondrempel, v0.271.0)");
 });
 
 // De eigenaar op 12-11-2026: bij een contract "met vaste tijden van goedkope prijzen" hoeft de bewoner geen accustand
@@ -4620,7 +4621,7 @@ proef("op de kaart heet het Instellen, en de batterij krijgt een eigen knop", ()
   assert.ok(bron.includes("instellen.hidden = !blok.hidden || !heeftVoorkeuren(device)"), "alleen waar geen schema is en wel iets in te stellen");
   assert.equal(heeftVoorkeuren({ type: "thuisbatterij" }), true);
   assert.equal(heeftVoorkeuren({ type: "laadpaal" }), true);
-  assert.equal(heeftVoorkeuren({ type: "boiler" }), false);
+  assert.equal(heeftVoorkeuren({ type: "boiler" }), true, "de zondrempel (v0.271.0)");
   const sheet = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf8");
   assert.ok(sheet.includes('"domotiapp_coach/device/preferences"'), "de pop-up slaat op via het commando van de bewoner");
   // Nooit een entiteit in Instellen.
@@ -6133,6 +6134,34 @@ proef("laadpaal: meer klaar-tijden op een dag, met laden tot, zoals de boiler (v
   assert.deepEqual(MEER_KLAAR_TYPES, py, "MEER_KLAAR_TYPES gelijk aan planner.py");
   const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
   assert.ok(bron.includes("{ tijd: tijden.join(\", \") }"), "de uitleg onder het schema noemt elke klaar-tijd");
+});
+
+// --- De boiler: aan op zon vanaf een eigen drempel (v0.271.0) ------------------------
+proef("boiler: aan vanaf zonoverschot, hysterese en nalooptijd, onder het schema (v0.271.0)", async () => {
+  const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");
+  const boiler = { id: "b", type: "boiler", boiler: { sun_from_w: 1000 } };
+  assert.ok(vk.heeftVoorkeuren(boiler), "een boiler heeft nu iets om in te stellen");
+  assert.equal(vk.zonDrempelZin(1000, 2400), "Vanaf 1000 W: de rest, tot 1400 W, komt van het net.");
+  assert.equal(vk.zonDrempelZin(null, 2400), "Leeg: vanaf 2400 W, wat het element trekt. Dan draait hij helemaal op zon.");
+  assert.equal(vk.zonDrempelZin("", null), "Leeg: pas als de zon het hele element draagt. Dan draait hij helemaal op zon.");
+  assert.equal(vk.zonDrempelZin(3000, 2400), "Vanaf 3000 W overschot gaat hij aan.");
+  assert.equal(vk.zonDrempelZin(1000, null), "Vanaf 1000 W overschot gaat hij aan.", "zonder meting geen getal dat niemand mat");
+  const html = vk.voorkeurHtml(boiler, { heatW: 2400, onder: true });
+  for (const veld of ["sun_from_w", "sun_hysteresis_w", "sun_overrun_min"]) {
+    assert.ok(html.includes(`data-vk-boiler="${veld}"`), `het veld ${veld}`);
+  }
+  assert.ok(html.includes('placeholder="2400"'), "leeg toont het gemeten element");
+  assert.ok(html.includes("niet bovenaan"), "de voorrang bij zon als de boiler niet bovenaan staat");
+  assert.ok(!vk.voorkeurHtml(boiler, { heatW: 2400, onder: false }).includes("niet bovenaan"));
+  const veld = (sleutel, value) => ({ dataset: { vkBoiler: sleutel }, value });
+  assert.deepEqual(vk.voorkeurWijziging(veld("sun_from_w", "1000")), { boiler: { sun_from_w: 1000 } });
+  assert.deepEqual(vk.voorkeurWijziging(veld("sun_from_w", "")), { boiler: { sun_from_w: null } }, "leeg is zoals het was");
+  assert.deepEqual(vk.voorkeurWijziging(veld("sun_from_w", "0")), { boiler: { sun_from_w: null } }, "nul ook");
+  assert.deepEqual(vk.voorkeurWijziging(veld("sun_overrun_min", "500")), { boiler: { sun_overrun_min: 240 } });
+  assert.deepEqual(vk.voorkeurWijziging(veld("sun_hysteresis_w", "150.4")), { boiler: { sun_hysteresis_w: 150 } });
+  // Met het schema uit stuurt de coach niet: dan geen drempel (schedule-sheet.js).
+  const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  assert.ok(bron.includes('(device.type === "boiler" && !this.plan_().enabled)'));
 });
 
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------

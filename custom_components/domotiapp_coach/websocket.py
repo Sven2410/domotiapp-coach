@@ -260,6 +260,23 @@ _AIRCO_VOORKEUREN = vol.Schema(
     }
 )
 
+# Een boiler aan op zonoverschot vanaf een eigen drempel (v0.271.0, `boiler_zon` in planner.py). Alles leeg is
+# zoals het was: aan als de zon het hele element draagt. Nul of negatief weigert hij; leeg mag.
+_BOILER = _schema(
+    {
+        vol.Optional("sun_from_w", default=None): _LEEG_OF(int, 1, 20000),
+        vol.Optional("sun_hysteresis_w", default=None): _LEEG_OF(int, 0, 20000),
+        vol.Optional("sun_overrun_min", default=None): _LEEG_OF(int, 0, 240),
+    }
+)
+_BOILER_VOORKEUREN = vol.Schema(
+    {
+        vol.Optional("sun_from_w"): _LEEG_OF(int, 1, 20000),
+        vol.Optional("sun_hysteresis_w"): _LEEG_OF(int, 0, 20000),
+        vol.Optional("sun_overrun_min"): _LEEG_OF(int, 0, 240),
+    }
+)
+
 _BATTERY = _schema(
     {
         # Alleen nodig waar geen sensor voor is ingevuld.
@@ -401,6 +418,8 @@ _DEVICE = _schema(
         vol.Optional("battery", default=dict): _BATTERY,
         # En over een airco (v0.119.0).
         vol.Optional("airco", default=dict): _AIRCO,
+        # En over een boiler (v0.271.0): de zondrempel.
+        vol.Optional("boiler", default=dict): _BOILER,
         # Wat er aan een smart plug hangt (v0.120.0), uit `STEKKER_APPARATEN`,
         # of "" zolang er niets gekozen is.
         vol.Optional("appliance", default=""): vol.In([*STEKKER_APPARATEN, ""]),
@@ -1152,6 +1171,7 @@ _BATTERY_VOORKEUREN = vol.Schema(
         vol.Optional("release_required"): bool,
         vol.Optional("battery"): _BATTERY_VOORKEUREN,
         vol.Optional("airco"): _AIRCO_VOORKEUREN,
+        vol.Optional("boiler"): _BOILER_VOORKEUREN,
         vol.Optional("cars"): vol.All(
             [vol.Schema({
                 vol.Required("id"): str,

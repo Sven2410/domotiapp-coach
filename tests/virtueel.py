@@ -59,7 +59,7 @@ class Zon:
     piek_kw: float = 6.0        # een helder middaguur, aan de omvormer
     opkomst: float = 7.0        # uur van de dag, september
     onder: float = 19.75
-    wolken: str = "helder"      # helder | bewolkt | wisselend | middag-dicht | geen
+    wolken: str = "helder"      # helder | bewolkt | wisselend | wolkjes | middag-dicht | geen
     voorspeld: str | None = None  # None: de voorspelling klopt
     # Het echte weer per dag, geteld vanaf de eerste dag van het scenario:
     # {0: "bewolkt", 1: "helder"}. Waar niets staat geldt `wolken`. De
@@ -106,6 +106,13 @@ class Zon:
             return self.PATRONEN[patroon]
         if patroon == "middag-dicht":
             return 1.0 if moment.hour < 13 else 0.25
+        if patroon == "wolkjes":
+            # Kleine wolken die om de paar minuten voor de zon schuiven (v0.271.0): per vier minuten
+            # zon of een wolk die tweederde wegneemt. De voorspeller ziet het gemiddelde.
+            if verwacht:
+                return 0.75
+            blok = (moment.toordinal(), moment.hour, moment.minute // 4)
+            return 1.0 if random.Random(f"{self.zaad}-w-{blok}").random() < 0.6 else 0.35
         if patroon == "wisselend":
             # De voorspeller ziet een gemiddelde; de werkelijkheid wisselt per
             # twintig minuten tussen zon en wolk, vast per dag en per blok.
@@ -1280,6 +1287,9 @@ class Scenario:
     boiler_klaar_om: str | None = "07:00"
     # Meer klaar-tijden op een dag (v0.269.0, `also_done_by`): warm om 07:00 én om 18:00.
     boiler_ook_klaar_om: list = field(default_factory=list)
+    # Aan op zonoverschot vanaf een eigen drempel (v0.271.0): `boiler` bij het apparaat, zoals
+    # {"sun_from_w": 1000, "sun_hysteresis_w": 200, "sun_overrun_min": 5}.
+    boiler_instelling: dict = field(default_factory=dict)
     # Wat de coach van deze boiler al geleerd had (een rij zoals
     # `boiler_learned` in de instellingen); leeg is: hij begint met meten.
     boiler_geleerd: dict = field(default_factory=dict)
@@ -1476,6 +1486,8 @@ class Verloop:
     # klaar-tijd. Dat laatste is waar het om gaat: er hoort warm water te zijn
     # als de bewoner onder de douche stapt.
     boiler_schakels: list = field(default_factory=list)
+    # Elke wissel van de regel: (tijd, regel, overschot in W) (v0.271.0).
+    boiler_regels: list = field(default_factory=list)
     boiler_kwh: float = 0.0
     boiler_betaald: float = 0.0
     boiler_zon_kwh: float = 0.0
@@ -1791,6 +1803,7 @@ def instellingen(s: Scenario) -> dict:
             "controllable": True,
             "entity": E["boiler_vermogen"],
             "entities": {"switch": E["boiler_switch"]},
+            "boiler": dict(s.boiler_instelling),
         })
         schemas.append({
             "device": "boiler",
@@ -3281,9 +3294,16 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 if stand and (not verloop.airco_standen or verloop.airco_standen[-1][1] != stand):
                     verloop.airco_standen.append((nu, stand))
             if wereld.boiler is not None:
+                # Elke wissel van de regel van de boiler, met het overschot erbij (v0.271.0).
+                regel_b = (coach.state.get("boiler") or {}).get("rule")
+                if regel_b and (not verloop.boiler_regels or verloop.boiler_regels[-1][1] != regel_b):
+                    verloop.boiler_regels.append((nu, regel_b, round(max(0.0, wereld.zon_w - (wereld.huis_w - wereld.boiler_w)))))
                 if wereld.boiler_w > 0:
                     verloop.boiler_kwh += wereld.boiler_w * deel
-                    uit_zon_b = min(wereld.boiler_w, max(0.0, over - wereld.paal_w))
+                    # De zon die er zonder de boiler over was: `over` telt hem al als verbruik (`huis_w`). Tot
+                    # v0.271.0 stond hier `over`, en dan kwam er in een boiler die liep bijna geen zon.
+                    over_b = max(0.0, wereld.zon_w - (wereld.huis_w - wereld.boiler_w))
+                    uit_zon_b = min(wereld.boiler_w, max(0.0, over_b - wereld.paal_w))
                     verloop.boiler_zon_kwh += uit_zon_b * deel
                     if prijs is not None:
                         verloop.boiler_betaald += (wereld.boiler_w - uit_zon_b) * deel * prijs

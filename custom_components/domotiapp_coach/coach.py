@@ -98,6 +98,7 @@ from .batterij import (
     growatt_vol,
     handelen_kan_niet,
     herreken,
+    met_boiler,
     met_paal,
     plan_batterij,
     rendement_uit_stappen,
@@ -118,6 +119,7 @@ from . import berichten, prijsopbouw, taal, tarifas
 from .taal import getal, t, tn
 from .planner import (
     echte_uren,
+    echt_verder,
     piek_dicht,
     _dag_om,
     DAGNAMEN,
@@ -139,6 +141,8 @@ from .planner import (
     Boiler,
     BOILER_KIJKEN,
     BOILER_STIL_MIN,
+    BOILER_ZON_REGELS,
+    boiler_zon_instelling,
     MEER_KLAAR_TYPES,
     BOILER_VERDACHT,
     BOILER_VERGEEFS,
@@ -955,7 +959,7 @@ BRON_WACHT_PAAL = ("cheap-hour", "easy-pace")
 BRON_WACHT_BOILER = ("cheapest-hour",)
 # Waarvoor de coach een boiler aanzette als hij een beurt afmaakt (v0.269.0, `_one_boiler`): om te
 # verwarmen, niet om even te kijken (`proef`).
-BOILER_AFMAKEN = ("deadline", "cheapest-hour", "zon", "leren", "afmaken")
+BOILER_AFMAKEN = ("deadline", "cheapest-hour", "zon", "zon-drempel", "zon-naloop", "leren", "afmaken")
 BRON_WACHT_PROGRAMMA = ("cheapest-start",)
 # Hoeveel uur vooruit de zon uit de eigen opwek gaat (v0.151.0): tot morgenavond.
 ZON_VOORUIT_UREN = 40
@@ -6860,6 +6864,12 @@ class ChargerCoach:
         while self._meter and self._meter[0][0] < grens:
             self._meter.pop(0)
 
+    def _meter_nu(self, now: datetime) -> float | None:
+        """Wat er deze ronde naar het net ging (v0.271.0), of None zonder meting van de laatste twee minuten."""
+        if not self._meter or now - self._meter[-1][0] > timedelta(minutes=2):
+            return None
+        return self._meter[-1][1]
+
     def _meter_zeker(self, now: datetime) -> float | None:
         """Wat de meter de afgelopen METER_VENSTER ten minste naar het net zag
         gaan, of None zolang er nog geen METER_DEKKING gemeten is."""
@@ -8461,6 +8471,7 @@ class ChargerCoach:
             )
             sessie = self._boiler[device_id]
 
+        zon_instelling = boiler_zon_instelling(device)
         boiler = Boiler(
             on=aan,
             power_w=watts,
@@ -8484,13 +8495,29 @@ class ChargerCoach:
                     or now - gekeken >= BOILER_PROEF_ELKE
                 )
             ),
+            # Aan op zonoverschot vanaf een eigen drempel (v0.271.0), met hysterese en naloop.
+            zon_drempel_w=zon_instelling["drempel_w"],
+            zon_hysterese_w=zon_instelling["hysterese_w"],
+            zon_naloop=zon_instelling["naloop"],
+            zon_draait=aan and sessie.get("reden_aan") in BOILER_ZON_REGELS,
+            zon_naloop_tot=sessie.get("zon_naloop_tot"),
         )
         # Wat er naar het net zou gaan als deze boiler níet liep. Zonder die
         # correctie zou hij zichzelf uitzetten zodra hij aangaat: hij eet zijn
         # eigen overschot op. Dezelfde som als bij de paal, waar het
         # laadvermogen er ook weer bij opgeteld wordt.
-        gemeten = self._meter_zeker(now)
+        # Met een eigen drempel, hysterese of naloop (v0.271.0) het overschot van deze ronde: de bewoner koos
+        # zelf hoe de boiler met een wolk omgaat. Het laagste van tien minuten (`_meter_zeker`) zag na elke
+        # wolk tien minuten niets, en dan deden de hysterese en de naloop niets: in `boiler-zon-drempel` ging hij
+        # na drie minuten uit. Zonder eigen instelling blijft het zoals het was.
+        eigen_zon = bool(zon_instelling["drempel_w"] or zon_instelling["hysterese_w"] or zon_instelling["naloop"])
+        gemeten = self._meter_nu(now) if eigen_zon else self._meter_zeker(now)
         eigen = (watts or 0.0) if draait else 0.0
+        # Net aangezet en de meetstekker zegt nog niets: dan telt het element als zijn eigen verbruik, anders
+        # ziet hij zichzelf als een wolk.
+        if (eigen_zon and aan and not draait and geleerd.get("heat_w") and sessie.get("aan_sinds") is not None
+                and now - sessie["aan_sinds"] < BOILER_AANLOOP):
+            eigen = float(geleerd["heat_w"])
         # De meter van tien minuten telt de batterij al als wijkend (zie
         # `_netto_export_w`); de voorrang bij zon (v0.92.0) zegt of dat klopt,
         # en of een paal lager in de voorrang voor de boiler wijkt.
@@ -8529,10 +8556,20 @@ class ChargerCoach:
 
         # Sinds wanneer er warmte bij moest: het ijkpunt voor Bespaard, net als
         # het inpluggen bij een auto en het vrijgeven bij een vaatwasser.
-        if decision.rule in ("deadline", "cheapest-hour", "wait-for-cheap", "zon", "leren"):
+        if decision.rule in ("deadline", "cheapest-hour", "wait-for-cheap", "leren", *BOILER_ZON_REGELS):
             if sessie.get("nodig_sinds") is None:
                 sessie["nodig_sinds"] = now
                 sessie["prijzen"] = list(self._prices(settings))
+
+        # De naloop: het begin in de opslag, en meteen, zodat een herstart hem afmaakt en niet opnieuw
+        # begint of vergeet (v0.271.0). Een ander besluit sluit hem af.
+        if decision.rule == "zon-naloop":
+            if sessie.get("zon_naloop_tot") is None:
+                sessie["zon_naloop_tot"] = echt_verder(now, zon_instelling["naloop"])
+                self._boiler_onthouden(device_id, meteen=True)
+        elif sessie.get("zon_naloop_tot") is not None:
+            sessie["zon_naloop_tot"] = None
+            self._boiler_onthouden(device_id, meteen=True)
 
         mag = level == LEVEL_STEER or (level == LEVEL_PROPOSE and device_id in self._approved)
         nodig = boiler_nodig(now, boiler, window.deadline if window.enabled else None)
@@ -9687,6 +9724,18 @@ class ChargerCoach:
         except (TypeError, ValueError):
             return float(HOLIDAY_MAX_DEFAULT)
 
+    def _boiler_op_drempel(self) -> bool:
+        """Of er een boiler op de zondrempel draait met de rest van het net (v0.271.0, `met_boiler`).
+
+        Uit het laatste besluit van de boiler: aan, op `zon-drempel` of `zon-naloop`. Op `zon` draagt de zon het
+        hele element, en dan is er niets om tegen te houden.
+        """
+        return any(
+            stand.get("kind") == "boiler" and stand.get("on") and stand.get("charge")
+            and stand.get("rule") in ("zon-drempel", "zon-naloop")
+            for stand in self.state.values() if isinstance(stand, dict)
+        )
+
     def _paal_laadt(self, settings: dict[str, Any]) -> bool:
         """Of er op dit moment een laadpaal laadt, van wie hij ook de opdracht kreeg.
 
@@ -9802,6 +9851,9 @@ class ChargerCoach:
             laadruimte=self._laadruimte_plan(settings, device),
         )
         besluit = await self.hass.async_add_executor_job(partial(plan, forecast=verwachting))
+        # Draait een boiler op de zondrempel van de bewoner, dan komt de rest van het net (v0.271.0).
+        if not self._paal_laadt(settings):
+            besluit = met_boiler(besluit, self._boiler_op_drempel(), b)
         # Vóór er vandaag zon gemeten is, en alleen als het laden van het net met een voorzichtige zon wegvalt: dan
         # was de ruil met de zon de reden, en daar wacht hij op (v0.219.0). Zie `ZON_VOORZICHTIG` in batterij.py.
         voorzichtig = zon_voorzichtig(rij.get("zon_dagen") or [], komend) if gemeten_nu is None else None
@@ -10296,6 +10348,7 @@ class ChargerCoach:
         if (
             wordt_vloer or net_w is None or b.soc is None or in_vak or besluit.stand not in (NUL, ONTLADEN, HANDELEN)
             or b.soc < vloer + LEVERT_NIET_BOVEN or (self._paal_laadt(settings) and not sessie.get("helpt"))
+            or self._boiler_op_drempel()
         ):
             sessie.pop("levert_venster", None)
             return False
@@ -10580,6 +10633,9 @@ class ChargerCoach:
                 grens=sessie.get("auto_grens"), helpt=bool(sessie.get("helpt")),
             )
             sessie["helpt"] = besluit.rule == "auto-helpen"
+            if not paal_laadt:
+                besluit = met_boiler(besluit if besluit is not sessie["besluit"] else replace(besluit),
+                                     self._boiler_op_drempel(), b)
             hoger = self._hogere_toezeggingen(settings, device)
             ruimte_w = self._laadruimte_w(settings, device, batterij_w, hoger)
             if self._zelf_instelling(device) or sessie.get("zelf"):
@@ -10656,6 +10712,8 @@ class ChargerCoach:
         if besluit.stand != NUL:
             if besluit.rule == "paal-laadt":
                 return t("de laadpaal laadt")
+            if besluit.rule == "boiler-drempel":
+                return t("de boiler draait op je zondrempel")
             return t("het plan zegt {stand}", stand=t(STAND_NAMEN.get(besluit.stand, besluit.stand)).lower())
         if self._vakantie(device) is not None:
             return t("de vakantiestand staat aan")
@@ -19051,7 +19109,8 @@ class ChargerCoach:
     # Wat er van een boilerbeurt over een herstart heen moet (getallen en momenten).
     _BOILER_GETALLEN = ("beurt_kwh", "draai_seconden", "kwh", "zon_kwh", "betaald", "maat", "zon_winst",
                         "accu_kwh", "net_eur")
-    _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds")
+    # `zon_naloop_tot` (v0.271.0): een naloop die loopt maakt hij na een herstart af.
+    _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds", "zon_naloop_tot")
     # En van een programma dat vrijgegeven is maar nog niet draait.
     _PROGRAMMA_MOMENTEN = ("vrijgegeven", "gedrukt", "gevraagd", "knop_weg", "offline_sinds")
 
@@ -19143,7 +19202,7 @@ class ChargerCoach:
             data = {"sinds": _naar_geheugen(self._water_loopt_sinds), "gemeld": self._water_gemeld}
         self._onthoud("water", data, meteen=True)
 
-    def _boiler_onthouden(self, device_id: str) -> None:
+    def _boiler_onthouden(self, device_id: str, meteen: bool = False) -> None:
         """De lopende opwarmbeurt: wat erin ging, wat het kostte, en wat er al gemeld is."""
         sessie = self._boiler.get(device_id)
         if sessie is None:
@@ -19156,8 +19215,9 @@ class ChargerCoach:
         data["vergeefs"] = int(sessie.get("vergeefs") or 0)
         data["gemeld"] = sorted(sessie.get("gemeld") or ())
         data["prijzen"] = self._prijzen_naar_geheugen(sessie.get("prijzen"), sessie.get("nodig_sinds"))
-        # Hooguit elke GEHEUGEN_ELKE, want hij telt elke minuut; bij het stoppen altijd.
-        self._onthoud(f"boiler:{device_id}", data)
+        # Hooguit elke GEHEUGEN_ELKE, want hij telt elke minuut; bij het stoppen altijd, en het begin of
+        # einde van een naloop meteen (v0.271.0).
+        self._onthoud(f"boiler:{device_id}", data, meteen=meteen)
 
     def _boiler_terug(self, device_id: str, now: datetime) -> dict[str, Any]:
         """Een nieuwe boilersessie, met wat er voor de herstart in de beurt zat.

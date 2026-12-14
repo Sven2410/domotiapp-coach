@@ -142,3 +142,60 @@ Proeven: 82 in test_planner.py (de eerstvolgende klaar-tijd, ook per dag), 301 i
 uit, een bad en een herstart zonder melding, eruit per uur opnieuw geleerd, en een stekker die echt stuk is na een
 etmaal één keer gemeld zonder "De coach zet"), de scenario's `boiler-schema-uit` (twee dagen, 0,2 kWh per uur geleerd)
 en `boiler-twee-tijden` (om 07:00 en om 18:00 5,7 kWh in een vat van 6), en de boilerproef in test_rapport.mjs.
+
+## Aan op zon vanaf een eigen drempel, met hysterese en nalooptijd (v0.271.0)
+
+Een bewoner van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten." Met 1500 W
+teruglevering en "starten vanaf 1000 W" haalt zijn boiler van 2400 W de rest van het net. "Als iemand de boiler
+uitsluitend op zonnestroom wil, zet hij de drempel gelijk aan het vermogen van de boiler. Hier nog een nalooptijd (als
+de teruglevering door een wolk onder de drempel komt, een bepaalde tijd door blijven gaan) en een hysterese op het
+drempelpunt." De eigenaar koos bouwen op 14-12-2026, tegen het advies in (tot 2027 salderen, dan scheelt het niets).
+
+**De instelling** staat onder het schema van de boiler, voor de bewoner (`boiler` bij het apparaat: `sun_from_w`,
+`sun_hysteresis_w`, `sun_overrun_min`; `VOORKEUREN_BOILER` in storage.py, `_BOILER` en `_BOILER_VOORKEUREN` in
+websocket.py). Leeg is zoals het was: aan als de zon het hele element draagt. Nul of negatief weigert de server. Onder
+het veld staat wat het betekent, met het gemeten element (`zonDrempelZin` in voorkeur-velden.js): "Vanaf 1000 W: de
+rest, tot 1400 W, komt van het net." Staat de boiler bij zon niet bovenaan, dan zegt een regel dat wat hoger staat de
+zon eerst neemt. Met het schema uit is het blok weg: dan stuurt de coach niet.
+
+**De regel** is `boiler_zon` in planner.py, op de plek van de oude zonregel in `plan_boiler`. Aan vanaf de drempel
+(`zon-drempel`, of `zon` als de zon het hele element draagt). Draait hij op de zon, dan pas uit onder de drempel min de
+hysterese, en daarna nog de nalooptijd (`zon-naloop`). Het overschot is wat er naar het net zou gaan als deze boiler
+niet liep, dus zonder zijn eigen verbruik (valkuil 2). In de avondpiek van een vast contract (eis 4) komt er niets van
+het net bij: dan alleen het hele element op zon, zonder naloop.
+
+**De meter van nu.** Met een eigen drempel, hysterese of naloop kijkt de coach naar het overschot van deze ronde
+(`_meter_nu`), niet naar het laagste van tien minuten (`_meter_zeker`). Met dat laatste zag hij na elke wolk tien
+minuten niets, en ging de boiler in `boiler-zon-drempel` na drie minuten uit: de hysterese en de naloop deden niets.
+De bewoner koos zelf hoe de boiler met een wolk omgaat. Zonder eigen instelling blijft het zoals het was. Net
+aangezet, zolang de meetstekker nog niets zegt, telt het element als zijn eigen verbruik.
+
+**Over een herstart.** Het einde van een naloop staat in de opslag van de boilerbeurt (`zon_naloop_tot`, meteen
+bewaard), zodat een herstart midden in een naloop die naloop afmaakt en niet opnieuw begint of vergeet. Zonder meting
+van deze minuut (net na de herstart) maakt hij een lopende naloop af en begint hij geen nieuwe.
+
+**In het virtuele huis** (dak van 3 kW met wolkjes die om de vier minuten tweederde van de zon wegnemen, element 2 kW,
+om 08:30 een bad, vast contract):
+
+| scenario | aan | kWh in de boiler | waarvan zon | van het net | vat om 18:00 |
+|---|---|---|---|---|---|
+| `boiler-zon-drempel-zonder` (zoals het was) | 9x | 5,30 | 3,06 | € 0,63 | 6,0 kWh |
+| `boiler-zon-drempel-kaal` (1000 W) | 14x | 4,93 | 3,76 | € 0,33 | 5,6 kWh |
+| `boiler-zon-drempel` (1000 W, 200 W, 5 min, herstart 10:30) | 7x | 4,87 | 2,86 | € 0,56 | 5,5 kWh |
+| `boiler-zon-drempel-accu` (batterij erboven) | 8x | 5,20 | 3,74 | € 0,41 | 5,9 kWh |
+
+Met alleen de drempel springt hij het vaakst aan en uit; de hysterese en de naloop halveren dat en kosten wat meer net.
+De herstart om 10:30 valt in de naloop van 10:28: hij gaat om 10:33 uit, net als zonder herstart.
+
+**De batterij geeft niets af zolang de boiler op de drempel draait** (`met_boiler` in batterij.py, `_boiler_op_drempel`
+in coach.py), zoals bij de laadpaal ("als een laadpaal aan gaat moet de batterij niet ontladen"). Zon opslaan mag hij
+wel. Zonder dat leverde een batterij die nul op de meter doet de rest, en laadde hij daarna weer op van de zon:
+in `boiler-zon-drempel-accu` 17 keer van richting. Nu 8, tegen 10 zonder drempel
+(`boiler-zon-drempel-accu-zonder`). Een batterij met een laadschema (Growatt) doet buiten zijn vakken zelf nul op de
+meter; die houdt de coach niet tegen. Met wolkjes om de vier minuten volgt een batterij de wolken, ook zonder drempel;
+die twee scenario's meten daarom of de drempel het niet erger maakt, niet de algemene grens van een wissel per twee uur.
+
+**Een fout in de telling van het virtuele huis**: de zon in de boiler werd geteld met het overschot ná de boiler
+(`over` telt hem als verbruik). Een boiler die liep kreeg zo bijna geen zon. Nu met het overschot zonder de boiler;
+`boiler-zon` komt daarmee op 3,25 van 3,27 kWh uit zon, waar het eerder 0,39 leek.
+

@@ -338,5 +338,13 @@
   "{namen} bestaan niet meer in Home Assistant. Kies andere, of haal ze weg.": "{namen} no longer exist in Home Assistant. Pick others, or remove them.",
   "{naam} vraagt al {uren} uur geen stroom, terwijl de stroom erop staat. Kijk of de stekker doet wat hij hoort te doen.": "{naam} has not drawn any power for {uren} hours, while the power is on. Check whether the plug does what it should.",
   "{naam} vraagt geen stroom, terwijl de stroom erop staat. Kijk of de stekker doet wat hij hoort te doen.": "{naam} is not drawing any power, while the power is on. Check whether the plug does what it should.",
-  "De boiler vraagt nog warmte, dus hij maakt deze beurt af.": "The boiler still wants heat, so it finishes this run."
+  "De boiler vraagt nog warmte, dus hij maakt deze beurt af.": "The water heater still wants heat, so it finishes this run.",
+  "De rest komt van het net.": "The rest comes from the grid.",
+  "De zon zakte onder je drempel; hij loopt nog tot {klok} door (nalooptijd).": "The sun dropped below your threshold; it keeps running until {klok} (run-on time).",
+  "Er is {kw} zon over, boven je drempel van {drempel} W, dus hij gaat aan. De rest komt van het net.": "There is {kw} of sun to spare, above your threshold of {drempel} W, so it switches on. The rest comes from the grid.",
+  "Er is {kw} zon over. Hij blijft aan tot het onder {grens} W zakt.": "There is {kw} of sun to spare. It stays on until that drops below {grens} W.",
+  "Hij gaat uit zodra de boiler vol is of de zon onder je drempel zakt.": "It switches off as soon as the water heater is full or the sun drops below your threshold.",
+  "Komt de zon voor die tijd terug boven je drempel, dan loopt hij gewoon door.": "If the sun comes back above your threshold before then, it simply keeps running.",
+  "De boiler draait op je zondrempel. De rest komt van het net, niet uit de batterij.": "The water heater runs on your solar threshold. The rest comes from the grid, not from the battery.",
+  "de boiler draait op je zondrempel": "the water heater runs on your solar threshold"
 }

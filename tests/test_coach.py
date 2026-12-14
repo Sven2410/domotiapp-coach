@@ -21649,6 +21649,60 @@ controle("geen herinnering vlak na 07:00 voor de klaar-tijd van 19:00",
 controle("wel een, voor 19:00, op tijd om nog vol te komen",
          len({tijd for tijd, _d, _t in her302}) == 1 and all(tijd < "13:00" for tijd, _d, _t in her302), f"{her302}")
 
+def _weigert303(schema, waarde):
+    try:
+        schema(waarde)
+    except Exception:  # noqa: BLE001 - vol.Invalid
+        return True
+    return False
+
+
+print("=== 303. de boiler aan op zon vanaf een eigen drempel: instellen, opslaan, en de meter van nu (v0.271.0) ===")
+app303 = [{"id": "b", "type": "boiler", "boiler": {"sun_from_w": 1500}}, {"id": "p", "type": "laadpaal"}]
+na303 = storage.voorkeuren_bijwerken(app303, "b", {"boiler": {"sun_hysteresis_w": 200, "sun_overrun_min": 5}})
+controle("de bewoner zet hysterese en naloop; de drempel blijft staan",
+         na303[0]["boiler"] == {"sun_from_w": 1500, "sun_hysteresis_w": 200, "sun_overrun_min": 5}
+         and app303[0]["boiler"] == {"sun_from_w": 1500}, f"{na303[0]}")
+fout303 = []
+for wie303, wat303 in (("p", {"boiler": {"sun_from_w": 1000}}), ("b", {"boiler": {"heat_w": 3000}})):
+    try:
+        storage.voorkeuren_bijwerken(app303, wie303, wat303)
+    except ValueError:
+        fout303.append(wie303)
+controle("niet bij een laadpaal, en geen ander veld", fout303 == ["p", "b"], f"{fout303}")
+bron303 = (pathlib.Path(__file__).resolve().parent.parent
+           / "custom_components" / "domotiapp_coach" / "websocket.py").read_text(encoding="utf-8")
+voorkeur303 = bron303.split("_BOILER_VOORKEUREN = vol.Schema(")[1].split("\n)\n")[0]
+apparaat303 = bron303.split("_BOILER = _schema(")[1].split("\n)\n")[0]
+controle("de websocket: leeg mag, nul niet, en de grenzen, in allebei de schema's",
+         all(f'vol.Optional("{veld}"{standaard}): _LEEG_OF(int, {grens})' in bron
+             for bron, standaard in ((voorkeur303, ""), (apparaat303, ", default=None"))
+             for veld, grens in (("sun_from_w", "1, 20000"), ("sun_hysteresis_w", "0, 20000"), ("sun_overrun_min", "0, 240"))),
+         "")
+controle("de boiler bij het apparaat en bij de voorkeuren",
+         'vol.Optional("boiler", default=dict): _BOILER,' in bron303
+         and 'vol.Optional("boiler"): _BOILER_VOORKEUREN,' in bron303, "")
+# De meter van nu: de laatste meting, en niets als die ouder is dan twee minuten.
+c303 = coachmod.ChargerCoach.__new__(coachmod.ChargerCoach)
+c303._meter = [(dt.datetime(2026, 9, 7, 11, 0), 300.0), (dt.datetime(2026, 9, 7, 11, 1), 1200.0)]
+controle("de meter van nu is de laatste meting, niet het laagste van tien minuten",
+         c303._meter_nu(dt.datetime(2026, 9, 7, 11, 1, 30)) == 1200.0
+         and c303._meter_nu(dt.datetime(2026, 9, 7, 11, 4)) is None, "")
+controle("de naloop staat in de opslag van de boiler", "zon_naloop_tot" in coachmod.ChargerCoach._BOILER_MOMENTEN, "")
+# De batterij geeft niets af zolang de boiler op de drempel draait (`met_boiler`), zoals bij de paal.
+bat303 = sys.modules["domotiapp_coach.batterij"]
+for stand303, verwacht303 in ((bat303.NUL, bat303.ZONNELADEN), (bat303.ONTLADEN, bat303.STANDBY),
+                              (bat303.NETLADEN, bat303.NETLADEN)):
+    uit303 = bat303.met_boiler(bat303.Besluit(stand303, power_w=800.0, reason="x", rule="y"), True)
+    controle(f"met_boiler: {stand303} wordt {verwacht303}", uit303.stand == verwacht303
+             and (stand303 == bat303.NETLADEN or (uit303.rule == "boiler-drempel" and uit303.power_w == 0.0)), f"{uit303}")
+controle("met_boiler: zonder boiler op de drempel blijft het besluit",
+         bat303.met_boiler(bat303.Besluit(bat303.NUL, power_w=0.0, reason="x", rule="y"), False).stand == bat303.NUL, "")
+c303.state = {"b": {"kind": "boiler", "on": True, "charge": True, "rule": "zon-naloop"},
+              "p": {"kind": "laadpaal", "on": True, "charge": True, "rule": "zon-drempel"}}
+controle("een boiler op de naloop telt, op het hele element niet", c303._boiler_op_drempel()
+         and not (c303.state.update(b={"kind": "boiler", "on": True, "charge": True, "rule": "zon"}) or c303._boiler_op_drempel()), "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

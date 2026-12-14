@@ -5692,6 +5692,116 @@ class Boiler:
     # niets liep. Zie `BOILER_VERGEEFS`.
     vergeefs: int = 0
 
+    # --- aan op zonoverschot vanaf een eigen drempel (v0.271.0, `boiler_zon`) ---
+    # Vanaf hoeveel watt overschot hij aan mag, of None: het element zelf, dus alleen zon.
+    zon_drempel_w: float | None = None
+    # Hoeveel het overschot onder de drempel mag zakken voor hij weer uit gaat, in watt.
+    zon_hysterese_w: float = 0.0
+    # Hoe lang hij nog doorloopt als het overschot daaronder zakt.
+    zon_naloop: timedelta = timedelta(0)
+    # Of de coach hem deze beurt voor de zon aanzette en hij nog aan staat (coach.py).
+    zon_draait: bool = False
+    # Tot wanneer een naloop die al liep duurt; in de opslag, zodat een herstart hem afmaakt.
+    zon_naloop_tot: datetime | None = None
+
+
+# De regels waarmee de coach een boiler op de zon aanzet (v0.271.0).
+BOILER_ZON_REGELS = ("zon", "zon-drempel", "zon-naloop")
+
+
+def boiler_zon_instelling(device: dict) -> dict:
+    """De zondrempel van een boiler uit zijn instellingen (`boiler` bij het apparaat, v0.271.0).
+
+    Leeg is zoals het was: geen eigen drempel, geen hysterese, geen naloop. Nul of negatief telt als leeg.
+    """
+    bron = device.get("boiler") if isinstance(device.get("boiler"), dict) else {}
+
+    def getal(sleutel: str) -> float | None:
+        try:
+            waarde = float(bron.get(sleutel))
+        except (TypeError, ValueError):
+            return None
+        return waarde if waarde > 0 else None
+
+    naloop = getal("sun_overrun_min")
+    return {
+        "drempel_w": getal("sun_from_w"),
+        "hysterese_w": getal("sun_hysteresis_w") or 0.0,
+        "naloop": timedelta(minutes=naloop) if naloop else timedelta(0),
+    }
+
+
+def boiler_zon(now: datetime, boiler: Boiler, surplus_w: float | None, piek: bool = False) -> Decision | None:
+    """Aan op de zon van nu, of None als de zon het niet beslist (v0.271.0).
+
+    Zonder eigen drempel alleen als de zon het hele element draagt, zoals het altijd was. Een bewoner
+    van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten", met "een
+    nalooptijd (als de teruglevering door een wolk onder de drempel komt, een bepaalde tijd door
+    blijven gaan) en een hysterese op het drempelpunt." Met een lagere drempel komt de rest van het net.
+
+    `surplus_w` is wat er naar het net zou gaan als deze boiler niet liep, dus zonder zijn eigen
+    verbruik: anders at hij zijn eigen drempel op. Aan vanaf de drempel; draait hij al op de zon, dan
+    pas uit onder de drempel min de hysterese, en dan nog de nalooptijd. In de avondpiek van een vast
+    contract (`piek`, eis 4) komt er niets van het net bij: dan alleen het hele element op zon, zonder
+    naloop.
+    """
+    heat = boiler.heat_w
+    if not heat:
+        return None
+    # Zonder meting (net na een herstart) beslist de zon niets, behalve een naloop die al liep: die maakt
+    # hij af, tot de tijd die in de opslag stond.
+    if surplus_w is None:
+        tot = boiler.zon_naloop_tot
+        if tot is None or now >= tot or piek:
+            return None
+        return Decision(
+            True, 0,
+            t("De zon zakte onder je drempel; hij loopt nog tot {klok} door (nalooptijd).", klok=f"{tot:%H:%M}"),
+            plan=t("Komt de zon voor die tijd terug boven je drempel, dan loopt hij gewoon door."),
+            rule="zon-naloop",
+        )
+    drempel = float(boiler.zon_drempel_w) if boiler.zon_drempel_w else float(heat)
+    if piek:
+        drempel = max(drempel, float(heat))
+    uit_grens = max(0.0, drempel - max(0.0, boiler.zon_hysterese_w))
+    if surplus_w >= heat:
+        return Decision(
+            True, 0,
+            t("Je levert op dit moment {kw} terug, genoeg om de boiler er helemaal op te laten draaien.",
+              kw=_kw(surplus_w)),
+            plan=t("Hij gaat uit zodra de boiler vol is of de zon wegvalt."),
+            rule="zon",
+        )
+    if surplus_w >= drempel:
+        return Decision(
+            True, 0,
+            t("Er is {kw} zon over, boven je drempel van {drempel} W, dus hij gaat aan. De rest komt van het net.",
+              kw=_kw(surplus_w), drempel=f"{drempel:.0f}"),
+            plan=t("Hij gaat uit zodra de boiler vol is of de zon onder je drempel zakt."),
+            rule="zon-drempel",
+        )
+    if boiler.zon_draait and surplus_w >= uit_grens and not piek:
+        return Decision(
+            True, 0,
+            t("Er is {kw} zon over. Hij blijft aan tot het onder {grens} W zakt.",
+              kw=_kw(max(0.0, surplus_w)), grens=f"{uit_grens:.0f}"),
+            plan=t("De rest komt van het net."),
+            rule="zon-drempel",
+        )
+    if piek or not (boiler.zon_draait or boiler.zon_naloop_tot is not None):
+        return None
+    tot = boiler.zon_naloop_tot
+    if tot is None and boiler.zon_naloop > timedelta(0):
+        tot = echt_verder(now, boiler.zon_naloop)
+    if tot is None or now >= tot:
+        return None
+    return Decision(
+        True, 0,
+        t("De zon zakte onder je drempel; hij loopt nog tot {klok} door (nalooptijd).", klok=f"{tot:%H:%M}"),
+        plan=t("Komt de zon voor die tijd terug boven je drempel, dan loopt hij gewoon door."),
+        rule="zon-naloop",
+    )
+
 
 def boiler_nodig(
     now: datetime, boiler: Boiler, deadline: datetime | None, vers_telt: bool = True
@@ -5938,17 +6048,10 @@ def plan_boiler(
 
     # De zon van nu. De eigenaar op 19-09-2026: vullen met wat er over is, want het
     # vat is de goedkoopste plek om overschot in te stoppen en hij slaat zelf
-    # af zodra hij vol is.
-    if surplus_w is not None and surplus_w >= boiler.heat_w:
-        return Decision(
-            True, 0,
-            t(
-                "Je levert op dit moment {kw} terug, genoeg om de boiler er helemaal op te laten draaien.",
-                kw=_kw(surplus_w),
-            ),
-            plan=t("Hij gaat uit zodra de boiler vol is of de zon wegvalt."),
-            rule="zon",
-        )
+    # af zodra hij vol is. Sinds v0.271.0 ook vanaf een eigen drempel, met hysterese en naloop.
+    zon = boiler_zon(now, boiler, surplus_w, piek=piek_dicht(prices) and in_evening_peak(now))
+    if zon is not None:
+        return zon
 
     alle = boiler_schijven(
         now, prices, tariff, forecast, boiler,
