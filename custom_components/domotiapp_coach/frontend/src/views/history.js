@@ -1915,10 +1915,13 @@ class DacViewHistory extends DacElement {
       return `${getal} ${unit}`;
     };
 
-    const prijsBij = (row) =>
-      contractAt(contract, row.start).period?.all_in_price > 0
-        ? contractAt(contract, row.start).buy
-        : (prices.get(row.start.getTime()) ?? rate.buy);
+    const prijsBij = (row) => {
+      const c = contractAt(contract, row.start);
+      if (c.period?.all_in_price > 0) return c.buy;
+      // Een vast contract: de prijs vanaf een datum die die dag gold (v0.272.0).
+      const vast = contract?.type !== "dynamic" && contract?.country !== "PT" && !c.period ? c.buy : null;
+      return prices.get(row.start.getTime()) ?? vast ?? rate.buy;
+    };
     const water = new Map((this.rows_?.water ?? []).map((row) => [row.start.getTime(), row.value]));
     const waarde = (key) =>
       rows.reduce((total, row) => total + row[key] * (prijsBij(row) ?? 0), 0);

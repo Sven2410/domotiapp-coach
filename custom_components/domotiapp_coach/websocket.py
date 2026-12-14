@@ -193,6 +193,20 @@ _VOLUME_PERIOD = _schema(
     }
 )
 
+# Een prijs vanaf een datum binnen het lopende contract (v0.272.0): de datum en
+# de velden die dan veranderen; een leeg veld houdt de waarde van ervoor. Zie
+# `prijsopbouw.op_dag` en `VANAF_VELDEN`.
+_VANAF_DATUM = vol.Match(r"^\d{4}-\d{2}-\d{2}$")
+_VANAF_VAST = _schema({vol.Required("from"): _VANAF_DATUM, vol.Optional("all_in_price"): vol.Any(None, _EURO)})
+_VANAF_GAS = _schema({vol.Required("from"): _VANAF_DATUM, vol.Optional("price"): vol.Any(None, _EURO)})
+_VANAF_DYNAMISCH = _schema(
+    {
+        vol.Required("from"): _VANAF_DATUM,
+        vol.Optional("energy_tax"): vol.Any(None, _EURO),
+        vol.Optional("supplier_markup"): vol.Any(None, _EURO),
+    }
+)
+
 # Een groep onder de aansluiting met een eigen zekering; zie `installation.circuits`
 # in const.py en `Circuit` in planner.py.
 _CIRCUIT = _schema(
@@ -683,6 +697,8 @@ _SETTINGS = _schema(
                         vol.Optional("end"): _DATUM,
                         vol.Optional("reminder_days"): vol.All(vol.Coerce(int), vol.Range(0, 365)),
                         vol.Optional("periods"): vol.All([_VOLUME_PERIOD], vol.Length(max=24)),
+                        # Een prijs vanaf een datum (v0.272.0).
+                        vol.Optional("prices_from"): vol.All([_VANAF_GAS], vol.Length(max=12)),
                     }
                 ),
                 vol.Optional("water"): _schema(
@@ -706,6 +722,8 @@ _SETTINGS = _schema(
                         vol.Optional("feed_in_costs_mode"): vol.In(["kwh", "overschot", "schalen", "geen"]),
                         vol.Optional("feed_in_scales"): [_SCHAAL],
                         vol.Optional("feed_in_scales_until"): _DATUM,
+                        # Een prijs vanaf een datum (v0.272.0).
+                        vol.Optional("prices_from"): vol.All([_VANAF_VAST], vol.Length(max=12)),
                     }
                 ),
                 vol.Optional("dynamic"): _schema(
@@ -735,6 +753,8 @@ _SETTINGS = _schema(
                         vol.Optional("netting_full"): bool,
                         vol.Optional("feed_in_mode"): vol.In([FEED_IN_MARKET, FEED_IN_FIXED]),
                         vol.Optional("feed_in_fixed"): _EURO,
+                        # De energiebelasting en de opslag vanaf een datum (v0.272.0).
+                        vol.Optional("prices_from"): vol.All([_VANAF_DYNAMISCH], vol.Length(max=12)),
                     }
                 ),
             }

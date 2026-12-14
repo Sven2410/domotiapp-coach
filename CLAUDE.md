@@ -222,7 +222,7 @@ bestand leest Claude Code elke sessie helemaal in, en boven 150.000 tekens
 | zomer- en wintertijd: wat de coach daar zelf goed doet (de kwartieropslag in UTC, de klok van de regelaar, het uur dat twee keer komt, `_tussen`), de planner en de batterij in echte uren (`zet_zone`, `echte_duur`, `_klokuren`), en wat er nog open staat | `docs/zomertijd.md` |
 | wat een herstart overleeft: waar elke sessie bewaard wordt, `GeheugenStore` (v0.172.0), en de proef met een herstart halverwege bij elke nieuwe regel; eerst herstellen, dan sturen: een reserve niet vasthouden als de bron er weer is, en hoe lang elke integratie na de opstart nodig heeft (v0.217.0), zonder een omvormer die slaapt of wat al weg was (v0.223.2); niets van het net inplannen op de schatting zolang de voorspeller eraan komt, met een geleerde wachttijd (v0.253.0, `_bron_wacht_tot`) | `docs/herstart.md` |
 | de taal: Nederlands en Engels, de instelling Taal bij Installatie, `t()` en de Engelse lijsten (`i18n.js`, `i18n/en/`), de woordenlijst, en wat (nog) Nederlands blijft | `docs/taal.md` |
-| het contract: de leverancierscatalogus, de prijsopbouw en de controle tegen de all-in sensor, "Ja, dit klopt", de kale marktprijs als reserve, gas en water per energiebron, vast/variabel/dynamisch, looptijden en "nieuw contract afgesloten", teruglevering voor en na 1-1-2027 en salderen per afrekenperiode, de schaal in de coach, Portugal | `docs/contract.md` |
+| het contract: de leverancierscatalogus, de prijsopbouw en de controle tegen de all-in sensor, "Ja, dit klopt", de kale marktprijs als reserve, gas en water per energiebron, vast/variabel/dynamisch, looptijden en "nieuw contract afgesloten", teruglevering voor en na 1-1-2027 en salderen per afrekenperiode, de schaal in de coach, Portugal, en een prijs vanaf een datum: de energiebelasting op 1 januari voor vast, gas en dynamisch (v0.272.0, `prices_from`, `op_dag`) | `docs/contract.md` |
 
 ## Wat gelijk moet blijven
 
@@ -276,6 +276,9 @@ dan de andere in dezelfde uitgave.
   (`docs/contract.md`). Sinds v0.135.0 ook `kosten_per_kwh` en `schaal_per_jaar` tegenover
   `kostenPerKwh` en `schaalPerJaar`, en salderen per afrekenperiode: `async_afrekening` in coach.py
   levert wat `aandeelOp` en `schaalKosten` in geld.js voor Historie lezen.
+- **Een prijs vanaf een datum** (v0.272.0): `op_dag` en `contract_op` in prijsopbouw.py tegenover `opDag` en
+  `contractOp` in vanaf.js, voor `fixed`, `gas` en `dynamic` (`VANAF_VELDEN`); test_prijsopbouw.py en
+  test_rapport.mjs rekenen dezelfde gevallen na (`docs/contract.md`).
 - **De fase van een apparaat en een groep** (v0.169.0): `apparaat_fase`, `groep_fase` en `groepen_keten` in
   planner.py tegenover `apparaatFase`, `groepFase` en `groepenKeten` in devices.js; test_planner.py en
   test_rapport.mjs rekenen dezelfde gevallen na (`docs/groepen.md`).

@@ -1948,6 +1948,23 @@ controle("en geen enkel scenario heeft er een", all(
     <= dt.datetime.fromisoformat(sc.begin) + dt.timedelta(hours=sc.duur_uren)
     for sc in scenarios.ALLE for tijd, _a, _g in sc.gebeurtenissen), "")
 
+# Een prijs vanaf een datum (v0.272.0): de energiebelasting van 2027 bij een vast contract.
+if (vl := v("vast-nieuwjaar")) and (vz := v("vast-nieuwjaar-zonder")):
+    def _prijs_om(verloop, dag, tijd):
+        return next((r.prijs for r in verloop.regels if r.tijd.day == dag and r.tijd.strftime("%H:%M") == tijd), None)
+    na_kwh = sum(r.paal_w for r in vl.regels if r.tijd.year == 2027) * vl.stap_uur / 1000
+    print(f"  vast-nieuwjaar: {_prijs_om(vl, 31, '23:59')} om 23:59, {_prijs_om(vl, 1, '00:00')} om 00:00, "
+          f"{_prijs_om(vl, 1, '00:31')} na de herstart; €{vl.betaald:.3f} tegen €{vz.betaald:.3f} zonder, {na_kwh:.1f} kWh na middernacht")
+    controle("vast nieuwjaar: om 23:59 0,24171, om 00:00 0,237366, en na de herstart van 00:30 ook",
+             _prijs_om(vl, 31, "23:59") == 0.24171 and _prijs_om(vl, 1, "00:00") == 0.237366
+             and _prijs_om(vl, 1, "00:31") == 0.237366 and _prijs_om(vz, 1, "00:31") == 0.24171, "")
+    controle("vast nieuwjaar: wat het scheelt is de kWh na middernacht maal 0,4344 cent",
+             na_kwh > 5 and abs((vz.betaald - vl.betaald) - na_kwh * (0.24171 - 0.237366)) < 0.002,
+             f"{vz.betaald - vl.betaald} {na_kwh}")
+    controle("vast nieuwjaar: dezelfde laadbeurt, op tijd vol, en het verslag noemt wat het kostte",
+             vl.wissels() == vz.wissels() and gehaald(vl) and any(f"€ {vl.betaald:.2f}".replace(".", ",") in m for _, m in vl.meldingen),
+             f"{[m for _, m in vl.meldingen]}")
+
 if (vl := v("auto-twee-tijden")):
     print(f"  auto-twee-tijden: accu {', '.join(f'{k[5:]} {w:.0f}%' for k, w in sorted(vl.soc_om.items()))}")
     controle("auto twee tijden: om 07:00 vol tot 80%", (vl.soc_om.get("2026-09-08 07:00") or 0) >= 79, f"{vl.soc_om}")

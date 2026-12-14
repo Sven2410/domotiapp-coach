@@ -140,6 +140,12 @@ export function voorstel(id, soort, bron = "stroom", jaar = new Date().getFullYe
     const eb = belastingStroom(jaar);
     if (eb !== null && velden.energy_tax === undefined) velden.energy_tax = eb;
     if (velden.vat_percent === undefined) velden.vat_percent = 21;
+    // De energiebelasting van volgend jaar, als die al bekend is: een prijs vanaf
+    // 1 januari (v0.272.0), zodat niemand hem op oudejaarsavond hoeft om te zetten.
+    const volgend = belastingStroom(jaar + 1);
+    if (volgend !== null && volgend !== velden.energy_tax && velden.prices_from === undefined) {
+      velden.prices_from = [{ from: `${jaar + 1}-01-01`, energy_tax: volgend, supplier_markup: null }];
+    }
   }
   return {
     leverancier: l.naam,

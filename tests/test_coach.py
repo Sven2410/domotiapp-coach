@@ -21703,6 +21703,85 @@ c303.state = {"b": {"kind": "boiler", "on": True, "charge": True, "rule": "zon-n
 controle("een boiler op de naloop telt, op het hele element niet", c303._boiler_op_drempel()
          and not (c303.state.update(b={"kind": "boiler", "on": True, "charge": True, "rule": "zon"}) or c303._boiler_op_drempel()), "")
 
+print("=== 304. een prijs vanaf een datum: vast, gas en dynamisch over de jaarwisseling (v0.272.0) ===")
+# Een vast contract met de energiebelasting van 2027 erin (de leverancier, 14-12-2026), en
+# een dynamisch contract met de reserve van Nord Pool (de werkbon van een dynamisch contract).
+VAST304 = {"type": "fixed", "netting": False, "supplier": "", "periods": [],
+           "fixed": {"all_in_price": 0.24171, "feed_in_tariff": 0.07, "feed_in_costs": 0.0,
+                     "prices_from": [{"from": "2027-01-01", "all_in_price": 0.237366}]}}
+OUD304, NIEUW304 = dt.datetime(2026, 12, 31, 23, 59), dt.datetime(2027, 1, 1, 0, 0)
+t_oud304 = coachmod.ChargerCoach._tariff({"contract": VAST304}, None, OUD304)
+t_nieuw304 = coachmod.ChargerCoach._tariff({"contract": VAST304}, None, NIEUW304)
+print(f"  vast: {t_oud304.buy} op 31-12 23:59, {t_nieuw304.buy} op 1-1 00:00")
+controle("vast: op 31-12 23:59 0,24171, op 1-1 00:00 0,237366",
+         t_oud304.buy == 0.24171 and t_nieuw304.buy == 0.237366, f"{t_oud304} {t_nieuw304}")
+# Met salderen is teruglevering de inkoopprijs min de kosten: die van de dag.
+VAST304S = {**VAST304, "netting": True}
+controle("met salderen volgt de terugleverprijs de prijs van die dag (tot 1-1-2027 wordt er gesaldeerd)",
+         coachmod.ChargerCoach._tariff({"contract": VAST304S}, None, dt.datetime(2026, 12, 31, 12)).feed_in == 0.24171, "")
+zonder304 = {**VAST304, "fixed": {k: v for k, v in VAST304["fixed"].items() if k != "prices_from"}}
+controle("zonder regels precies zoals het was",
+         coachmod.ChargerCoach._tariff({"contract": zonder304}, None, NIEUW304).buy == 0.24171, "")
+# Een tijdstip met tijdzone telt in de tijd van het huis: in Amsterdam is 23:30 UTC op 31-12 al
+# 00:30 op 1 januari (de echte regels, zoals proef 181).
+DYN304 = {"energy_tax": 0.09161, "supplier_markup": 0.015, "vat_percent": 21,
+          "prices_from": [{"from": "2027-01-01", "energy_tax": 0.08802, "supplier_markup": None}]}
+_zone181(AMSTERDAM)
+a_oud304 = coachmod.ChargerCoach._all_in(0.10, DYN304, dt.datetime(2026, 12, 31, 22, 30, tzinfo=dt.timezone.utc))
+a_nieuw304 = coachmod.ChargerCoach._all_in(0.10, DYN304, dt.datetime(2026, 12, 31, 23, 30, tzinfo=dt.timezone.utc))
+du181.as_local, du181.as_utc, du181.get_default_time_zone = oud181
+print(f"  reserve, markt 0,10: {a_oud304:.6f} om 23:30, {a_nieuw304:.6f} om 00:30")
+controle("de reserve: de energiebelasting van de dag van dat moment, in de tijd van het huis",
+         abs(a_oud304 - 0.2499981) < 1e-9 and abs(a_nieuw304 - 0.2456542) < 1e-9
+         and coachmod.ChargerCoach._all_in(0.10, DYN304) == a_oud304, f"{a_oud304} {a_nieuw304}")
+# De prijslijst over middernacht, met een kale marktprijs.
+MARKT304 = {"state": "0.10", "attributes": {"prices": [
+    {"from": "2026-12-31T23:00:00+02:00", "till": "2027-01-01T00:00:00+02:00", "price": 0.10},
+    {"from": "2027-01-01T00:00:00+02:00", "till": "2027-01-01T01:00:00+02:00", "price": 0.10}]}}
+DYNC304 = {"type": "dynamic", "netting": True, "periods": [],
+           "dynamic": {**DYN304, "source": "market", "interval": "hour", "market_entity": "sensor.markt",
+                       "all_in_entity": "", "feed_in_costs": 0.0}}
+_, _, coach304 = bouw({"sensor.markt": MARKT304}, instellingen(contract=DYNC304))
+rijen304 = coach304._prices({"contract": DYNC304}, dt.datetime(2026, 12, 31, 23, 10))
+print(f"  prijslijst: {[(r['start'].strftime('%d-%m %H:%M'), round(r['price'], 6)) for r in rijen304]}")
+controle("de prijslijst: het uur voor middernacht met de belasting van 2026, erna met die van 2027",
+         len(rijen304) == 2 and abs(rijen304[0]["price"] - 0.2499981) < 1e-9 and abs(rijen304[1]["price"] - 0.2456542) < 1e-9,
+         f"{rijen304}")
+controle("en de teruglevering met salderen: min de opslag met btw van die dag",
+         abs(rijen304[1]["feed_in"] - (rijen304[1]["price"] - 0.015 * 1.21)) < 1e-9, f"{rijen304[1]}")
+# Terugkijken: de prijs van toen, en een verslag over de jaarwisseling.
+_, _, coach304v = bouw({}, instellingen(contract=VAST304))
+controle("de prijs van toen (opnieuw uitrekenen) volgt de dag",
+         coach304v._vast_op(VAST304, OUD304)[0] == 0.24171 and coach304v._vast_op(VAST304, NIEUW304)[0] == 0.237366, "")
+prijs304 = asyncio.run(coach304v._async_prijs_functie(instellingen(contract=VAST304), OUD304, NIEUW304))
+controle("en de prijs per moment voor een verslag over de jaarwisseling",
+         prijs304(dt.datetime(2026, 12, 31, 23, 30))[0] == 0.24171
+         and prijs304(dt.datetime(2027, 1, 1, 0, 30))[0] == 0.237366, "")
+# Een herstart op 1 januari: de prijs volgt uit het contract en de dag, er is niets te onthouden.
+_, _, coach304h = bouw({}, instellingen(contract=VAST304))
+controle("een coach die op 1 januari opstart kiest de nieuwe prijs",
+         coach304h._tarief(instellingen(contract=VAST304), dt.datetime(2027, 1, 1, 0, 5)).buy == 0.237366, "")
+# De opslag en de websocket.
+standaard304 = storage.DEFAULT_SETTINGS["contract"]
+controle("de standaard heeft een lege lijst bij vast, gas en dynamisch",
+         standaard304["fixed"].get("prices_from") == [] and standaard304["gas"].get("prices_from") == []
+         and standaard304["dynamic"].get("prices_from") == [], "")
+geladen304 = storage._prune(storage.DEFAULT_SETTINGS, storage._migrate({"contract": {
+    "fixed": {"all_in_price": 0.24171, "prices_from": [{"from": "2027-01-01", "all_in_price": 0.237366}]},
+    "gas": {"price": 1.540645, "prices_from": [{"from": "2027-01-01", "price": 1.559545}]}}}))
+controle("de regels blijven bij het laden staan",
+         geladen304["contract"]["fixed"].get("prices_from") == [{"from": "2027-01-01", "all_in_price": 0.237366}]
+         and geladen304["contract"]["gas"].get("prices_from") == [{"from": "2027-01-01", "price": 1.559545}]
+         and geladen304["contract"]["dynamic"].get("prices_from") == [], f"{geladen304['contract'].get('fixed')}")
+bron304 = (pathlib.Path(__file__).resolve().parent.parent
+           / "custom_components" / "domotiapp_coach" / "websocket.py").read_text(encoding="utf-8")
+controle("de websocket: een regel per deel, met een verplichte datum en lege velden",
+         'vol.Optional("prices_from"): vol.All([_VANAF_VAST], vol.Length(max=12))' in bron304
+         and 'vol.Optional("prices_from"): vol.All([_VANAF_GAS], vol.Length(max=12))' in bron304
+         and 'vol.Optional("prices_from"): vol.All([_VANAF_DYNAMISCH], vol.Length(max=12))' in bron304
+         and 'vol.Required("from"): _VANAF_DATUM' in bron304
+         and 'vol.Optional("energy_tax"): vol.Any(None, _EURO)' in bron304, "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

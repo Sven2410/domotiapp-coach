@@ -1315,6 +1315,9 @@ class Scenario:
     # bedrag erboven, zoals `_teruglevering` in coach.py.
     vast_teruglevering_na: float | None = None
     vast_terugleverkosten_na: float | None = None
+    # Een prijs vanaf een datum binnen het contract (v0.272.0): (("2027-01-01", 0.237366),),
+    # zoals `fixed.prices_from`.
+    vast_vanaf: tuple = ()
     # Een contract in Portugal (v0.137.0): `contract.pt` zoals in const.py. None is Nederland.
     pt: dict | None = None
     # Hoe de leverancier terugleverkosten rekent (v0.135.0): "kwh", "overschot",
@@ -1707,6 +1710,7 @@ def instellingen(s: Scenario) -> dict:
                 "feed_in_tariff_after": s.vast_teruglevering_na,
                 "feed_in_costs_after": s.vast_terugleverkosten_na,
                 "feed_in_costs_mode": s.kosten_vorm,
+                "prices_from": [{"from": datum, "all_in_price": prijs} for datum, prijs in s.vast_vanaf],
             },
         }
     else:

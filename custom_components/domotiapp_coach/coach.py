@@ -1421,6 +1421,13 @@ def _afrekenstart(waarde: Any, vandaag: date) -> date | None:
         begin = volgende
 
 
+def _dag_van(moment: datetime | None) -> date:
+    """De dag in de tijd van het huis: met tijdzone omgerekend, zonder is hij het al (v0.272.0)."""
+    if moment is None:
+        return dt_util.as_local(dt_util.utcnow()).date()
+    return dt_util.as_local(moment).date() if moment.tzinfo is not None else moment.date()
+
+
 def _bewust(moment: datetime | None) -> datetime:
     """Een moment met tijdzone: zonder is het de lokale tijd van Home Assistant (v0.137.0)."""
     if moment is None:
@@ -4808,7 +4815,7 @@ class ChargerCoach:
             except ValueError:
                 continue
             if dynamic.get("fallback_source") != "all_in":
-                prijs = self._all_in(prijs, dynamic)
+                prijs = self._all_in(prijs, dynamic, moment)
             uit.append((moment, prijs))
         return uit
 
@@ -4936,10 +4943,12 @@ class ChargerCoach:
                 blok["start"].replace(tzinfo=zone), blok["einde"].replace(tzinfo=zone),
                 getattr(self.hass.config, "latitude", None), getattr(self.hass.config, "longitude", None),
             )
+            # De energiebelasting en de opslag van de dag van het blok (v0.272.0).
+            d_blok = prijsopbouw.op_dag(d, "dynamic", blok["start"])
             if blok.get("markt") is not None:
-                opbouw = prijsopbouw.inkoop(blok["markt"], d)
+                opbouw = prijsopbouw.inkoop(blok["markt"], d_blok)
             prijs = blok.get("all_in") if all_in_id else (opbouw or {}).get("totaal")
-            terug = prijsopbouw.terug(blok.get("markt"), prijs, d, self._saldeert(contract, now), dag)
+            terug = prijsopbouw.terug(blok.get("markt"), prijs, d_blok, self._saldeert(contract, now), dag)
 
         def tijd(waarde):
             return waarde.isoformat() if isinstance(waarde, datetime) else waarde
@@ -7412,7 +7421,14 @@ class ChargerCoach:
         if contract.get("country") == "PT":
             return lambda moment: self._vast_op(contract, moment)
         if contract.get("type") != "dynamic":
-            return lambda moment: (tarief.buy, tarief.feed_in)
+            if not (contract.get("fixed") or {}).get("prices_from"):
+                return lambda moment: (tarief.buy, tarief.feed_in)
+            # Een prijs vanaf een datum (v0.272.0): het tarief van die dag.
+            def vast_op(moment: datetime) -> tuple[float | None, float | None]:
+                tarief_dag = self._tarief_dag(settings, _dag_van(moment))
+                return tarief_dag.buy, tarief_dag.feed_in
+
+            return vast_op
         bron = dynamic.get("all_in_entity") if dynamic.get("source") == "all_in" else dynamic.get("market_entity")
         prijzen: list[tuple[datetime, float]] = []
         for moment, toestand in await self._async_geschiedenis(bron, van - timedelta(hours=1), tot):
@@ -7421,7 +7437,7 @@ class ChargerCoach:
             except ValueError:
                 continue
         if dynamic.get("source") != "all_in":
-            prijzen = [(m, self._all_in(p, dynamic)) for m, p in prijzen]
+            prijzen = [(m, self._all_in(p, dynamic, m)) for m, p in prijzen]
         if not prijzen:
             prijzen = await self._async_reserveverloop(dynamic, van - timedelta(hours=1), tot)
         if not prijzen:
@@ -7439,8 +7455,12 @@ class ChargerCoach:
         bonus = float(dynamic.get("feed_in_bonus") or 0)
         kosten_saldo = prijsopbouw.kosten_per_kwh(dynamic, True) - bonus
         kosten = prijsopbouw.kosten_per_kwh(dynamic, False) - bonus
-        opslag = float(dynamic.get("supplier_markup") or 0) * (1 + float(dynamic.get("vat_percent") or 0) / 100)
         salderen = self._saldeert(contract)
+
+        def opslag(moment: datetime) -> float:
+            # De opslag van die dag (v0.272.0).
+            velden = prijsopbouw.op_dag(dynamic, "dynamic", _dag_van(moment))
+            return float(velden.get("supplier_markup") or 0) * (1 + float(dynamic.get("vat_percent") or 0) / 100)
 
         def laatste(reeks: list[tuple[datetime, float]], moment: datetime) -> float | None:
             waarde = None
@@ -7456,7 +7476,7 @@ class ChargerCoach:
             if koop is None:
                 return None, None
             if salderen:
-                return koop, koop - opslag - kosten_saldo
+                return koop, koop - opslag(moment) - kosten_saldo
             m = laatste(markt, moment)
             return koop, (m - kosten) if m is not None else None
 
@@ -13693,14 +13713,17 @@ class ChargerCoach:
             # gemiddelde van de marktkwartieren erin. Tot v0.129.0 was dat het
             # kwartier dat op het hele uur begon.
             kaal = prijsopbouw.gemiddeld(markt, start, end) if all_in else prijs
+            # De belasting en de opslag van de dag van dit blok (v0.272.0): de lijst
+            # loopt over middernacht, en op 1 januari verandert de energiebelasting.
+            velden = prijsopbouw.op_dag(dynamic, "dynamic", start)
             if not all_in:
-                prijs = self._all_in(prijs, dynamic)
+                prijs = self._all_in(prijs, velden)
             # Salderen betekent dat een teruggeleverde kWh wegstreept tegen een
             # ingekochte: de inkoopprijs min de opslag van je leverancier, want
             # die opslag hangt aan de afname en niet aan de kWh. Daar is geen
             # marktprijssensor voor nodig, behalve voor een bonus in procenten.
             dag = prijsopbouw.overdag(start.replace(tzinfo=zone), end.replace(tzinfo=zone), lat, lon)
-            terug = prijsopbouw.terug(kaal, prijs, dynamic, salderen, dag)["bedrag"]
+            terug = prijsopbouw.terug(kaal, prijs, velden, salderen, dag)["bedrag"]
             # Wat een kWh teruglevering aan schaal kost (v0.137.0, `_async_schaal`).
             schaal = self._schaal_per_kwh(settings, start)
             if schaal and terug is not None:
@@ -14049,6 +14072,16 @@ class ChargerCoach:
         if kosten and tarief.feed_in is not None:
             tarief = replace(tarief, feed_in=_minder(tarief.feed_in, kosten))
         return tarief
+
+    def _tarief_dag(self, settings: dict[str, Any], dag: date) -> Tariff:
+        """`_tarief` van nu, met de prijs vanaf een datum die op die dag gold (v0.272.0).
+
+        Voor terugkijken over een datum heen (een verslag of de herkomst over de
+        jaarwisseling): alleen de inkoopprijs volgt de dag; salderen en de schaal
+        blijven zoals de coach ze nu ziet, zoals het was.
+        """
+        contract = settings.get("contract") or {}
+        return self._tarief({**settings, "contract": prijsopbouw.contract_op(contract, dag)})
 
     def _schaal_per_kwh(self, settings: dict[str, Any], now: datetime | None = None) -> float:
         """Wat een kWh teruglevering nu aan schaal kost, of 0 (v0.137.0). Zie `_async_schaal`."""
@@ -14622,7 +14655,8 @@ class ChargerCoach:
         if contract.get("type") == "dynamic":
             return Tariff()
 
-        fixed = contract.get("fixed") or {}
+        # De prijs vanaf een datum die vandaag geldt (v0.272.0, `prijsopbouw.op_dag`).
+        fixed = prijsopbouw.op_dag(contract.get("fixed") or {}, "fixed", _dag_van(now))
         prijs = fixed.get("all_in_price")
         koop = float(prijs) if prijs is not None else None
         gesaldeerd = ChargerCoach._salderen(contract, now) if saldeert is None else saldeert
@@ -14664,8 +14698,14 @@ class ChargerCoach:
         return vergoeding, kosten
 
     @staticmethod
-    def _all_in(market: float, dynamic: dict[str, Any]) -> float:
-        """A bare market price with tax, markup and VAT, the Dutch way round."""
+    def _all_in(market: float, dynamic: dict[str, Any], moment: datetime | None = None) -> float:
+        """A bare market price with tax, markup and VAT, the Dutch way round.
+
+        With `moment`, the tax and markup of that day (v0.272.0, `prijsopbouw.op_dag`):
+        a price list runs over midnight, and on 1 January the energy tax changes.
+        """
+        if moment is not None:
+            dynamic = prijsopbouw.op_dag(dynamic, "dynamic", _dag_van(moment))
         tax = float(dynamic.get("energy_tax") or 0)
         markup = float(dynamic.get("supplier_markup") or 0)
         vat = float(dynamic.get("vat_percent") or 0)
@@ -16920,13 +16960,14 @@ class ChargerCoach:
             if markt is None and markt_id:
                 markt = uur.get(markt_id, {}).get(u)
             all_in = uur.get(all_in_id, {}).get(u) if all_in_id else None
+            d_dag = prijsopbouw.op_dag(d, "dynamic", moment)
             if all_in is None and markt is not None:
-                all_in = prijsopbouw.inkoop(markt, d)["totaal"]
+                all_in = prijsopbouw.inkoop(markt, d_dag)["totaal"]
             if all_in is None:
                 zonder_prijs += 1
                 return None, None
             dag = prijsopbouw.overdag(u.replace(tzinfo=zone), (u + timedelta(hours=1)).replace(tzinfo=zone), lat, lon)
-            return all_in, prijsopbouw.terug(markt, all_in, d, self._saldeert(contract, moment), dag)["bedrag"]
+            return all_in, prijsopbouw.terug(markt, all_in, d_dag, self._saldeert(contract, moment), dag)["bedrag"]
 
         stappen = []
         for moment in sorted({t for e in ids for t in per.get(e, {})}):
@@ -16995,7 +17036,8 @@ class ChargerCoach:
         """
         dag = moment.date().isoformat()
         periode = _periode_op(contract, dag)
-        fixed = contract.get("fixed") or {}
+        # De prijs vanaf een datum die die dag gold (v0.272.0).
+        fixed = prijsopbouw.op_dag(contract.get("fixed") or {}, "fixed", dag)
         if periode is None and contract.get("country") == "PT":
             # Portugal (v0.137.0): het tijdvak van dat moment.
             pt = contract.get("pt") or {}
@@ -17129,7 +17171,7 @@ class ChargerCoach:
                 except ValueError:
                     continue
             if dynamic.get("source") != "all_in":
-                prijzen = [(m, self._all_in(p, dynamic)) for m, p in prijzen]
+                prijzen = [(m, self._all_in(p, dynamic, m)) for m, p in prijzen]
             if not prijzen:
                 prijzen = await self._async_reserveverloop(dynamic, plug - timedelta(hours=1), tot)
             if not self._saldeert(contract) and dynamic.get("market_entity"):
@@ -17146,9 +17188,11 @@ class ChargerCoach:
         bonus = float(dynamic.get("feed_in_bonus") or 0)
         kosten_saldo = prijsopbouw.kosten_per_kwh(dynamic, True) - bonus
         kosten = prijsopbouw.kosten_per_kwh(dynamic, False) - bonus
-        opslag = float(dynamic.get("supplier_markup") or 0) * (
-            1 + float(dynamic.get("vat_percent") or 0) / 100
-        )
+
+        def opslag(moment: datetime) -> float:
+            # De opslag van die dag (v0.272.0).
+            velden = prijsopbouw.op_dag(dynamic, "dynamic", _dag_van(moment))
+            return float(velden.get("supplier_markup") or 0) * (1 + float(dynamic.get("vat_percent") or 0) / 100)
 
         def laatste(reeks: list[tuple[datetime, float]], moment: datetime) -> float | None:
             waarde = None
@@ -17163,12 +17207,16 @@ class ChargerCoach:
             if contract.get("country") == "PT":
                 return self._vast_op(contract, moment)
             if contract.get("type") != "dynamic":
+                if (contract.get("fixed") or {}).get("prices_from"):
+                    # Een prijs vanaf een datum (v0.272.0): het tarief van die dag.
+                    tarief_dag = self._tarief_dag(settings, _dag_van(moment))
+                    return tarief_dag.buy, tarief_dag.feed_in
                 return tarief.buy, tarief.feed_in
             koop = laatste(prijzen, moment)
             if koop is None:
                 return None, None
             if self._saldeert(contract):
-                return koop, koop - opslag - kosten_saldo
+                return koop, koop - opslag(moment) - kosten_saldo
             m = laatste(markt, moment)
             return koop, (m - kosten) if m is not None else None
 

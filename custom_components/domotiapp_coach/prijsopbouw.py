@@ -88,6 +88,62 @@ def inkoop(markt: float, d: dict) -> dict:
     }
 
 
+# Een prijs vanaf een datum binnen het lopende contract (v0.272.0). De energiebelasting
+# verandert elk jaar op 1 januari, en een leverancier rekent die door, ook bij een vaste
+# leveringsprijs. Op 14-12-2026 bij een vast contract (de leverancier, incl. btw): stroom
+# all-in 0,241710 tot en 0,237366 vanaf 1-1-2027, gas 1,540645 tot en 1,559545 vanaf; en bij
+# een dynamisch contract de energiebelasting zonder btw 0,09161 tot en 0,08802 vanaf. Tot
+# dan moest dat op oudejaarsavond met de hand. Per deel van het contract welke velden een
+# regel mag zetten; een regel is `{"from": "JJJJ-MM-DD", veld: waarde, ...}` in `prices_from`.
+VANAF_VELDEN = {
+    "fixed": ("all_in_price",),
+    "gas": ("price",),
+    "dynamic": ("energy_tax", "supplier_markup"),
+}
+
+
+def _dag_tekst(dag) -> str:
+    """De dag als JJJJ-MM-DD. Een datetime is de tijd van het huis, zonder tijdzone."""
+    if isinstance(dag, datetime):
+        return dag.date().isoformat()
+    if isinstance(dag, date):
+        return dag.isoformat()
+    return str(dag or "")[:10]
+
+
+def op_dag(deel: dict, soort: str, dag) -> dict:
+    """Dit deel van het contract zoals het op die dag geldt (v0.272.0).
+
+    De regels in `prices_from` met een datum tot en met die dag, op volgorde: elk
+    ingevuld veld neemt het over, een leeg veld houdt de waarde van ervoor. Zonder
+    regels het deel zelf. Het antwoord heeft geen `prices_from` meer, zodat het
+    nog eens doorgeven niets verandert. `geldend` in vanaf.js doet hetzelfde.
+    """
+    regels = deel.get("prices_from") if isinstance(deel, dict) else None
+    if not regels:
+        return deel
+    sleutel = _dag_tekst(dag)
+    uit = {k: v for k, v in deel.items() if k != "prices_from"}
+    gelden = [r for r in regels if isinstance(r, dict) and str(r.get("from") or "")[:10]
+              and str(r["from"])[:10] <= sleutel]
+    for regel in sorted(gelden, key=lambda r: str(r["from"])[:10]):
+        for veld in VANAF_VELDEN.get(soort, ()):
+            if regel.get(veld) is not None and regel.get(veld) != "":
+                uit[veld] = regel[veld]
+    return uit
+
+
+def contract_op(contract: dict, dag) -> dict:
+    """Het contract zoals het op die dag geldt: vast, gas en dynamisch met hun regels (v0.272.0)."""
+    if not isinstance(contract, dict):
+        return contract
+    uit = dict(contract)
+    for soort in VANAF_VELDEN:
+        if isinstance(contract.get(soort), dict):
+            uit[soort] = op_dag(contract[soort], soort, dag)
+    return uit
+
+
 def markt_terug(markt: float, d: dict) -> float:
     """De marktprijs zoals de leverancier hem voor teruglevering betaalt: met of zonder btw.
 
@@ -293,7 +349,7 @@ def controleer(all_in: Blokken, markt: Blokken, d: dict, now: datetime) -> dict:
         a = gemiddeld(all_in, blok, blok + stap)
         m = gemiddeld(markt, blok, blok + stap)
         if a is not None and m is not None:
-            verschillen.append((blok, a, m, a - inkoop(m, d)["totaal"]))
+            verschillen.append((blok, a, m, a - inkoop(m, op_dag(d, "dynamic", blok))["totaal"]))
         blok += stap
     if not verschillen:
         return {"status": "onbekend", "blokken": 0}
@@ -365,12 +421,15 @@ def overdag(start: datetime, einde: datetime, lat: float | None, lon: float | No
 # Velden van een dynamisch contract die er later bij kwamen, met hun standaard
 # (v0.132.0); zie `vingerafdruk`.
 LATER = {"feed_in_mode": "market", "feed_in_fixed": 0.0, "feed_in_costs_mode": "kwh", "feed_in_scales": [],
-         "feed_in_scales_until": ""}
+         "feed_in_scales_until": "",
+         # Een prijs vanaf een datum (v0.272.0): telt pas mee als er een regel staat.
+         "prices_from": []}
 # En van een vast contract: wat er na salderen geldt (v0.134.0). Leeg is hetzelfde
 # als ervoor, dus telt pas mee als het is ingevuld.
 LATER_VAST = {"feed_in_tariff_after": None, "feed_in_costs_after": None,
               # De vorm van de terugleverkosten en de schalen (v0.135.0).
-              "feed_in_costs_mode": "kwh", "feed_in_scales": [], "feed_in_scales_until": ""}
+              "feed_in_costs_mode": "kwh", "feed_in_scales": [], "feed_in_scales_until": "",
+              "prices_from": []}
 
 
 def vingerafdruk(contract: dict) -> str:
@@ -399,7 +458,8 @@ def vingerafdruk(contract: dict) -> str:
         "supplier": contract.get("supplier") or "",
         "fixed": later(contract.get("fixed") or {}, LATER_VAST),
         "dynamic": later(contract.get("dynamic") or {}, LATER),
-        "gas": {k: gewoon(v) for k, v in (contract.get("gas") or {}).items() if k != "periods"},
+        "gas": {k: gewoon(v) for k, v in (contract.get("gas") or {}).items()
+                if k != "periods" and not (k == "prices_from" and not v)},
         "water": {k: gewoon(v) for k, v in (contract.get("water") or {}).items() if k != "periods"},
     }
     # Het land en het Portugese contract (v0.137.0) tellen alleen in Portugal: een
@@ -412,7 +472,8 @@ def vingerafdruk(contract: dict) -> str:
 
 
 __all__ = [
-    "DECIMALEN", "TOLERANTIE", "afronding", "bonus", "btw_factor", "controleer", "gemiddeld", "inkoop", "lengte", "markt_terug", "overdag",
+    "DECIMALEN", "TOLERANTIE", "VANAF_VELDEN", "afronding", "bonus", "btw_factor", "contract_op", "controleer", "gemiddeld",
+    "inkoop", "lengte", "markt_terug", "op_dag", "overdag",
     "terug",
     "vingerafdruk", "zon_op_onder",
 ]
