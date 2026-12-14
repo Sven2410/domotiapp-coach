@@ -1205,6 +1205,8 @@ class Scenario:
     stap_seconden: int = 60
     kabel_erin: str | None = "07:00"    # op de eerste dag; None: hangt er al
     klaar_om: str | None = "06:00"
+    # Meer klaar-tijden op een dag voor de paal (v0.270.0, `also_done_by`): klaar om 07:00 én 19:00.
+    ook_klaar_om: list = field(default_factory=list)
     # Weekdagen (0 is maandag) die in het schema uitgevinkt zijn. Dan schuift de
     # klaar-tijd naar de eerstvolgende dag die wel aan staat.
     dagen_uit: tuple = ()
@@ -1480,6 +1482,9 @@ class Verloop:
     boiler_bij_klaar: float | None = None
     # Wat er in het vat zat op elke klaar-tijd, per dag: {"2026-09-08 18:00": 5.8} (v0.269.0).
     boiler_om: dict = field(default_factory=dict)
+    # De accustand op elke klaar-tijd van de paal en een uur ervoor, per dag: {"2026-09-08 19:00": 80.0}
+    # (v0.270.0, alleen met `ook_klaar_om`).
+    soc_om: dict = field(default_factory=dict)
     boiler_laagste: float | None = None
     # Wat de coach aan het eind van deze boiler geleerd had.
     boiler_geleerd: dict = field(default_factory=dict)
@@ -1938,10 +1943,12 @@ def instellingen(s: Scenario) -> dict:
                     "not_before": s.niet_voor or "",
                     "start_by": s.uiterlijk_starten or "",
                     "done_by": s.klaar_om or "",
+                    "also_done_by": list(s.ook_klaar_om),
                 },
                 "days": [
                     {"day": dag, "enabled": dag not in s.dagen_uit,
-                     "not_before": "", "start_by": "", "done_by": s.klaar_om or ""}
+                     "not_before": "", "start_by": "", "done_by": s.klaar_om or "",
+                     "also_done_by": list(s.ook_klaar_om)}
                     for dag in range(7)
                 ] if s.dagen_uit else [],
             }],
@@ -3047,6 +3054,13 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
     gebeurtenissen = [
         (_moment_op(wereld.nu, tijd), actie, arg) for tijd, actie, arg in s.gebeurtenissen
     ]
+    # Een gebeurtenis na het einde gebeurt nooit, en dan beproeft het scenario niet wat het zegt. Tot
+    # v0.270.0 stonden er zo zes herstarts "+1 02:00" in scenario's die 's avonds begonnen: "+1" telt
+    # vanaf de eerste keer dat de tijd nog komt, dus dat werd de nacht daarna, na het einde. De kabel
+    # hoort er niet bij: een batterijscenario zet die met opzet na het einde, zonder auto aan de paal.
+    te_laat = [(f"{moment:%a %d %H:%M}", actie) for moment, actie, _arg in gebeurtenissen if moment > einde]
+    if te_laat:
+        raise ValueError(f"{s.naam}: gebeurtenis na het einde ({einde:%a %d %H:%M}): {te_laat}")
     if s.kabel_erin:
         gebeurtenissen.append((_moment_op(wereld.nu, s.kabel_erin), "kabel_in", None))
     gebeurtenissen.sort(key=lambda g: g[0])
@@ -3285,6 +3299,15 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                     sleutel = f"{moment:%Y-%m-%d %H:%M}"
                     if moment >= begin_b and nu >= moment and sleutel not in verloop.boiler_om:
                         verloop.boiler_om[sleutel] = wereld.boiler.inhoud_kwh
+
+            if s.ook_klaar_om and s.klaar_om:
+                for klok in [s.klaar_om, *s.ook_klaar_om]:
+                    uur_k, minuut_k = map(int, klok.split(":"))
+                    klaar_k = nu.replace(hour=uur_k, minute=minuut_k, second=0, microsecond=0)
+                    for moment in (klaar_k - dt.timedelta(hours=1), klaar_k):
+                        sleutel = f"{moment:%Y-%m-%d %H:%M}"
+                        if moment >= begin_b and nu >= moment and sleutel not in verloop.soc_om:
+                            verloop.soc_om[sleutel] = wereld.auto.soc
 
             if (verloop.klaar_tijd is not None and verloop.soc_bij_klaar_tijd is None
                     and nu >= verloop.klaar_tijd):

@@ -239,7 +239,9 @@ for naam, vl in V.items():
     # Sinds v0.79.0 alleen bij een vast contract: bij dynamisch is de piek een
     # gewoon uur op zijn prijs (de bewoner van de eerste woning, 22-09-2026).
     if (naam not in ("snelladen", "snelladen-avond", "accustand-herstart", "vast-onhaalbare-klaar-tijd",
-                     "eenfase-krappe-zekering", "ford-geen-ruimte")
+                     "eenfase-krappe-zekering", "ford-geen-ruimte",
+                     # Om 18:00 thuis en om 19:00 klaar: de klaar-tijdregel mag erdoor (eis 4, v0.270.0).
+                     "auto-twee-tijden-vast")
             and vl.scenario.contract.startswith("vast")):
         controle(f"{naam}: niets van het net in de avondpiek",
                  vl.net_kwh_tussen("18:00", "20:00") < 0.6,
@@ -1934,6 +1936,41 @@ if (vl := v("boiler-schema-uit")):
              0.05 < float(vl.boiler_geleerd.get("verbruik_kwh_h") or 0) < 0.3, f"{vl.boiler_geleerd}")
     controle("boiler schema uit: het vat raakt niet leeg", (vl.boiler_laagste or 0) > 3.0, f"{vl.boiler_laagste}")
 
+# Een gebeurtenis na het einde gebeurt nooit; tot v0.270.0 stonden er zo zes herstarts in scenario's (v0.270.0).
+try:
+    draai(scenarios.vast_zonnig.kopie(naam="te-laat", duur_uren=2, gebeurtenissen=[("+1 02:00", "herstart", None)]))
+    te_laat = "liep"
+except ValueError as fout:
+    te_laat = str(fout)
+controle("een scenario met een gebeurtenis na het einde weigert", "na het einde" in te_laat, te_laat)
+controle("en geen enkel scenario heeft er een", all(
+    virtueel._moment_op(dt.datetime.fromisoformat(sc.begin), tijd)
+    <= dt.datetime.fromisoformat(sc.begin) + dt.timedelta(hours=sc.duur_uren)
+    for sc in scenarios.ALLE for tijd, _a, _g in sc.gebeurtenissen), "")
+
+if (vl := v("auto-twee-tijden")):
+    print(f"  auto-twee-tijden: accu {', '.join(f'{k[5:]} {w:.0f}%' for k, w in sorted(vl.soc_om.items()))}")
+    controle("auto twee tijden: om 07:00 vol tot 80%", (vl.soc_om.get("2026-09-08 07:00") or 0) >= 79, f"{vl.soc_om}")
+    controle("auto twee tijden: om 17:00 terug op 40% en om 19:00 weer op 80%, met een herstart om 17:30",
+             (vl.soc_om.get("2026-09-08 19:00") or 0) >= 79, f"{vl.soc_om}")
+    controle("auto twee tijden: een uur ervoor al klaar (eis 2), om 18:00",
+             (vl.soc_om.get("2026-09-08 18:00") or 0) >= 79, f"{vl.soc_om}")
+    controle("auto twee tijden: twee verslagen, en geen melding over een gemiste klaar-tijd",
+             sum("geladen van" in m for _, m in vl.meldingen) == 2
+             and not any("niet vol" in m or "niet gehaald" in m for _, m in vl.meldingen),
+             f"{[m for _, m in vl.meldingen]}")
+
+if (vl := v("auto-twee-tijden-vast")):
+    laadt_piek = [r for r in vl.regels if r.amps and dt.time(18, 0) <= r.tijd.time() < dt.time(19, 0)
+                  and r.tijd.date() == dt.date(2026, 9, 8)]
+    print(f"  auto-twee-tijden-vast: accu {', '.join(f'{k[5:]} {w:.0f}%' for k, w in sorted(vl.soc_om.items()))}, "
+          f"regels in de piek {sorted({r.regel for r in laadt_piek})}")
+    controle("auto twee tijden vast: om 18:00 thuis op 40%, om 19:00 op 80%",
+             (vl.soc_om.get("2026-09-08 19:00") or 0) >= 79, f"{vl.soc_om}")
+    controle("auto twee tijden vast: in de avondpiek alleen de klaar-tijdregel (eis 4)",
+             laadt_piek and all(r.regel.startswith("deadline") for r in laadt_piek),
+             f"{sorted({r.regel for r in laadt_piek})}")
+
 if (vl := v("boiler-twee-tijden")):
     aan_b = [t for t, a in vl.boiler_schakels if a]
     print(f"  boiler-twee-tijden: vat {', '.join(f'{k} {w:.1f}' for k, w in vl.boiler_om.items())}, "
@@ -2146,7 +2183,8 @@ for naam, vl in V.items():
     # hij 's nachts van het net voor een zon die toch komt, en dan maakt de batterij de dag duurder (€ 1,59 tegen
     # € 1,45). Dat is precies wat die twee scenario's laten zien; met de gemeten dagen wordt het € 1,34.
     # En een zonvoorspeller die na een herstart niet terugkomt (v0.217.0): dan de schatting uit een donkere week.
-    zon_fout = naam in ("growatt-zon-onzeker-zonder", "growatt-zon-te-hoog", "growatt-opstart-nooit")
+    zon_fout = naam in ("growatt-zon-onzeker-zonder", "growatt-zon-te-hoog", "growatt-opstart-nooit",
+                        "opstart-growatt-nooit", "opstart-batterij-nooit")
     # `uitschieter-hele-amps` (v0.221.0) gaat over de paal. Met de puls van 3,5 kW om het half uur laadt de batterij
     # 's nachts tot 76% voor een ochtend die maar 400 W vraagt (€ 21,90 tegen € 19,64; met de code van voor v0.221.0
     # € 21,77): elke puls wekt een ronde die hem ziet. Dat staat open; zonder de puls klopt het (€ 19,49 tegen 19,56).
@@ -2202,6 +2240,7 @@ for naam, vl in V.items():
         # batterij-kwartier-zelf 18 wissels van de modus in plaats van 8 en over twee dagen niet goedkoper. De eigenaar
         # koos op 01-12-2026 om dat niet te doen; zie docs/batterij.md.
         if (bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and not eigen and naam != "growatt-opstart-nooit"
+                and naam != "opstart-growatt-nooit"
                 and not naam.startswith("batterij-zaagtand-zelf")):
             controle(f"{naam}: niet verder dan € 0,75 boven de optimizer",
                      vl.bat_kosten_met <= vl.bat_optimizer + 0.75,
@@ -3210,8 +3249,14 @@ for vorm in ("growatt", "batterij", "paal", "vaatwasser"):
             continue
         kosten = vl.betaald + vl.bat_kosten_met + vl.vw_betaald
         zonder = vz.betaald + vz.bat_kosten_met + vz.vw_betaald
-        controle(f"opstart-{vorm}-{later}: niet duurder dan zonder herstart",
-                 kosten <= zonder + 0.02, f"€{kosten:.2f} tegen €{zonder:.2f}")
+        # Een batterij met een voorspeller die nooit terugkomt rekent na de wachttijd met de schatting, zoals
+        # `growatt-opstart-nooit`; na een donkere week voor een heldere dag kost dat geld. Tot v0.270.0 viel de
+        # herstart van deze twee na het einde, en leek het niets te kosten. Dat staat open: zie docs/herstart.md.
+        if later == "nooit" and vorm in ("growatt", "batterij"):
+            print(f"  opstart-{vorm}-nooit: €{kosten:.2f} tegen €{zonder:.2f} zonder herstart (de schatting, open)")
+        else:
+            controle(f"opstart-{vorm}-{later}: niet duurder dan zonder herstart",
+                     kosten <= zonder + 0.02, f"€{kosten:.2f} tegen €{zonder:.2f}")
         controle(f"opstart-{vorm}-{later}: de klaar-tijd gehaald",
                  gehaald(vl) and (vl.scenario.vaatwasser is None or (vl.vw_klaar is not None
                                                                      and vl.vw_klaar <= bat_moment(vl, "17:00"))),

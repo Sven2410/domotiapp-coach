@@ -897,7 +897,7 @@ vaatwasser_vroeg_verwacht = vaatwasser_vroeg.kopie(
 # de hele beurt.
 vaatwasser_herstart = vaatwasser_avond.kopie(
     naam="vaatwasser-herstart", uitleg="dynamisch, om 19:00 vrijgegeven, en om 03:00 herstart Home Assistant midden in de beurt: de telling gaat door en het verslag gaat over de hele beurt",
-    gebeurtenissen=[("19:00", "vaatwasser_vrijgeven", None), ("+1 03:00", "herstart", None)],
+    gebeurtenissen=[("19:00", "vaatwasser_vrijgeven", None), ("03:00", "herstart", None)],
 )
 # Een vaatwasser die even van het netwerk is (v0.242.0), naar een klantwoning in de nacht van 15 op 16-11-2026
 # en 16 op 17-11: de druk op start van 01:59 gaat mis (de verbinding gaat dicht), van 02:00 tot 02:03 zegt alles
@@ -1091,7 +1091,31 @@ boiler_twee_tijden = boiler_nacht.kopie(
     boiler=Boiler(inhoud_kwh=3.0, tappen={"07:30": 3.0, "18:30": 2.0}),
     boiler_klaar_om="07:00", boiler_ook_klaar_om=["18:00"],
     begin="2026-09-07 18:00", duur_uren=26,
-    gebeurtenissen=[("+1 12:00", "herstart", None)],
+    gebeurtenissen=[("12:00", "herstart", None)],
+)
+
+# --- meer klaar-tijden voor de paal (v0.270.0) -----------------------------------
+#
+# Een bewoner van een klantwoning op 13-12-2026: "Moet op maandag om 7u vol zijn, moet op dinsdag om
+# 7u én 19u vol zijn (want ik moet dinsdags trainen)." Klaar om 07:00 en om 19:00, elke dag, in de
+# winter (geen zon). De bus rijdt dinsdag om 07:10 weg, komt om 17:00 terug op 40% en moet om 19:00
+# op 80% zijn, een uur ervoor al (eis 2). Met een herstart halverwege.
+BUS_TRAINEN = replace(BUS_DRIE, soc=50.0, doel=80.0)
+auto_twee_tijden = dyn_geen_zon.kopie(
+    naam="auto-twee-tijden",
+    uitleg="dynamisch, klaar om 07:00 en om 19:00; de bus rijdt om 07:10 weg en komt om 17:00 terug op 40%, met een herstart om 17:30",
+    auto=BUS_TRAINEN, klaar_om="07:00", ook_klaar_om=["19:00"],
+    begin="2026-09-07 19:55", kabel_erin="20:00", duur_uren=25,
+    gebeurtenissen=[("07:10", "kabel_uit", None), ("17:00", "kabel_in", 40.0), ("17:30", "herstart", None)],
+)
+# Een vast contract: 18:00 tot 20:00 is de avondpiek dicht (eis 4). Komt de bus pas om 18:00 thuis, dan
+# mag de klaar-tijdregel erdoor, zoals bij elke klaar-tijd.
+auto_twee_tijden_vast = vast_geen_zon.kopie(
+    naam="auto-twee-tijden-vast",
+    uitleg="vast contract, klaar om 07:00 en om 19:00; de bus komt om 18:00 terug op 40%: de klaar-tijdregel laadt in de avondpiek",
+    auto=BUS_TRAINEN, klaar_om="07:00", ook_klaar_om=["19:00"],
+    begin="2026-09-07 19:55", kabel_erin="20:00", duur_uren=25,
+    gebeurtenissen=[("07:10", "kabel_uit", None), ("18:00", "kabel_in", 40.0)],
 )
 
 # --- de airco (v0.119.0) ------------------------------------------------------
@@ -1402,7 +1426,7 @@ herstart_groep = Scenario(
         "2026-09-08": [0.351, 0.339, 0.330, 0.330, 0.326, 0.328, 0.345, 0.36] + [0.30] * 16,
     }),
     gebeurtenissen=[("22:05", "soc_opgeven", 40), ("23:30", "herstart", None),
-                    ("+1 00:40", "herstart", None), ("+1 00:40", "sensor_weg", ("status", 2))],
+                    ("00:40", "herstart", None), ("00:40", "sensor_weg", ("status", 2))],
 )
 herstart_groep_zonder = herstart_groep.kopie(
     naam="herstart-groep-zonder", uitleg="dezelfde nacht zonder herstarts: zo hoort het te gaan",
@@ -2237,7 +2261,8 @@ growatt_opstart_nooit = growatt_opstart.kopie(
 # minuten terug, of niet. Zolang hij wacht (`_bron_wacht_tot`) plant hij niets van het net in: geen schema in de
 # Growatt, geen netladen van een batterij, en de paal en een programma beginnen niet op prijs. Per vorm een
 # beginstand zonder herstart om tegen te meten. Bij de bouw ook met 1 en 20 minuten, en op de code van v0.252.0: in
-# alle vier de vormen kwam er hetzelfde uit als zonder herstart. De schatting stuurde ze hier niet de verkeerde kant
+# alle vier de vormen kwam er hetzelfde uit als zonder herstart. Dat klopte voor de growatt en de batterij niet: hun
+# herstart stond op "+1 02:00" en viel na het einde (v0.270.0). Komt de voorspeller nooit terug, dan kosten ze meer. De schatting stuurde ze hier niet de verkeerde kant
 # op (de paal wachtte ook op de schatting op de zon van 10:00). Dit raster bewaakt dat wachten niets kost en de
 # klaar-tijd haalt; wat het wachten zelf doet meet proef 288 in test_coach.py, en `growatt-opstart` het schema.
 OPSTART_DONKER = dict(weer="regen", opwek_eerder=0.2)
@@ -2259,11 +2284,11 @@ def _opstart_raster(basis: Scenario, naam: str, wanneer: str) -> list[Scenario]:
 
 OPSTART_GROWATT = _opstart_raster(growatt_zon_onzeker_zonder.kopie(
     uitleg="Growatt leeg om 21:30, bi-horário, een donkere week en morgen helder", zon=Zon(wolken="helder", piek_kw=2.5),
-    **OPSTART_DONKER), "opstart-growatt", "+1 02:00")
+    **OPSTART_DONKER), "opstart-growatt", "02:00")
 OPSTART_BATTERIJ = _opstart_raster(batterij_zomer.kopie(
     uitleg="dynamisch, een batterij die de coach stuurt, op 10% om 21:30, een donkere week en morgen helder",
     batterij=Batterij(soc=10.0), begin="2026-09-07 21:25", duur_uren=22, **OPSTART_DONKER),
-    "opstart-batterij", "+1 02:00")
+    "opstart-batterij", "02:00")
 OPSTART_PAAL = _opstart_raster(dyn_zonnig.kopie(
     uitleg="dynamisch, de bus op 30% om 21:30 erin, klaar om 17:00, een donkere week en morgen helder",
     begin="2026-09-07 21:25", kabel_erin="21:30", klaar_om="17:00", duur_uren=21, **OPSTART_DONKER),
@@ -2403,7 +2428,7 @@ paal_offline_herladen_nacht = paal_offline_nacht.kopie(
     naam="paal-offline-herladen-nacht",
     uitleg="paal-offline-nacht, met 18 minuten online na herladen, en om 04:31 een herstart van Home Assistant",
     paal_cache_min=18,
-    gebeurtenissen=[("21:50", "automaat", False), ("+1 04:31", "herstart", None), ("+1 08:00", "automaat", True)],
+    gebeurtenissen=[("21:50", "automaat", False), ("04:31", "herstart", None), ("+1 08:00", "automaat", True)],
 )
 alfen_offline_herladen = alfen_zonnig.kopie(
     naam="alfen-offline-herladen",
@@ -2559,6 +2584,7 @@ ALLE = [
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
+    auto_twee_tijden, auto_twee_tijden_vast,
     airco_zon, airco_plaatje, airco_bewoner, airco_goedkoop, airco_geen_zon, airco_cozytouch, airco_leren,
     *KLANTWONING,
     *BATTERIJ,

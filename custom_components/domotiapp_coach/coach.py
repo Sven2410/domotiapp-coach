@@ -139,6 +139,7 @@ from .planner import (
     Boiler,
     BOILER_KIJKEN,
     BOILER_STIL_MIN,
+    MEER_KLAAR_TYPES,
     BOILER_VERDACHT,
     BOILER_VERGEEFS,
     DRAAIT,
@@ -3446,7 +3447,7 @@ class ChargerCoach:
         klaar = self._volgende_klaar(settings, device, now)
         if profiel is None or tijd is None or klaar is None:
             return
-        deadline, venster = klaar
+        deadline, venster, vorige = klaar
         sleutel = deadline.isoformat()
         if self._herinnerd.get(device_id) == sleutel:
             return
@@ -3477,7 +3478,7 @@ class ChargerCoach:
                 efficiency=self._rendement_uit(settings, device_id, auto_id),
             )
             nodig = hours_needed(auto, int(amps))
-        om = herinnering_moment(deadline, tijd, nodig)
+        om = herinnering_moment(deadline, tijd, nodig, vorige)
         if now < om or _tussen(om, now) > HERINNERING_TE_LAAT:
             return
         naam = _hoofdletter(str(profiel.get("name") or "").strip() or t("de auto"))
@@ -3510,17 +3511,24 @@ class ChargerCoach:
 
     def _volgende_klaar(
         self, settings: dict[str, Any], device: dict[str, Any], now: datetime
-    ) -> tuple[datetime, DayWindow] | None:
-        """De eerstvolgende klaar-tijd die aanstaat, met de dag van het schema erbij, of None."""
+    ) -> tuple[datetime, DayWindow, datetime | None] | None:
+        """De eerstvolgende klaar-tijd die aanstaat, met de dag van het schema en de klaar-tijd ervoor, of None.
+
+        Elke klaar-tijd van een dag telt (v0.270.0): na die van 07:00 is het die van 19:00, en dan is 07:00
+        de vorige. Die van gisteren telt mee als vorige, verder terug niet.
+        """
         dagen = self._days(settings, device)
-        for extra in range(8):
+        vorige: datetime | None = None
+        for extra in range(-1, 8):
             dag = now.date() + timedelta(days=extra)
             venster = dagen.get(dag.weekday())
             if venster is None or not venster.enabled or venster.done_by is None:
                 continue
-            moment = datetime.combine(dag, venster.done_by)
-            if moment > now:
-                return moment, venster
+            for klok in sorted({venster.done_by, *venster.also_done_by}):
+                moment = datetime.combine(dag, klok)
+                if moment > now:
+                    return moment, venster, vorige
+                vorige = moment
         return None
 
     @staticmethod
@@ -15193,10 +15201,11 @@ class ChargerCoach:
             return max(10.0, min(100.0, waarde))
 
         def klaar(bron: dict[str, Any]) -> tuple[time | None, tuple[time, ...]]:
-            # Bij een boiler mag een dag meer klaar-tijden hebben (v0.269.0, `also_done_by`). Staat
-            # alleen een extra tijd ingevuld, dan is de vroegste de gewone.
+            # Bij een boiler mag een dag meer klaar-tijden hebben (v0.269.0, `also_done_by`), en bij een
+            # laadpaal sinds v0.270.0: klaar om 07:00 én om 19:00. Staat alleen een extra tijd ingevuld,
+            # dan is de vroegste de gewone.
             eerste = tijd(bron, "done_by")
-            if device.get("type") != "boiler":
+            if device.get("type") not in MEER_KLAAR_TYPES:
                 return eerste, ()
             meer = sorted({m for m in (_time(w) for w in (bron.get("also_done_by") or [])) if m is not None})
             if eerste is None and meer:

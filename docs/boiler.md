@@ -129,8 +129,8 @@ uur de kritieke melding "De coach zet ... wel aan, maar er loopt geen stroom". O
 
 **Meer klaar-tijden op een dag.** Dezelfde bewoner: "Ik wil dat hij om 7.00 én 18.00 klaar is." Een boiler kan nu
 naast de gewone klaar-tijd tot drie extra hebben, voor elke dag of per dag (`also_done_by`, knop "Nog een klaar-tijd").
-`resolve_window` neemt de eerstvolgende die nog moet komen: na 07:00 is dat 18:00 dezelfde dag. Alleen bij een boiler;
-de paal houdt één "klaar om" (eis 5, `_days` in coach.py leest het voor een paal niet).
+`resolve_window` neemt de eerstvolgende die nog moet komen: na 07:00 is dat 18:00 dezelfde dag. Sinds v0.270.0 ook
+bij een laadpaal (`MEER_KLAAR_TYPES`, docs/laadpaal.md); de rest houdt één klaar-tijd.
 
 **Een beurt die loopt maakt hij af.** Het virtuele huis liet zien dat de coach de stroom eraf haalde zodra de
 klaar-tijd voorbij was, midden in een beurt, omdat de som al "genoeg" zei. Dan mat hij nooit "vol", bleef het laatste

@@ -53,7 +53,11 @@ class KlaarOmTime(CoachEntiteit, TimeEntity):
     async def async_set_value(self, value: time) -> None:
         # Alle drie de tijden tegelijk, zoals `domotiapp_coach/device/schedule`
         # het vraagt; van een laadpaal blijven de twee andere leeg (eis 5).
-        await async_schema(
-            self.hass, self._device_id,
-            window={"not_before": "", "start_by": "", "done_by": f"{value.hour:02d}:{value.minute:02d}"},
-        )
+        # De extra klaar-tijden blijven staan (v0.270.0): deze entiteit is de eerste, en een kaart die
+        # hem verzet haalt die van 19:00 niet weg.
+        klok = f"{value.hour:02d}:{value.minute:02d}"
+        meer = [m for m in paal_schema(self._settings, self._device_id)["ook_klaar_om"] if m != klok]
+        venster = {"not_before": "", "start_by": "", "done_by": klok}
+        if meer:
+            venster["also_done_by"] = meer
+        await async_schema(self.hass, self._device_id, window=venster)

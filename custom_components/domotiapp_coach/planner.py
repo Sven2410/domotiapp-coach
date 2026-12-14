@@ -610,10 +610,15 @@ class DayWindow:
     # Tot hoeveel procent de auto op deze klaar-tijd geladen moet zijn, of None:
     # dan de algemene limiet (v0.96.0). Alleen bij een laadpaal.
     target: float | None = None
-    # Meer klaar-tijden op dezelfde dag (v0.269.0), alleen bij een boiler: warm om 07:00 én om
-    # 18:00. Een bewoner van een klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00 klaar
-    # is." De paal houdt één "klaar om" (eis 5).
+    # Meer klaar-tijden op dezelfde dag (v0.269.0): warm om 07:00 én om 18:00. Een bewoner van een
+    # klantwoning op 13-12-2026: "Ik wil dat hij om 7.00 én 18.00 klaar is." Sinds v0.270.0 ook bij
+    # een laadpaal, en dat blijft "klaar om" (eis 5): dezelfde bewoner, "moet op dinsdag om 7u én 19u
+    # vol zijn". Welke typen het mogen: `MEER_KLAAR_TYPES`.
     also_done_by: tuple[time, ...] = ()
+
+
+# De typen met meer klaar-tijden op een dag (`also_done_by`), zoals `meerKlaar` in schedule-sheet.js.
+MEER_KLAAR_TYPES = ("boiler", "laadpaal")
 
 
 @dataclass
@@ -1608,8 +1613,8 @@ def resolve_window(now: datetime, days: dict[int, DayWindow]) -> Window:
         if day is None or not day.enabled or day.done_by is None:
             continue
 
-        # De eerste klaar-tijd van die dag die nog moet komen; bij een boiler kunnen het er meer
-        # zijn (v0.269.0), en na die van 07:00 is het die van 18:00.
+        # De eerste klaar-tijd van die dag die nog moet komen; bij een boiler (v0.269.0) en een
+        # laadpaal (v0.270.0) kunnen het er meer zijn, en na die van 07:00 is het die van 18:00.
         # "Gemist" blijft wat het was: de klaar-tijd van vandaag is voorbij en de volgende ligt op een
         # andere dag.
         deadline = None
@@ -6358,16 +6363,26 @@ def herinnering_drempel(
     return float(instelling.get("below_percent") or 0), None
 
 
-def herinnering_moment(deadline: datetime, tijd: time, nodig_uren: float | None) -> datetime:
+def herinnering_moment(
+    deadline: datetime, tijd: time, nodig_uren: float | None, vorige: datetime | None = None
+) -> datetime:
     """Wanneer de herinnering gaat voor deze klaar-tijd.
 
     Op de gekozen tijd, de laatste keer vóór de klaar-tijd. Haalt de coach de klaar-tijd vanaf dan niet
     meer, met zijn uur reserve (eis 2, `_latest_start`), dan een half uur vóór het laatste moment.
+
+    `vorige` is de klaar-tijd die ervoor kwam (v0.270.0, meer klaar-tijden op een dag). Ligt de gekozen
+    tijd daar niet na, dan hoort die tijd bij de vorige: om 21:00 gaat het over 07:00, niet over 19:00. Dan
+    alleen het half uur vóór het laatste moment, en ligt ook dat niet na de vorige, dan geen herinnering
+    (de klaar-tijd zelf, en die komt nooit): anders kwam hij meteen nadat de auto om 07:10 wegreed.
     """
     om = datetime.combine(deadline.date(), tijd, tzinfo=deadline.tzinfo)
     if om >= deadline:
         om = datetime.combine(deadline.date() - timedelta(days=1), tijd, tzinfo=deadline.tzinfo)
     laatste = _latest_start(deadline, nodig_uren)
-    if laatste is not None:
-        om = min(om, echt_verder(laatste, -HERINNERING_VOOR))
+    krap = echt_verder(laatste, -HERINNERING_VOOR) if laatste is not None else None
+    if vorige is not None and om <= vorige:
+        return krap if krap is not None and krap > vorige else deadline
+    if krap is not None:
+        om = min(om, krap)
     return om

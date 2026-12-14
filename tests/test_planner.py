@@ -4034,6 +4034,27 @@ controle("zonder extra tijden precies zoals het was",
          planner.resolve_window(dt.datetime(2026, 12, 13, 8, 0), {d: planner.DayWindow(done_by=Z82) for d in range(7)}).deadline
          == dt.datetime(2026, 12, 14, 7, 0), "")
 
+print("=== 83. de herinnering bij meer klaar-tijden op een dag (v0.270.0) ===")
+# Klaar om 07:00 en 19:00 op dinsdag 10-11-2026, herinnering om 21:00. Die van maandag 21:00 hoort bij 07:00.
+D83, T83 = dt.datetime, dt.time(21, 0)
+VORIGE83 = D83(2026, 11, 10, 7, 0)
+controle("19:00 na 07:00, 5 uur nodig: om 12:30 (19:00 min 5 uur, het uur reserve en een half uur), niet maandag 21:00",
+         planner.herinnering_moment(D83(2026, 11, 10, 19, 0), T83, 5.0, VORIGE83) == D83(2026, 11, 10, 12, 30), f"{planner.herinnering_moment(D83(2026, 11, 10, 19, 0), T83, 5.0, VORIGE83)}")
+controle("zonder accustand geen herinnering voor 19:00: de klaar-tijd zelf",
+         planner.herinnering_moment(D83(2026, 11, 10, 19, 0), T83, None, VORIGE83) == D83(2026, 11, 10, 19, 0), "")
+controle("ook niet als het laatste moment vóór 07:00 ligt: dan reed hij net weg",
+         planner.herinnering_moment(D83(2026, 11, 10, 19, 0), T83, 12.0, VORIGE83) == D83(2026, 11, 10, 19, 0), "")
+controle("woensdag 07:00 na dinsdag 19:00: gewoon dinsdag 21:00",
+         planner.herinnering_moment(D83(2026, 11, 11, 7, 0), T83, 3.0, D83(2026, 11, 10, 19, 0))
+         == D83(2026, 11, 10, 21, 0), "")
+controle("met een herinnering om 18:00 hoort die bij 19:00, en woensdag 07:00 krijgt alleen het krappe moment",
+         planner.herinnering_moment(D83(2026, 11, 10, 19, 0), dt.time(18, 0), 0.5, VORIGE83) == D83(2026, 11, 10, 17, 0)
+         and planner.herinnering_moment(D83(2026, 11, 11, 7, 0), dt.time(18, 0), 2.0, D83(2026, 11, 10, 19, 0))
+         == D83(2026, 11, 11, 3, 30), "")
+controle("zonder vorige precies zoals het was",
+         planner.herinnering_moment(D83(2026, 11, 3, 7, 0), T83, 3.0) == D83(2026, 11, 2, 21, 0), "")
+controle("de typen met meer klaar-tijden: boiler en laadpaal", planner.MEER_KLAAR_TYPES == ("boiler", "laadpaal"), "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

@@ -456,7 +456,8 @@ def paal_tekst(stand: dict[str, Any] | None) -> str:
 def paal_schema(settings: dict[str, Any], device_id: str) -> dict[str, Any]:
     """Het schema van een paal zoals de kaart het toont: aan, per dag, zeven dagen.
 
-    Index 0 is maandag, zoals `weekday()` in Python en `days[].day` in de opslag.
+    Index 0 is maandag, zoals `weekday()` in Python en `days[].day` in de opslag. `ook_klaar_om` zijn de
+    klaar-tijden die er op die dag bij komen (v0.270.0, `also_done_by`), een lijst, leeg als er geen zijn.
     """
     entry = next(
         (e for e in (settings.get("strategy") or {}).get("schedules") or []
@@ -464,14 +465,21 @@ def paal_schema(settings: dict[str, Any], device_id: str) -> dict[str, Any]:
         None,
     ) or {}
     per_dag = bool(entry.get("per_day"))
-    elke_dag = str((entry.get("window") or {}).get("done_by") or "") or None
-    dagen = [{"aan": not per_dag, "klaar_om": elke_dag} for _ in range(7)]
+
+    def meer(bron: dict[str, Any]) -> list[str]:
+        return [str(m) for m in (bron.get("also_done_by") or []) if m]
+
+    venster = entry.get("window") or {}
+    elke_dag = str(venster.get("done_by") or "") or None
+    dagen = [{"aan": not per_dag, "klaar_om": elke_dag, "ook_klaar_om": meer(venster)} for _ in range(7)]
     if per_dag:
         for dag in entry.get("days") or []:
             nummer = dag.get("day")
             if isinstance(nummer, int) and 0 <= nummer <= 6:
-                dagen[nummer] = {"aan": bool(dag.get("enabled")), "klaar_om": str(dag.get("done_by") or "") or None}
-    return {"schema_aan": bool(entry.get("enabled")), "per_dag": per_dag, "klaar_om": elke_dag, "schema_dagen": dagen}
+                dagen[nummer] = {"aan": bool(dag.get("enabled")), "klaar_om": str(dag.get("done_by") or "") or None,
+                                 "ook_klaar_om": meer(dag)}
+    return {"schema_aan": bool(entry.get("enabled")), "per_dag": per_dag, "klaar_om": elke_dag,
+            "ook_klaar_om": meer(venster), "schema_dagen": dagen}
 
 
 def paal_sessie(stand: dict[str, Any] | None) -> dict[str, Any] | None:
