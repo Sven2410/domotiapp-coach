@@ -1094,6 +1094,45 @@ boiler_twee_tijden = boiler_nacht.kopie(
     gebeurtenissen=[("12:00", "herstart", None)],
 )
 
+# --- de boiler aan op zon vanaf een eigen drempel (v0.271.0) --------------------------
+#
+# Een bewoner van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten", met een
+# nalooptijd en een hysterese. Een dak van 3 kW met wolkjes die om de paar minuten de zon wegnemen, een element
+# van 2 kW en om 08:30 een bad. Zonder drempel (`-zonder`) alleen als de zon het hele element draagt; met
+# drempel 1000 W, hysterese 200 W en 5 minuten naloop; en alleen de drempel (`-kaal`), om het pendelen te zien.
+BOILER_ZON_GELEERD = {"heat_w": 2000.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.25, "kwh_sinds_vol": 0.0,
+                      "vol_sinds": "2026-09-07T06:00:00", "getrokken_op": "2026-09-07T06:00:00", "runs": 3}
+boiler_zon_drempel_zonder = vast_zonnig.kopie(
+    naam="boiler-zon-drempel-zonder",
+    uitleg="vast contract, dak van 3 kW met wolkjes, element 2 kW, om 08:30 een bad; geen eigen drempel",
+    auto=VOL, kabel_erin=None, zon=Zon(wolken="wolkjes", piek_kw=3.0),
+    boiler=Boiler(inhoud_kwh=4.0, tappen={"08:30": 2.5}),
+    boiler_klaar_om="18:00", boiler_geleerd=BOILER_ZON_GELEERD,
+    begin="2026-09-07 07:55", duur_uren=12,
+)
+boiler_zon_drempel_kaal = boiler_zon_drempel_zonder.kopie(
+    naam="boiler-zon-drempel-kaal", uitleg="dezelfde dag, aan vanaf 1000 W zon, zonder hysterese en naloop",
+    boiler_instelling={"sun_from_w": 1000},
+)
+boiler_zon_drempel = boiler_zon_drempel_zonder.kopie(
+    naam="boiler-zon-drempel",
+    uitleg="dezelfde dag, aan vanaf 1000 W zon, hysterese 200 W, 5 minuten naloop, en een herstart midden in een naloop",
+    boiler_instelling={"sun_from_w": 1000, "sun_hysteresis_w": 200, "sun_overrun_min": 5},
+    gebeurtenissen=[("10:30", "herstart", None)],
+)
+# Met een batterij boven de boiler in de voorrang bij zon: pas als die niets meer opneemt, is er overschot.
+boiler_zon_drempel_accu = boiler_zon_drempel.kopie(
+    naam="boiler-zon-drempel-accu",
+    uitleg="dezelfde dag en drempel, met een batterij op 60% die bij zon voor de boiler gaat",
+    batterij=Batterij(soc=60.0), zon_voorrang=[{"device": "batterij"}, {"device": "boiler"}],
+    gebeurtenissen=[],
+)
+
+boiler_zon_drempel_accu_zonder = boiler_zon_drempel_accu.kopie(
+    naam="boiler-zon-drempel-accu-zonder", uitleg="dezelfde dag met de batterij erboven, zonder eigen drempel",
+    boiler_instelling={},
+)
+
 # --- meer klaar-tijden voor de paal (v0.270.0) -----------------------------------
 #
 # Een bewoner van een klantwoning op 13-12-2026: "Moet op maandag om 7u vol zijn, moet op dinsdag om
@@ -2585,6 +2624,8 @@ ALLE = [
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     auto_twee_tijden, auto_twee_tijden_vast,
+    boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
+    boiler_zon_drempel_accu_zonder,
     airco_zon, airco_plaatje, airco_bewoner, airco_goedkoop, airco_geen_zon, airco_cozytouch, airco_leren,
     *KLANTWONING,
     *BATTERIJ,

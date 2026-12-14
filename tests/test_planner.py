@@ -4055,6 +4055,57 @@ controle("zonder vorige precies zoals het was",
          planner.herinnering_moment(D83(2026, 11, 3, 7, 0), T83, 3.0) == D83(2026, 11, 2, 21, 0), "")
 controle("de typen met meer klaar-tijden: boiler en laadpaal", planner.MEER_KLAAR_TYPES == ("boiler", "laadpaal"), "")
 
+print("=== 84. de boiler aan op zon vanaf een eigen drempel, met hysterese en naloop (v0.271.0) ===")
+import dataclasses  # noqa: E402
+N84 = dt.datetime(2026, 9, 7, 11, 0)
+B84 = planner.Boiler(heat_w=2000.0)
+GEEN84 = planner.Decision(False, 0, "", rule=None)
+
+
+def zon84(surplus, piek=False, **velden):
+    # Geen besluit is GEEN84, zodat een fout een FOUT geeft en geen crash.
+    return planner.boiler_zon(N84, dataclasses.replace(B84, **velden), surplus, piek=piek) or GEEN84
+controle("zonder drempel zoals het was: aan bij 2000 W, niet bij 1999", zon84(2000).rule == "zon" and zon84(1999).rule is None, "")
+controle("drempel 1000: aan bij 1000 W, met de rest van het net", zon84(1000, zon_drempel_w=1000.0).rule == "zon-drempel"
+         and "boven je drempel van 1000 W" in zon84(1000, zon_drempel_w=1000.0).reason, f"{zon84(1000, zon_drempel_w=1000.0)}")
+controle("drempel 1000: niet bij 999 als hij nog niet draait", zon84(999, zon_drempel_w=1000.0).rule is None, "")
+controle("hysterese 200: draait hij, dan aan tot 800 W", zon84(800, zon_drempel_w=1000.0, zon_hysterese_w=200.0, zon_draait=True).charge
+         and zon84(799, zon_drempel_w=1000.0, zon_hysterese_w=200.0, zon_draait=True).rule is None, "")
+controle("hysterese zonder dat hij draait telt niet", zon84(900, zon_drempel_w=1000.0, zon_hysterese_w=200.0).rule is None, "")
+n84 = zon84(500, zon_drempel_w=1000.0, zon_hysterese_w=200.0, zon_naloop=dt.timedelta(minutes=5), zon_draait=True)
+controle("naloop 5 minuten: eronder loopt hij door tot 11:05", n84.rule == "zon-naloop" and "tot 11:05" in n84.reason, f"{n84}")
+controle("een naloop die al liep: tot de bewaarde tijd, niet opnieuw vijf minuten",
+         "tot 11:03" in zon84(0, zon_drempel_w=1000.0, zon_naloop=dt.timedelta(minutes=5), zon_draait=True,
+                             zon_naloop_tot=dt.datetime(2026, 9, 7, 11, 3)).reason, "")
+controle("een naloop die voorbij is: uit", zon84(0, zon_drempel_w=1000.0, zon_naloop=dt.timedelta(minutes=5), zon_draait=True,
+                                                zon_naloop_tot=dt.datetime(2026, 9, 7, 10, 59)).rule is None, "")
+controle("komt de zon terug boven de drempel, dan gewoon aan", zon84(1200, zon_drempel_w=1000.0, zon_draait=True,
+         zon_naloop_tot=dt.datetime(2026, 9, 7, 11, 3)).rule == "zon-drempel", "")
+controle("na een herstart zonder meting: de lopende naloop maakt hij af",
+         zon84(None, zon_drempel_w=1000.0, zon_naloop_tot=dt.datetime(2026, 9, 7, 11, 3)).rule == "zon-naloop"
+         and zon84(None, zon_drempel_w=1000.0).rule is None, "")
+controle("avondpiek van een vast contract (eis 4): geen net erbij, dus alleen het hele element en geen naloop",
+         zon84(1500, piek=True, zon_drempel_w=1000.0).rule is None and zon84(2000, piek=True, zon_drempel_w=1000.0).rule == "zon"
+         and zon84(0, piek=True, zon_drempel_w=1000.0, zon_naloop_tot=dt.datetime(2026, 9, 7, 11, 3)).rule is None
+         and zon84(None, piek=True, zon_naloop_tot=dt.datetime(2026, 9, 7, 11, 3)).rule is None, "")
+controle("een drempel boven het element: pas vanaf de drempel", zon84(2500, zon_drempel_w=3000.0).rule == "zon"
+         and zon84(1500, zon_drempel_w=3000.0).rule is None, "")
+controle("de instelling: leeg, nul en negatief zijn zoals het was",
+         planner.boiler_zon_instelling({}) == {"drempel_w": None, "hysterese_w": 0.0, "naloop": dt.timedelta(0)}
+         and planner.boiler_zon_instelling({"boiler": {"sun_from_w": 0, "sun_hysteresis_w": -5, "sun_overrun_min": ""}})
+         == {"drempel_w": None, "hysterese_w": 0.0, "naloop": dt.timedelta(0)}
+         and planner.boiler_zon_instelling({"boiler": {"sun_from_w": 1000, "sun_hysteresis_w": 200, "sun_overrun_min": 5}})
+         == {"drempel_w": 1000.0, "hysterese_w": 200.0, "naloop": dt.timedelta(minutes=5)}, "")
+# In plan_boiler: de klaar-tijd en een vol vat gaan voor, en de zon staat boven het rekenen.
+V84 = planner.Window(enabled=True, deadline=dt.datetime(2026, 9, 7, 18, 0))
+VOL84 = dataclasses.replace(B84, vol_kwh=6.0, verbruik_kwh_h=0.25, vol_sinds=dt.datetime(2026, 9, 7, 6, 0),
+                            zon_drempel_w=1000.0)
+b84 = planner.plan_boiler(N84, [], planner.Tariff(), planner.Forecast(), V84, VOL84, surplus_w=1200.0)
+controle("plan_boiler: met 1200 W zon en drempel 1000 aan", b84.charge and b84.rule == "zon-drempel", f"{b84}")
+b84 = planner.plan_boiler(N84, [], planner.Tariff(), planner.Forecast(), V84,
+                          dataclasses.replace(VOL84, vol_sinds=dt.datetime(2026, 9, 7, 10, 55)), surplus_w=1200.0)
+controle("plan_boiler: een vat dat net vol was blijft uit", not b84.charge and b84.rule == "genoeg", f"{b84}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

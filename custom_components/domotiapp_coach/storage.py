@@ -131,6 +131,8 @@ VOORKEUREN_AUTO = frozenset({"target_percent", "wake_mode"})
 # Een airco (v0.119.0): de temperatuur, waarop hij aan mag (v0.119.1), en de
 # pauze. Het typeplaatje is van de installateur.
 VOORKEUREN_AIRCO = frozenset({"target_c", "run_on", "paused"})
+# Een boiler (v0.271.0): aan op zonoverschot vanaf een eigen drempel, met hysterese en naloop.
+VOORKEUREN_BOILER = frozenset({"sun_from_w", "sun_hysteresis_w", "sun_overrun_min"})
 VOORKEUREN_ACCU = frozenset({
     "reserve_enabled", "reserve_percent", "trade", "grid_charge", "grid_charge_below", "grid_charge_min_gain",
     "trade_above",
@@ -166,6 +168,10 @@ def voorkeuren_bijwerken(
             if soort != "airco" or not set(waarde) <= VOORKEUREN_AIRCO:
                 raise ValueError(t("{veld} hoort niet bij een {soort}", veld=veld, soort=soort))
             apparaat["airco"] = {**(apparaat.get("airco") or {}), **waarde}
+        elif veld == "boiler":
+            if soort != "boiler" or not set(waarde) <= VOORKEUREN_BOILER:
+                raise ValueError(t("{veld} hoort niet bij een {soort}", veld=veld, soort=soort))
+            apparaat["boiler"] = {**(apparaat.get("boiler") or {}), **waarde}
         elif veld == "cars":
             if soort != "laadpaal":
                 raise ValueError(t("{veld} hoort niet bij een {soort}", veld=veld, soort=soort))

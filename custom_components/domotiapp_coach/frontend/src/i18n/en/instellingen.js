@@ -418,4 +418,17 @@ export const INSTELLINGEN = {
   "Op een andere fase dan {fase}: {apparaten}. Kies de juiste fase bij het apparaat of hier.": "On a different phase than {fase}: {apparaten}. Choose the right phase with the device or here.",
   "De apparaten op deze groep zeggen elk iets anders: {apparaten}. Kies de juiste fase bij het apparaat of hier.": "The devices on this circuit each say something different: {apparaten}. Choose the right phase with the device or here.",
   "Als de auto niet aan de laadpaal hangt en te weinig heeft voor de volgende klaar-tijd. Wanneer, stel je in bij de laadpaal.": "When the car is not plugged into the charger and has too little for the next ready-by time. You set when at the charger.",
+  // v0.271.0: de boiler aan op zonoverschot vanaf een eigen drempel.
+  "Leeg: vanaf {w} W, wat het element trekt. Dan draait hij helemaal op zon.": "Empty: from {w} W, what the element draws. Then it runs entirely on sun.",
+  "Leeg: pas als de zon het hele element draagt. Dan draait hij helemaal op zon.": "Empty: only when the sun carries the whole element. Then it runs entirely on sun.",
+  "Vanaf {drempel} W: de rest, tot {rest} W, komt van het net.": "From {drempel} W: the rest, up to {rest} W, comes from the grid.",
+  "Vanaf {drempel} W overschot gaat hij aan.": "It switches on from {drempel} W surplus.",
+  "Aan op zon": "On with sun",
+  "Aan vanaf zonoverschot (W)": "On from solar surplus (W)",
+  "het element": "the element",
+  "Hysterese (W)": "Hysteresis (W)",
+  "Hij gaat pas weer uit als het overschot zoveel onder je drempel zakt. Zo springt hij niet aan en uit.": "It only switches off again once the surplus drops this far below your threshold. That way it does not flip on and off.",
+  "Nalooptijd (minuten)": "Run-on time (minutes)",
+  "Zakt het overschot eronder, bijvoorbeeld door een wolk, dan loopt hij nog zo lang door.": "If the surplus drops below it, for instance because of a cloud, it keeps running this long.",
+  "Bij zon staat de boiler niet bovenaan. Wat hoger staat neemt de zon eerst; pas wat daarna over is telt voor de boiler.": "With sun, the water heater is not at the top. What ranks higher takes the sun first; only what is left after that counts for the water heater.",
 };

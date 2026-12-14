@@ -26,6 +26,7 @@ import { clock, duration, huisNu } from "./format.js";
 import { datum, nt, t } from "./i18n.js";
 import { sheetCss } from "./theme.js";
 import { autoMetAccu, heeftZon, klaarTijdTelt } from "./toepassing.js";
+import { zonRegels } from "./voorrang.js";
 
 /** De dagen van de week als nummer, maandag (0) eerst, zoals een week hier opgeschreven wordt. */
 export const DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -973,16 +974,22 @@ export class DacScheduleSheet extends DacElement {
   paintVoorkeur_() {
     const device = this.device_;
     const blok = this.$("#vk-blok");
-    blok.hidden = !heeftVoorkeuren(device);
+    // Een boiler met het schema uit stuurt de coach niet, en dan zegt een zondrempel niets (v0.271.0).
+    blok.hidden = !heeftVoorkeuren(device) || (device.type === "boiler" && !this.plan_().enabled);
     if (blok.hidden) return;
     const vk = this.$("#vk");
     // Onbekende instellingen tellen als met zon, zoals `voorkeurHtml` zelf.
     const zon = this.settings_ ? heeftZon(this.settings_) : true;
+    // Een boiler: het gemeten vermogen van het element, en of er bij zon iets voor hem gaat.
+    const heatW = device.type === "boiler"
+      ? (this.settings_?.boiler_learned ?? []).find((rij) => rij?.device === device.id)?.heat_w ?? null : null;
+    const regels = device.type === "boiler" ? zonRegels(this.settings_?.strategy?.solar_priority, this.settings_?.devices ?? []) : [];
+    const onder = regels.some((rij) => rij.device === device.id) && regels[0]?.device !== device.id;
     const vorm = JSON.stringify([device.id, device.type, (device.cars ?? []).map((c) => [c.id, c.name, c.brand, Boolean(c.wake_entity)]),
       Boolean(device.entities?.fan), Boolean(device.entities?.temperature), device.brand, zon,
-      Boolean(device.goedkoop_blok), device.charge_mode === "zon"]);
+      Boolean(device.goedkoop_blok), device.charge_mode === "zon", heatW, onder, device.boiler?.sun_from_w ?? null]);
     if (vorm !== this.vkVoor_) {
-      vk.innerHTML = voorkeurHtml(device, { zon });
+      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder });
       this.vkVoor_ = vorm;
     }
     vulVoorkeuren(vk, device, this.shadowRoot?.activeElement ?? null, this.settings_?.contract ?? null,
