@@ -517,7 +517,8 @@ print("=== 13. een sensor die later in de coach komt krijgt zijn eigen inhaalsla
 # In de klantwoning op 23-11-2026: drie dagen na een herstart kwam er een stekker bij in de
 # coach, en dezelfde seconde stond in het systeemlog "de inhaalslag is opgegeven", zonder één
 # poging. De nieuwe sensor erfde de klok van de start.
-import asyncio  # noqa: E402
+import asyncio
+from pathlib import Path  # noqa: E402
 import logging  # noqa: E402
 
 
@@ -621,6 +622,110 @@ try:
 finally:
     archive.async_get_store, dtutil.utcnow = oud_store13, oud_nu13
     archive._LOGGER.removeHandler(log13)
+
+print("=== 14. de blokjes van gas en water: per vijf minuten, en over een herstart (v0.273.0) ===")
+# Een bewoner van een klantwoning op 14-12-2026: per uur zegt gas hem niets, de ketel brandt
+# in pulsen van één of twee blokken van vijf minuten. Home Assistant bewaart die tien dagen.
+import tempfile
+
+instellingen14 = {"sources": {"meters": {"gas_enabled": True, "gas": "sensor.gas",
+                                          "water_enabled": False, "water": "sensor.water"}}}
+controle("alleen de tellers die aan staan", archive.Archive._wat_tellen(instellingen14) == {"sensor.gas"})
+controle("zonder meters niets", archive.Archive._wat_tellen({}) == set())
+
+nul14 = dt.datetime(2026, 12, 14, 2, 0, tzinfo=dt.timezone.utc)
+regels14 = archive.Archive.blokjes_uit_recorder({"sensor.gas": [
+    {"start": nul14.timestamp(), "change": 0.030},
+    {"start": nul14.timestamp() + 300, "change": None},
+    {"start": nul14.timestamp() + 600, "change": -2.5},
+    {"start": 12.0, "change": 0.1},
+]})
+print(f"  regels: {regels14}")
+controle("seconden sinds 1970, een blok zonder verschil is een gat, terugloop is geen verbruik, 1970 bestaat niet",
+         regels14 == [("sensor.gas", int(nul14.timestamp()), 0.030),
+                      ("sensor.gas", int(nul14.timestamp()) + 600, 0.0)], f"{regels14}")
+
+with tempfile.TemporaryDirectory() as map14:
+    class _Hass14(_Hass13):
+        def __init__(self):
+            super().__init__()
+            self.config = types.SimpleNamespace(path=lambda naam: str(Path(map14) / naam))
+
+    log14 = _Log13()
+    archive._LOGGER.addHandler(log14)
+    oud_nu14 = dtutil.utcnow
+    try:
+        def nieuw_archief(gevraagd, faalt=None):
+            arch = archive.Archive(_Hass14())
+            arch._maak_tabel()
+            arch._tellers = {"sensor.gas"}
+
+            async def uit_recorder(ids, van, tot):
+                gevraagd.append((list(ids), van, tot))
+                if faalt and faalt[0]:
+                    raise RuntimeError("recorder nog niet zover")
+                # De recorder heeft de laatste tien dagen, elk blok 0,01 m³.
+                begin = max(van, tot - dt.timedelta(days=10))
+                blokken = []
+                t = begin.replace(minute=begin.minute - begin.minute % 5, second=0, microsecond=0)
+                while t < tot:
+                    blokken.append({"start": t.timestamp(), "change": 0.01})
+                    t += dt.timedelta(minutes=5)
+                return {"sensor.gas": blokken}
+
+            arch._async_blokjes_uit_recorder = uit_recorder
+            return arch
+
+        nu14 = dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.timezone.utc)
+        dtutil.utcnow = lambda: nu14
+        gevraagd14 = []
+        a14 = nieuw_archief(gevraagd14)
+        asyncio.run(a14._async_blokjes(nu14))
+        controle("de eerste keer: zo ver terug als de recorder kan",
+                 gevraagd14[0][1] == nu14 - archive.CATCHUP, f"{gevraagd14}")
+        rijen14 = asyncio.run(a14.async_lees_blokjes(["sensor.gas"], nu14 - dt.timedelta(days=1), nu14))
+        controle("288 blokjes voor een dag", len(rijen14["sensor.gas"]) == 288, f"{len(rijen14['sensor.gas'])}")
+
+        # Een herstart: een nieuw archief op dezelfde schijf haalt vanaf het laatste blok.
+        nu14b = nu14 + dt.timedelta(hours=3)
+        dtutil.utcnow = lambda: nu14b
+        gevraagd14b = []
+        b14 = nieuw_archief(gevraagd14b)
+        asyncio.run(b14._async_blokjes(nu14b))
+        laatste14 = nu14 - dt.timedelta(minutes=5)
+        controle("na een herstart vanaf een uur voor het laatste blok, niet weer tien dagen",
+                 gevraagd14b[0][1] == laatste14 - archive.BLOKJES_OVERLAP, f"{gevraagd14b[0][1]}")
+        rijen14b = asyncio.run(b14.async_lees_blokjes(["sensor.gas"], nu14 - dt.timedelta(days=1), nu14b))
+        controle("en de drie uur erbij, zonder dubbele blokjes", len(rijen14b["sensor.gas"]) == 288 + 36,
+                 f"{len(rijen14b['sensor.gas'])}")
+
+        # Ouder dan de recorder: wat er bewaard is blijft, ook als de recorder het niet meer heeft.
+        nu14c = nu14 + dt.timedelta(days=30)
+        dtutil.utcnow = lambda: nu14c
+        c14 = nieuw_archief([])
+        oud14 = asyncio.run(c14.async_lees_blokjes(["sensor.gas"], nu14 - dt.timedelta(days=1), nu14))
+        controle("een maand later staat de dag er nog per vijf minuten", len(oud14["sensor.gas"]) == 288)
+
+        # Een recorder die er nog niet is: één regel in het log, en de volgende ronde opnieuw.
+        faalt14 = [True]
+        d14 = nieuw_archief([], faalt14)
+        asyncio.run(d14._async_blokjes(nu14c))
+        asyncio.run(d14._async_blokjes(nu14c))
+        controle("een mislukte poging één keer gemeld",
+                 sum("blokjes van gas en water" in r for r in log14.regels) == 1, f"{log14.regels}")
+        faalt14[0] = False
+        asyncio.run(d14._async_blokjes(nu14c))
+        controle("en daarna gewoon verder",
+                 len(asyncio.run(d14.async_lees_blokjes(["sensor.gas"], nu14c - dt.timedelta(hours=1), nu14c))["sensor.gas"]) == 12)
+
+        # Opruimen na twee jaar, net als de kwartieren.
+        d14._schrijf([], True, nu14 + archive.KEEP + dt.timedelta(days=2))
+        over14 = d14._lees_blokjes(["sensor.gas"], nu14 - dt.timedelta(days=20), nu14c)
+        controle("na twee jaar opgeruimd", not any(r["start"] < int(nu14.timestamp()) + 86400 for r in over14["sensor.gas"]),
+                 f"{len(over14['sensor.gas'])}")
+    finally:
+        dtutil.utcnow = oud_nu14
+        archive._LOGGER.removeHandler(log14)
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

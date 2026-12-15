@@ -19,7 +19,7 @@
 import { DacElement, define } from "../base.js";
 import { icons } from "../icons.js";
 import { LOGO_URL } from "../theme.js";
-import { energy, euro, geldBedrag, huisNu, percent, signedPower, vanHuis } from "../format.js";
+import { alsHuis, energy, euro, geldBedrag, huisNu, percent, signedPower, vanHuis } from "../format.js";
 import { deviceLabel, deviceLabelMap } from "../devices.js";
 import { datum, getal, locale, nt, t, tijd, tn } from "../i18n.js";
 
@@ -45,8 +45,12 @@ import {
   periodStart,
   quarters,
   samenvatting,
+  vijfMinuten,
+  blokjes,
   withStatistics,
 } from "../statistics.js";
+import { WEERGAVEN, blokPunten, bijTijd, bewaarWeergave, fijnste, mediaan, netPunten, optellen, stapel as stapelLagen, tekenDetail, vermogenPunten, weergave } from "../detail.js";
+import { HISTORIE, schuif } from "../layout.js";
 
 /** De maand waarin het stroomcontract (of anders het gascontract) ingaat, 1 tot 12, of null (v0.137.0). */
 export function jaarMaandContract(contract) {
@@ -696,6 +700,9 @@ class DacViewHistory extends DacElement {
     // keuze staan, ook als hij van periode wisselt: iemand die pieken per
     // kwartier wil zien, wil dat over een week net zo goed als over een dag.
     this.korrel_ = "";
+    // Per uur of gedetailleerd bij Dag (v0.273.0), onthouden op dit scherm.
+    this.weergave_ = weergave();
+    this.indeling_ = HISTORIE.effectiveLayout();
   }
 
   set hass(value) {
@@ -756,6 +763,15 @@ class DacViewHistory extends DacElement {
               ${PERIODS.map((item) => `<option value="${item.id}">${t(item.label)}</option>`).join("")}
             </select></span>
           </label>
+          <!-- Per uur of gedetailleerd, bij Dag (v0.273.0). De eigenaar op 14-12-2026: "Je zou
+               gebruikers de keuze kunnen laten maken, tussen gedetailleerde weergave en weergave
+               per uur", één keuze voor heel Historie, onthouden op dit scherm (detail.js). -->
+          <label class="keuze" id="weergave-rij" hidden>
+            <span class="keuze-kop">${t("Weergave")}</span>
+            <span class="kies"><select id="weergave">
+              ${WEERGAVEN.map((item) => `<option value="${item.id}">${t(item.label)}</option>`).join("")}
+            </select></span>
+          </label>
           <!-- Waar een jaar begint, hier en niet alleen onder Voorkeuren (v0.137.0). De
                eigenaar op 19-10-2026: "ik kan niet van 1 sept tot 1 sept kiezen? En dat is
                wel handig als je je jaar contract periode wilt vergelijken." -->
@@ -796,7 +812,7 @@ class DacViewHistory extends DacElement {
           </div>
         </div>
 
-        <section class="card" id="card">
+        <section class="card" id="card" data-card="energie">
           <div class="totals-title" id="totals-title"></div>
           <div class="totals" id="totals"></div>
           <div id="stage"></div>
@@ -807,7 +823,7 @@ class DacViewHistory extends DacElement {
         <!-- Per fase (v0.180.0). Of een kleinere aansluiting past, hangt af van elke fase
              apart; een bewoner in een klantwoning wilde op 29-10-2026 van 3x50 A naar 3x25 A.
              Alleen als de fasen bij Installatie ingevuld zijn. De som staat in fasen.js. -->
-        <section class="card" id="fasen-card" hidden>
+        <section class="card" id="fasen-card" data-card="fasen" hidden>
           <div class="panel-head fasen-kop">
             <div>
               <div class="eyebrow">${t("Per fase")}</div>
@@ -827,7 +843,7 @@ class DacViewHistory extends DacElement {
         <!-- Per apparaat (v0.121.0), zoals het energiedashboard van Home
              Assistant. De eigenaar op 15-10-2026: "ik wil ook het energieverbruik
              per apparaat kunnen zien in historie", bij elke periode. -->
-        <section class="card" id="apparaten-card" hidden>
+        <section class="card" id="apparaten-card" data-card="apparaten" hidden>
           <div class="panel-head">
             <div class="eyebrow">${t("Per apparaat")}</div>
             <h2 id="apparaten-titel">${t("Wat je apparaten verbruikten")}</h2>
@@ -851,7 +867,7 @@ class DacViewHistory extends DacElement {
              wat de coach en de aanstuurbare apparaten hebben gedaan", als tijdlijn,
              "en als je op de tijdlijn klikt een korte tekst". De som staat in
              tijdlijn.js. -->
-        <section class="card" id="tijdlijn-card" hidden>
+        <section class="card" id="tijdlijn-card" data-card="tijdlijn" hidden>
           <div class="panel-head">
             <div class="eyebrow">${t("Tijdlijn")}</div>
             <h2>${t("Wat de coach deed")}</h2>
@@ -866,7 +882,7 @@ class DacViewHistory extends DacElement {
              overzicht duidelijk hebben wat ik heb bespaard die dag, totaal
              uitgegeven en totaal bespaard. Maak een mooi overzicht." De som
              staat in geld.js, zodat het rapport precies hetzelfde zegt. -->
-        <section class="card money" id="money-card" hidden>
+        <section class="card money" id="money-card" data-card="geld" hidden>
           <div class="panel-head">
             <div class="eyebrow">${t("In geld")}</div>
             <h2 id="money-title">${t("Wat deze periode kostte en opleverde")}</h2>
@@ -876,20 +892,22 @@ class DacViewHistory extends DacElement {
           <p class="note" id="money-note"></p>
         </section>
 
-        <section class="card gas" id="gas-card" hidden>
+        <section class="card gas" id="gas-card" data-card="gas" hidden>
           <div class="panel-head">
             <div class="eyebrow">${t("Gas")}</div>
             <h2 id="gas-total"></h2>
           </div>
           <div id="gas-stage"></div>
+          <p class="note" id="gas-note"></p>
         </section>
 
-        <section class="card gas water" id="water-card" hidden>
+        <section class="card gas water" id="water-card" data-card="water" hidden>
           <div class="panel-head">
             <div class="eyebrow">${t("Water")}</div>
             <h2 id="water-total"></h2>
           </div>
           <div id="water-stage"></div>
+          <p class="note" id="water-note"></p>
         </section>
 
         <section class="card saved" id="saved-card" hidden>
@@ -901,6 +919,17 @@ class DacViewHistory extends DacElement {
           <p class="note" id="saved-note"></p>
           <div class="tabel-wrap"><table class="beurten" id="saved-list"></table></div>
         </section>
+
+        <!-- Indelen, zoals het overzicht (v0.273.0): per kaart verbergen en de volgorde met
+             pijltjes, niet slepen (de eigenaar op 14-12-2026). Per scherm (layout.js). -->
+        <button class="arrange-link" type="button" id="arrange-open">
+          ${icons.sliders} ${t("Indeling aanpassen")}
+        </button>
+        <div class="arrange-bar" id="arrange-bar" hidden>
+          <span class="where">${t("Deze indeling geldt op dit scherm.")}</span>
+          <button type="button" id="arrange-reset">${t("Standaard terugzetten")}</button>
+          <button type="button" class="primary" id="arrange-done">${t("Klaar")}</button>
+        </div>
       </div>
     `;
   }
@@ -923,6 +952,19 @@ class DacViewHistory extends DacElement {
       this.load_();
     });
     this.$("#jaar-vanaf").addEventListener("change", (event) => this.jaarVanaf_(Number(event.target.value)));
+    this.$("#weergave").addEventListener("change", (event) => {
+      this.weergave_ = event.target.value === "detail" ? "detail" : "uur";
+      bewaarWeergave(this.weergave_);
+      this.laadDetail_();
+      this.paintDetailKaarten_();
+    });
+    this.$("#arrange-open").addEventListener("click", () => this.startIndelen_());
+    this.$("#arrange-done").addEventListener("click", () => this.stopIndelen_());
+    this.$("#arrange-reset").addEventListener("click", () => {
+      HISTORIE.resetLayout();
+      this.indeling_ = HISTORIE.defaultLayout();
+      this.paintIndeling_();
+    });
     this.$("#korrel").addEventListener("change", (event) => {
       this.korrel_ = event.target.value;
       this.paintKorrel_();
@@ -1155,6 +1197,7 @@ class DacViewHistory extends DacElement {
     // Los van de meterstanden: de tijdlijn heeft die niet nodig, en de fasen ook niet.
     this.laadTijdlijn_();
     this.laadFasen_();
+    this.laadDetail_();
 
     if (!ids.length) {
       this.rows_ = null;
@@ -1326,6 +1369,8 @@ class DacViewHistory extends DacElement {
   paintPeriod_() {
     this.paintKorrel_();
     this.$("#periode").value = this.period_;
+    this.$("#weergave-rij").hidden = this.period_ !== "day";
+    this.$("#weergave").value = this.weergave_;
     const jaarRij = this.$("#jaar-vanaf-rij");
     jaarRij.hidden = this.period_ !== "year";
     if (!jaarRij.hidden) {
@@ -1361,6 +1406,10 @@ class DacViewHistory extends DacElement {
     // energiekaarten gaan dicht en de besparingskaart open, of andersom.
     const bespaard = this.onderwerp_ === "bespaard";
     this.$("#saved-card").hidden = !bespaard;
+    // De indeling geldt voor de kaarten van Energie, niet voor Sessies.
+    this.$("#arrange-open").hidden = bespaard;
+    if (bespaard && this.indelen_) this.stopIndelen_();
+    this.paintIndeling_();
     // De zin over de lijn hoort bij de grafiek, en die staat bij Sessies niet.
     this.$("#intro-lijn").hidden = bespaard;
     this.$("#card").hidden = bespaard;
@@ -1426,6 +1475,7 @@ class DacViewHistory extends DacElement {
     this.paintMoney_();
     this.paintGas_();
     this.paintVolume_("water", t("Waterverbruik per periode"));
+    if (this.indelen_) this.paintKaartBalken_();
   }
 
   /** De apparaten die een balk op de tijdlijn krijgen: wat de coach stuurt. */
@@ -1742,6 +1792,11 @@ class DacViewHistory extends DacElement {
     // De breedte van het tekenvlak zelf, niet die van het scherm: de kaart
     // heeft eigen marges, en meten op het verkeerde element schaalt de hele
     // tekening inclusief de bijschriften mee omlaag.
+    // Het rapport en In geld lezen de vakken van de dag, ook als de grafiek gedetailleerd is.
+    this.totals_ = totals;
+    this.rowsShown_ = rows;
+    if (this.detailAan_() && this.tekenEnergieDetail_(stage)) return;
+
     const W = Math.max(MIN_W, Math.round(stage.getBoundingClientRect().width) || MIN_W);
     const H = W < 420 ? 200 : 260;
     const BOTTOM = H - BOTTOM_PAD;
@@ -2574,6 +2629,7 @@ class DacViewHistory extends DacElement {
   clearPick_() {
     if (this.totals_) this.paintTotals_(this.totals_);
     for (const bar of this.$$("#stage .b")) bar.classList.remove("dim");
+    this.$("#stage .d-cursor")?.setAttribute("hidden", "");
   }
 
   paintTotals_(totals, title) {
@@ -3206,6 +3262,10 @@ class DacViewHistory extends DacElement {
     const W = Math.max(MIN_W, Math.round(stage.getBoundingClientRect().width) || MIN_W);
     const H = W < 420 ? 160 : 200;
     const BOTTOM = H - BOTTOM_PAD;
+    if (this.detailAan_() && this.tekenAppDetail_(stage, reeksen, W, H)) {
+      this.laadVerloop_();
+      return;
+    }
     const som = tijden.map((_, i) => reeksen.reduce((totaal, reeks) => totaal + reeks.vakken[i], 0));
     const top = Math.max(...som, 0.001);
     const colW = Math.min(W / tijden.length, 64);
@@ -3459,11 +3519,15 @@ class DacViewHistory extends DacElement {
     const W = Math.max(MIN_W, Math.round(stage.getBoundingClientRect?.().width ?? 0) || MIN_W);
     const H = W < 420 ? 140 : 170;
     const BOTTOM = H - BOTTOM_PAD;
-    const kwartieren = this.period_ === "day" ? vakken(rijen, KORRELS.quarter) : [];
+    // Gedetailleerd: per vijf minuten als de recorder die nog heeft (v0.273.0).
+    const vijf = this.detailAan_() && this.detailKlaar_() && reeks.entity ? this.detail_.vijf?.get(reeks.entity) ?? [] : [];
+    const kwartieren = vijf.length ? vijf : this.period_ === "day" ? vakken(rijen, KORRELS.quarter) : [];
 
     if (kwartieren.length) {
       this.verloopLijn_(stage, kwartieren, kleur, W, H, BOTTOM);
-      this.$("#app-verloop-note").textContent = t("De lijn is het gemiddelde vermogen per kwartier, de lichte lijn erboven de piek in dat kwartier.");
+      this.$("#app-verloop-note").textContent = vijf.length
+        ? t("De lijn is het gemiddelde vermogen per vijf minuten, de lichte lijn erboven de piek in die vijf minuten.")
+        : t("De lijn is het gemiddelde vermogen per kwartier, de lichte lijn erboven de piek in dat kwartier.");
       return;
     }
     this.verloopBalken_(stage, reeks, tijden, kleur, W, H, BOTTOM);
@@ -3582,6 +3646,7 @@ class DacViewHistory extends DacElement {
     this.$("#apparaten-titel").textContent = t("Wat je apparaten verbruikten");
     this.paintAppLijst_(null);
     for (const balk of this.$$("#apparaten-stage .b")) balk.classList.remove("dim");
+    this.$("#apparaten-stage .d-cursor")?.setAttribute("hidden", "");
   }
 
   paintGas_() {
@@ -3601,6 +3666,14 @@ class DacViewHistory extends DacElement {
 
     const total = rows.reduce((sum, row) => sum + row.value, 0);
     this.$(`#${soort}-total`).textContent = t("{hoeveel} verbruikt", { hoeveel: volume(soort, total) });
+    (this.volumeWhole_ ??= {})[soort] = t("{hoeveel} verbruikt", { hoeveel: volume(soort, total) });
+    const notitie = this.$(`#${soort}-note`);
+    if (notitie) notitie.textContent = "";
+    if (this.detailAan_() && this.tekenVolumeDetail_(soort, titel)) return;
+    // Van een dag van voor de coach de blokjes bewaarde: per uur, en dat gezegd (v0.273.0).
+    if (notitie && this.detailAan_() && this.detailKlaar_()) {
+      notitie.textContent = t("Per vijf minuten is er van deze dag niets bewaard, dus per uur.");
+    }
 
     const gasStage = this.$(`#${soort}-stage`);
     const W = Math.max(MIN_W, Math.round(gasStage.getBoundingClientRect().width) || MIN_W);
@@ -3694,8 +3767,397 @@ class DacViewHistory extends DacElement {
       const kop = this.$(`#${soort}-total`);
       if (heel && kop) kop.textContent = heel;
       for (const bar of this.$$(`#${soort}-stage .b`)) bar.classList.remove("dim");
+      this.$(`#${soort}-stage .d-cursor`)?.setAttribute("hidden", "");
     }
   }
+
+  // --- Gedetailleerd (v0.273.0) -------------------------------------------
+
+  /** Of de grafieken van deze dag per vijf minuten getekend worden. */
+  detailAan_() {
+    return this.period_ === "day" && this.weergave_ === "detail";
+  }
+
+  /** De vermogenssensoren die Gedetailleerd tekent: het net, de zon en elk apparaat. */
+  detailVermogens_() {
+    const bronnen = this.settings_?.sources ?? {};
+    return [
+      bronnen.grid_signed,
+      bronnen.grid_import,
+      bronnen.grid_export,
+      bronnen.solar,
+      ...(Array.isArray(bronnen.solar_extra) ? bronnen.solar_extra : []),
+      ...(this.settings_?.devices ?? []).filter((device) => device?.type !== "thuisbatterij").map((device) => device?.entity),
+    ].filter(Boolean);
+  }
+
+  /**
+   * De gegevens voor Gedetailleerd: het vermogen per vijf minuten uit de recorder (tien dagen),
+   * de kwartieren uit de eigen opslag voor wat ouder is, en de blokjes van gas en water.
+   * Vandaag na vijf minuten opnieuw, want die groeit nog.
+   */
+  async laadDetail_() {
+    if (!this.detailAan_() || !this.hass_) return;
+    const start = this.periodeStart_();
+    const einde = periodEnd(this.period_, start);
+    const vermogens = [...new Set(this.detailVermogens_())];
+    const roles = this.meters_();
+    const tellers = [...roles.gas, ...roles.water];
+    const sleutel = `${start.getTime()}|${vermogens.join(",")}|${tellers.join(",")}`;
+    if (this.detail_?.sleutel === sleutel && (this.offset_ !== 0 || Date.now() - this.detail_.gehaald < 5 * 60000)) return;
+    const run = (this.detailRun_ = (this.detailRun_ ?? 0) + 1);
+    const [vijf, kwart, blok] = await Promise.all([
+      vijfMinuten(this.hass_, vermogens, start, einde),
+      quarters(this.hass_, vermogens, start, einde),
+      blokjes(this.hass_, tellers, start, einde),
+    ]);
+    if (run !== this.detailRun_) return;
+    this.detail_ = { sleutel, vijf, kwart, blok, gehaald: Date.now() };
+    this.paintDetailKaarten_();
+  }
+
+  /** De kaarten met een grafiek per uur opnieuw, na een andere keuze of als de gegevens er zijn. */
+  paintDetailKaarten_() {
+    if (!this.rendered_) return;
+    this.paintPeriod_();
+    if (!this.rows_ || this.onderwerp_ === "bespaard") return;
+    this.paintChart_();
+    this.paintApparaten_();
+    this.paintGas_();
+    this.paintVolume_("water", t("Waterverbruik per periode"));
+    if (this.indelen_) this.paintKaartBalken_();
+  }
+
+  /** Of de gegevens voor Gedetailleerd van de dag in beeld zijn. */
+  detailKlaar_() {
+    return Boolean(this.detail_) && this.detail_.sleutel.startsWith(`${this.periodeStart_().getTime()}|`);
+  }
+
+  /** Het fijnste van één sensor: vijf minuten, anders kwartieren. */
+  reeksVan_(entity) {
+    return fijnste(this.detail_?.vijf, this.detail_?.kwart, entity);
+  }
+
+  /** De as van de dag: het echte begin en einde, de uren eronder en nu (alleen vandaag). */
+  detailDag_(W) {
+    const dag = this.periodeStart_();
+    const begin = vanHuis(dag).getTime();
+    const eind = vanHuis(periodEnd(this.period_, dag)).getTime();
+    const elk = W < 420 ? 6 : 3;
+    const uren = [];
+    for (let uur = 0; uur < 24; uur += elk) {
+      uren.push({
+        ms: vanHuis(new Date(dag.getFullYear(), dag.getMonth(), dag.getDate(), uur)).getTime(),
+        label: `${String(uur).padStart(2, "0")}:00`,
+      });
+    }
+    uren.push({ ms: eind, label: "24:00" });
+    return { begin, eind, uren, nu: this.offset_ === 0 ? Date.now() : null };
+  }
+
+  /** Aanwijzen in een gedetailleerde grafiek: slepen met de vinger, of de muis eroverheen. */
+  detailAanwijzen_(svg, W, moment, pick, los) {
+    if (!svg?.addEventListener) return;
+    let scrub = false;
+    const op = (event) => {
+      const box = svg.getBoundingClientRect();
+      return moment(((event.clientX - box.left) / box.width) * W);
+    };
+    svg.addEventListener("pointerdown", (event) => {
+      scrub = true;
+      pick(op(event));
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (scrub || event.pointerType === "mouse") pick(op(event));
+    });
+    for (const done of ["pointerup", "pointercancel"]) svg.addEventListener(done, () => { scrub = false; });
+    svg.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse") los();
+    });
+  }
+
+  /** De streep op het aangewezen blok. */
+  detailCursor_(svg, px) {
+    const cursor = svg?.querySelector(".d-cursor");
+    if (!cursor) return;
+    cursor.setAttribute("x1", px.toFixed(1));
+    cursor.setAttribute("x2", px.toFixed(1));
+    cursor.removeAttribute("hidden");
+  }
+
+  /**
+   * Energie gedetailleerd: het net in watt over de hele dag, afname boven de lijn en
+   * teruglevering eronder, het gemiddelde als vlak met de piek licht erboven, de zon als lijn,
+   * en een rustige lijn op het gewone verbruik van die dag (de mediaan). De tegels erboven
+   * blijven de dag. Zonder vermogen van het net (alleen tellers) blijft het per uur.
+   */
+  tekenEnergieDetail_(stage) {
+    if (!this.detailKlaar_()) return false;
+    const bronnen = this.settings_?.sources ?? {};
+    const net = netPunten(bronnen, (entity) => this.reeksVan_(entity));
+    if (!net.afname.length && !net.terug.length) return false;
+    const zonLagen = [bronnen.solar, ...(Array.isArray(bronnen.solar_extra) ? bronnen.solar_extra : [])]
+      .filter(Boolean)
+      .map((entity) => {
+        const reeks = this.reeksVan_(entity);
+        return vermogenPunten(reeks.rijen, reeks.stap);
+      });
+    const zon = optellen(zonLagen);
+    const metZon = zon.some((p) => p.v > 0);
+    const terug = net.terug.some((p) => p.v > 0 || p.piek > 0);
+    const gewoon = mediaan(net.afname);
+
+    const W = Math.max(MIN_W, Math.round(stage.getBoundingClientRect().width) || MIN_W);
+    const H = W < 420 ? 200 : 260;
+    const { svg: tekening, x, moment } = tekenDetail({
+      W,
+      H,
+      ...this.detailDag_(W),
+      boven: [
+        { punten: net.afname, kleur: "var(--dac-grid-in)", soort: "vlak", piek: true },
+        ...(metZon ? [{ punten: zon, kleur: "var(--dac-solar)", soort: "lijn" }] : []),
+      ],
+      onder: terug ? [{ punten: net.terug, kleur: "var(--dac-grid-out)", soort: "vlak", piek: true }] : [],
+      eenheid: schaalWatt,
+      gewoon,
+      label: t("Het net door de dag"),
+    });
+    stage.innerHTML = tekening;
+
+    const entries = [
+      { tone: "var(--dac-grid-in)", label: t("Van het net") },
+      ...(terug ? [{ tone: "var(--dac-grid-out)", label: t("Naar het net") }] : []),
+      ...(metZon ? [{ tone: "var(--dac-solar)", label: t("Zon") }] : []),
+      ...(Number.isFinite(gewoon) && gewoon > 0 ? [{ streep: true, label: t("Gewoon verbruik {w}", { w: watt(gewoon) }) }] : []),
+    ];
+    this.$("#legend").replaceChildren(
+      ...entries.map((entry) => {
+        const item = document.createElement("span");
+        const swatch = document.createElement("i");
+        if (entry.streep) swatch.className = "fase-streep";
+        else swatch.style.background = entry.tone;
+        item.append(swatch, document.createTextNode(` ${entry.label}`));
+        return item;
+      })
+    );
+    const note = this.$("#note");
+    const zin = net.stap === 5
+      ? t("Per vijf minuten. Het vlak is het gemiddelde, de lichte lijn erboven de piek, de stippellijn het gewone verbruik van deze dag.")
+      : t("Per kwartier, want per vijf minuten bewaart Home Assistant tien dagen. Het vlak is het gemiddelde, de lichte lijn erboven de piek.");
+    note.textContent = [note.textContent, zin].filter(Boolean).join(" ");
+
+    const svg = stage.querySelector("svg");
+    this.detailAanwijzen_(svg, W, moment, (ms) => {
+      const af = bijTijd(net.afname, ms);
+      const op = bijTijd(net.terug, ms);
+      const z = metZon ? bijTijd(zon, ms) : null;
+      const p = af ?? op ?? z;
+      if (!p) return;
+      const delen = [];
+      if (af) delen.push(t("van het net {gem}, piek {piek}", { gem: watt(af.v), piek: watt(af.piek) }));
+      if (op && (op.v > 0 || op.piek > 0)) delen.push(t("naar het net {gem}", { gem: watt(op.v) }));
+      if (z && z.v >= 1) delen.push(t("zon {gem}", { gem: watt(z.v) }));
+      this.$("#totals-title").textContent = `${klok(p.t)}: ${delen.join(", ")}`;
+      this.detailCursor_(svg, x(p.t + p.duur / 2));
+    }, () => this.clearPick_());
+    return true;
+  }
+
+  /**
+   * Per apparaat gedetailleerd: het vermogen van elk apparaat gestapeld, in de kleuren van de
+   * balken, over de hele dag. Een apparaat zonder bewaard vermogen (alleen een energieteller)
+   * staat er niet in; zijn kWh staan in de lijst eronder.
+   */
+  tekenAppDetail_(stage, reeksen, W, H) {
+    if (!this.detailKlaar_()) return false;
+    const puntenVan = (reeks) => {
+      if (!reeks.entity) return [];
+      const gevonden = this.reeksVan_(reeks.entity);
+      return vermogenPunten(gevonden.rijen, gevonden.stap);
+    };
+    const lagen = reeksen
+      .map((reeks) => ({ reeks, punten: reeks.leden ? optellen(reeks.leden.map(puntenVan)) : puntenVan(reeks) }))
+      .filter((laag) => laag.punten.length);
+    if (!lagen.length) return false;
+    const gestapeld = stapelLagen(lagen);
+    const kleur = (reeks) => (reeks.kleur === "rest" ? "var(--dac-app-rest)" : `var(--dac-app-${reeks.kleur})`);
+    const { svg: tekening, x, moment } = tekenDetail({
+      W,
+      H,
+      ...this.detailDag_(W),
+      boven: lagen.map((laag, i) => ({ punten: gestapeld[i], kleur: kleur(laag.reeks), soort: "vlak" })),
+      eenheid: schaalWatt,
+      label: t("Vermogen per apparaat"),
+    });
+    stage.innerHTML = tekening;
+    const svg = stage.querySelector("svg");
+    this.detailAanwijzen_(svg, W, moment, (ms) => {
+      const nu = lagen
+        .map((laag) => ({ laag, p: bijTijd(laag.punten, ms) }))
+        .filter((rij) => rij.p);
+      if (!nu.length) return;
+      const p = nu[0].p;
+      const wat = nu
+        .filter((rij) => rij.p.v >= 1)
+        .sort((a, b) => b.p.v - a.p.v)
+        .slice(0, 3)
+        .map((rij) => `${rij.laag.reeks.label} ${watt(rij.p.v)}`);
+      this.appPick_ = "detail";
+      this.$("#apparaten-titel").textContent = wat.length
+        ? `${klok(p.t)}: ${wat.join(", ")}`
+        : t("{wanneer}: niets gemeten", { wanneer: klok(p.t) });
+      this.detailCursor_(svg, x(p.t + p.duur / 2));
+    }, () => this.clearAppPick_());
+    return true;
+  }
+
+  /**
+   * Gas of water gedetailleerd: wat de meter per vijf minuten deed, als treden, over de hele
+   * dag. Zo zie je wanneer de ketel brandde en hoe lang, of waar er getapt werd.
+   */
+  tekenVolumeDetail_(soort, titel) {
+    if (!this.detailKlaar_()) return false;
+    const entity = this.meters_()[soort]?.[0];
+    const rijen = this.detail_?.blok?.get(entity) ?? [];
+    if (!rijen.length) return false;
+    const water = soort === "water";
+    const punten = blokPunten(rijen, water ? 1000 : 1);
+    // Op de schaal ronde getallen, bij aanwijzen de waarde zoals de meter hem gaf.
+    const eenheid = (v) => (water ? `${aantal(v, v % 1 ? 1 : 0)} L` : `${aantal(v, 3)} m³`);
+    const schaal = (v) => (water ? `${aantal(v, Number.isInteger(Math.round(v * 1000) / 1000) ? 0 : 1)} L` : `${aantal(v, v < 0.1 ? 2 : 1)} m³`);
+    const stage = this.$(`#${soort}-stage`);
+    const W = Math.max(MIN_W, Math.round(stage.getBoundingClientRect().width) || MIN_W);
+    const H = W < 420 ? 130 : 150;
+    const { svg: tekening, x, moment } = tekenDetail({
+      W,
+      H,
+      ...this.detailDag_(W),
+      boven: [{ punten, kleur: "var(--dac-warn)", soort: "trap" }],
+      eenheid: schaal,
+      label: titel,
+    });
+    stage.innerHTML = tekening;
+    this.$(`#${soort}-note`).textContent = water
+      ? t("Per vijf minuten: elke trede is wat er in die vijf minuten door de watermeter ging.")
+      : t("Per vijf minuten: elke trede is wat er in die vijf minuten door de gasmeter ging.");
+    const svg = stage.querySelector("svg");
+    this.detailAanwijzen_(svg, W, moment, (ms) => {
+      const p = bijTijd(punten, ms);
+      if (!p) return;
+      this.$(`#${soort}-total`).textContent = t("{hoeveel} om {wanneer}", { hoeveel: eenheid(p.v), wanneer: klok(p.t) });
+      this.detailCursor_(svg, x(p.t + p.duur / 2));
+    }, () => this.clearGasPick_());
+    return true;
+  }
+
+  // --- Indelen (v0.273.0) -------------------------------------------------
+
+  /** De kaarten in de gekozen volgorde, en wat verborgen is weg (tijdens het indelen half). */
+  paintIndeling_() {
+    if (!this.rendered_) return;
+    if (!this.indelen_) this.indeling_ = HISTORIE.effectiveLayout();
+    this.indeling_.forEach((card, index) => {
+      const el = this.$(`[data-card="${card.id}"]`);
+      if (!el) return;
+      // Met `order` en niet door kaarten te verplaatsen: ze houden hun eigen stand
+      // (een gekozen apparaat, de zoom van de tijdlijn), zoals op het overzicht.
+      el.style.order = String(index + 1);
+      el.toggleAttribute("data-off", card.hidden);
+    });
+    if (this.indelen_) this.paintKaartBalken_();
+  }
+
+  startIndelen_() {
+    this.indelen_ = true;
+    this.toggleAttribute("arranging", true);
+    this.$("#arrange-bar").hidden = false;
+    this.paintKaartBalken_();
+  }
+
+  stopIndelen_() {
+    this.indelen_ = false;
+    this.toggleAttribute("arranging", false);
+    this.$("#arrange-bar").hidden = true;
+    for (const bar of this.$$(".card-edit")) bar.remove();
+  }
+
+  /** Of een kaart nu in beeld is: er bij deze periode en installatie iets op staat. */
+  kaartInBeeld_(id) {
+    const el = this.$(`[data-card="${id}"]`);
+    return Boolean(el) && !el.hidden;
+  }
+
+  /**
+   * De balk op elke kaart tijdens het indelen: de naam, twee pijltjes en het oog, zoals op het
+   * overzicht. Een kaart die er niet is (geen gas, geen fasen) krijgt er geen, en de pijltjes
+   * slaan hem over (`schuif` in layout.js).
+   */
+  paintKaartBalken_() {
+    const inBeeld = this.indeling_.filter((card) => this.kaartInBeeld_(card.id));
+    for (const card of this.indeling_) {
+      const el = this.$(`[data-card="${card.id}"]`);
+      if (!el) continue;
+      let bar = el.querySelector(":scope > .card-edit");
+      const plek = inBeeld.findIndex((item) => item.id === card.id);
+      if (plek < 0) {
+        bar?.remove();
+        continue;
+      }
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.className = "card-edit";
+        bar.innerHTML = `
+          <span class="name"></span>
+          <button type="button" data-move="-1" aria-label="${t("Omhoog")}">${icons.arrowLeft}</button>
+          <button type="button" data-move="1" aria-label="${t("Omlaag")}">${icons.arrowRight}</button>
+          <button type="button" data-toggle-card aria-label="${t("Tonen of verbergen")}">${icons.check}</button>
+        `;
+        bar.querySelector('[data-move="-1"]').style.transform = "rotate(90deg)";
+        bar.querySelector('[data-move="1"]').style.transform = "rotate(90deg)";
+        el.prepend(bar);
+        for (const button of bar.querySelectorAll("[data-move]")) {
+          button.addEventListener("click", () => this.schuifKaart_(card.id, Number(button.dataset.move)));
+        }
+        bar.querySelector("[data-toggle-card]").addEventListener("click", () => this.wisselKaart_(card.id));
+      }
+      const meta = HISTORIE.kaarten.find((item) => item.id === card.id);
+      bar.querySelector(".name").textContent = meta ? t(meta.label) : card.id;
+      bar.querySelector('[data-move="-1"]').disabled = plek === 0;
+      bar.querySelector('[data-move="1"]').disabled = plek === inBeeld.length - 1;
+      const oog = bar.querySelector("[data-toggle-card]");
+      oog.classList.toggle("off", card.hidden);
+      oog.innerHTML = card.hidden ? icons.close : icons.check;
+      oog.title = card.hidden ? t("Verborgen, tik om te tonen") : t("Zichtbaar, tik om te verbergen");
+    }
+  }
+
+  schuifKaart_(id, delta) {
+    const nieuw = schuif(this.indeling_, id, delta, (kaart) => this.kaartInBeeld_(kaart));
+    if (!nieuw) return;
+    this.indeling_ = nieuw;
+    HISTORIE.saveLayout(nieuw);
+    this.paintIndeling_();
+  }
+
+  wisselKaart_(id) {
+    const card = this.indeling_.find((item) => item.id === id);
+    if (!card) return;
+    card.hidden = !card.hidden;
+    HISTORIE.saveLayout(this.indeling_);
+    this.paintIndeling_();
+  }
+}
+
+/** Een waarde op de schaal van Gedetailleerd: ronde watt of kilowatt, zonder nullen erachter. */
+function schaalWatt(v) {
+  if (Math.abs(v) < 1000) return `${getal(v, 0)} W`;
+  const kw = v / 1000;
+  return `${getal(kw, Number.isInteger(Math.round(kw * 10) / 10) && Number.isInteger(kw) ? 0 : 1)} kW`;
+}
+
+/** Een tijd op de klok van het huis, voor een echt moment in ms. */
+function klok(ms) {
+  return tijd(alsHuis(new Date(ms)), { hour: "2-digit", minute: "2-digit" });
 }
 
 /** A block with its far end rounded, drawn downwards when `down` is set. */
@@ -3950,6 +4412,97 @@ DacViewHistory.css = /* css */ `
   .app-verloop-waarde { min-height: 1.4em; font-size: 12px; color: var(--dac-ink-2); font-variant-numeric: tabular-nums; }
   .verloop-lijn { fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
   .verloop-piek { fill: none; stroke-width: 1; stroke-opacity: 0.35; stroke-linejoin: round; }
+
+  /* Gedetailleerd (v0.273.0, detail.js): de schaal licht, het gemiddelde als vlak met een lijn,
+     de piek licht erboven, de zon als lijn, gas en water als treden. */
+  .d-raster { stroke: var(--dac-border); stroke-width: 1; }
+  .d-schaal { text-anchor: start; }
+  .d-vlak { fill-opacity: 0.55; stroke: none; }
+  .d-lijn { fill: none; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+  .d-piek { fill: none; stroke-width: 1; stroke-opacity: 0.4; stroke-linejoin: round; }
+  .d-nu { stroke: var(--dac-ink-3); stroke-width: 1; stroke-dasharray: 2 3; }
+  .d-gewoon { stroke: var(--dac-ink-2); stroke-width: 1; stroke-dasharray: 4 4; }
+
+  /* Indelen (v0.273.0), zoals op het overzicht: een stille knop onder de laatste kaart, en
+     tijdens het indelen een balk op elke kaart. */
+  .arrange-link {
+    order: 100;
+    align-self: center;
+    margin-top: 4px;
+    padding: 9px 16px;
+    border-radius: var(--dac-radius-pill);
+    border: 1px solid var(--dac-border);
+    background: transparent;
+    color: var(--dac-ink-3);
+    font: inherit; font-size: 13px;
+    display: inline-flex; align-items: center; gap: 8px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .arrange-link[hidden] { display: none; }
+  .arrange-link:hover { color: var(--dac-ink-2); border-color: var(--dac-border-hi); }
+  .arrange-link .icon { width: 15px; height: 15px; }
+  :host([arranging]) .arrange-link { display: none; }
+  :host([arranging]) [data-card] { position: relative; padding-top: 54px; }
+  :host(:not([arranging])) [data-card][data-off] { display: none; }
+  :host([arranging]) [data-card][data-off] { opacity: 0.4; }
+  .card-edit {
+    position: absolute;
+    inset: 0 0 auto 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--dac-radius) var(--dac-radius) 0 0;
+    background: linear-gradient(180deg, rgba(var(--dac-bg-rgb),0.96), rgba(var(--dac-bg-rgb),0.72) 70%, transparent);
+  }
+  .card-edit .name {
+    font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--dac-ink-2);
+    margin-right: auto;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .card-edit button {
+    width: 34px; height: 34px; flex: 0 0 auto;
+    display: grid; place-items: center;
+    border-radius: 10px;
+    border: 1px solid var(--dac-border-hi);
+    background: rgba(var(--dac-raise-rgb),0.9);
+    color: var(--dac-ink-2);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .card-edit button:hover:not(:disabled) { color: var(--dac-ink); border-color: var(--dac-accent-hi); }
+  .card-edit button:disabled { opacity: 0.3; cursor: default; }
+  .card-edit button.off { border-color: rgba(250,178,25,0.45); color: var(--dac-warn); }
+  .card-edit .icon { width: 16px; height: 16px; }
+  .arrange-bar {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 30;
+    padding: 12px max(22px, var(--dac-safe-r)) calc(12px + var(--dac-safe-b)) max(22px, var(--dac-safe-l));
+    background: linear-gradient(0deg, rgba(var(--dac-bg-rgb),0.98) 60%, rgba(var(--dac-bg-rgb),0));
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .arrange-bar[hidden] { display: none; }
+  :host([arranging]) .wrap { padding-bottom: calc(150px + var(--dac-safe-b)); }
+  .arrange-bar .where { margin-right: auto; font-size: 12.5px; color: var(--dac-ink-2); min-width: 0; }
+  .arrange-bar button {
+    padding: 11px 20px;
+    border-radius: var(--dac-radius-pill);
+    border: 1px solid var(--dac-border-hi);
+    background: var(--dac-surface);
+    color: var(--dac-ink-2);
+    font: inherit; font-size: 14px; font-weight: 500;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .arrange-bar button.primary { border-color: transparent; background: var(--dac-accent); color: #fff; font-weight: 600; }
+  @media (max-width: 560px) {
+    .arrange-bar .where { flex-basis: 100%; margin: 0 0 2px; }
+    .arrange-bar button { flex: 1 1 0; padding: 11px 12px; }
+  }
   .verloop-as { stroke: var(--dac-border); stroke-width: 1; }
   .app-lijst li:first-child { border-top: 0; }
   .app-lijst i { width: 12px; height: 12px; border-radius: 3px; display: block; }

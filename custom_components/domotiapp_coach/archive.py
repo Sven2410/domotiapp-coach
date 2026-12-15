@@ -124,6 +124,26 @@ CREATE TABLE IF NOT EXISTS kwartieren (
 """
 
 
+# De vijfminutenblokken van gas en water (v0.273.0): wat de teller in elk blok
+# van vijf minuten opliep, in m³. Een kwartier is daar te grof: de ketel brandt
+# in pulsen van één of twee blokken, en per kwartier is dat een vlakke lijn
+# (gemeten in een klantwoning op 14-12-2026, 03:00 tot 05:00). Home Assistant
+# bewaart ze tien dagen; hier blijven ze net zo lang als de kwartieren. 288
+# regels per dag per meter.
+_TABEL_BLOKJES = """
+CREATE TABLE IF NOT EXISTS blokjes (
+    entity_id TEXT NOT NULL,
+    start     INTEGER NOT NULL,
+    verschil  REAL NOT NULL,
+    PRIMARY KEY (entity_id, start)
+)
+"""
+
+# Hoe ver terug er bij het overnemen van blokjes minstens gekeken wordt: een
+# uur voor het laatste dat er al staat, want het blok van nu groeit nog.
+BLOKJES_OVERLAP = timedelta(hours=1)
+
+
 # Vóór deze datum bestond er geen meting die hier thuishoort. Een tijdstempel
 # die eronder valt komt uit een rekenfout en niet uit een meter.
 ONDERGRENS = datetime(2015, 1, 1, tzinfo=timezone.utc)
@@ -314,6 +334,9 @@ class Archive:
         self._gaten_gemeld = False
         # De sensoren van de fasen, met een piek die moet aanhouden (v0.182.0).
         self._fasen: set[str] = set()
+        # De tellers van gas en water, met hun vijfminutenblokken (v0.273.0).
+        self._tellers: set[str] = set()
+        self._tellers_gemeld = False
 
     # --- opzetten en afbreken ---------------------------------------------
 
@@ -361,6 +384,7 @@ class Archive:
         nu = dt_util.utcnow()
         await self._async_inhalen(nu)
         await self._async_gaten_vullen(nu)
+        await self._async_blokjes(nu)
 
     async def _async_instellingen(self, _event: Event | None = None) -> None:
         """De instellingen zijn gewijzigd, dus mogelijk ook wat er gevolgd wordt."""
@@ -371,6 +395,7 @@ class Archive:
         settings = await async_get_store(self.hass).async_load()
         wilde = self._wat_volgen(settings)
         self._fasen = self._fase_sensoren(settings)
+        self._tellers = self._wat_tellen(settings)
 
         # Wie eraf gaat wordt eerst netjes afgesloten, anders blijft er een half
         # kwartier in het geheugen hangen dat nooit meer weggeschreven wordt.
@@ -446,6 +471,17 @@ class Archive:
                 for sleutel in ("charge_power", "discharge_power"):
                     uit.add((apparaat.get("entities") or {}).get(sleutel))
         return {e for e in uit if e}
+
+    @staticmethod
+    def _wat_tellen(settings: dict[str, Any]) -> set[str]:
+        """De tellers van gas en water die aan staan (v0.273.0), zoals Historie ze leest."""
+        meters = (settings.get("sources") or {}).get("meters") or {}
+        uit = set()
+        if meters.get("gas_enabled") and meters.get("gas"):
+            uit.add(meters["gas"])
+        if meters.get("water_enabled") and meters.get("water"):
+            uit.add(meters["water"])
+        return uit
 
     @staticmethod
     def _fase_sensoren(settings: dict[str, Any]) -> set[str]:
@@ -792,6 +828,10 @@ class Archive:
         # De recorder is bij het opstarten vaak nog niet zover, en juist dan
         # draait de inhaalslag voor het eerst. Dus elke ronde nog een poging.
         await self._async_inhalen(nu)
+        # De blokjes van gas en water (v0.273.0), elke halfuur wat er sinds het
+        # laatste bij kwam. Niet bij het uitgaan: dan is de recorder al aan het stoppen.
+        if not alles:
+            await self._async_blokjes(nu)
         # En de gaten rond de herstart, zolang de recorder zijn blokjes van
         # het laatste uur nog aan het maken is.
         if not alles and self._gestart is not None and nu - self._gestart <= GATEN_NA_START:
@@ -814,6 +854,7 @@ class Archive:
     def _maak_tabel(self) -> None:
         with sqlite3.connect(self._pad) as db:
             db.execute(_TABEL)
+            db.execute(_TABEL_BLOKJES)
 
     def _schrijf(self, rijen: list[Any], opruimen: bool, nu: datetime) -> None:
         with sqlite3.connect(self._pad) as db:
@@ -829,6 +870,144 @@ class Archive:
             if opruimen:
                 grens = int((_utc(nu) - KEEP).timestamp())
                 db.execute("DELETE FROM kwartieren WHERE start < ?", (grens,))
+                db.execute("DELETE FROM blokjes WHERE start < ?", (grens,))
+
+    # --- de blokjes van gas en water (v0.273.0) -----------------------------
+
+    async def _async_blokjes(self, nu: datetime) -> None:
+        """Wat de tellers van gas en water per vijf minuten opliepen, uit de recorder.
+
+        Vanaf een uur voor het laatste blok dat er al staat, en hoogstens `CATCHUP`
+        terug: dat is wat de recorder nog heeft. Bij de eerste keer komen dus de
+        tien dagen die Home Assistant nog bewaart mee. Een herstart of een dag
+        zonder Home Assistant kost niets zolang het korter is dan dat venster,
+        want de volgende ronde haalt alles sinds het laatste blok. Lukt het niet
+        (de recorder is er bij het opstarten vaak nog niet), dan de volgende ronde
+        opnieuw, en maar één keer in het log.
+        """
+        tellers = sorted(self._tellers)
+        if not tellers:
+            return
+        try:
+            laatste = await self.hass.async_add_executor_job(self._laatste_blokjes, tellers)
+            vroegste = nu - CATCHUP
+            van = min(
+                (max(vroegste, laatste[e] - BLOKJES_OVERLAP) if e in laatste else vroegste)
+                for e in tellers
+            )
+            gevonden = await self._async_blokjes_uit_recorder(tellers, van, nu)
+            rijen = self.blokjes_uit_recorder(gevonden)
+            if rijen:
+                await self.hass.async_add_executor_job(self._schrijf_blokjes, rijen)
+        except Exception as fout:  # noqa: BLE001 - de recorder-API wisselt per versie
+            if not self._tellers_gemeld:
+                self._tellers_gemeld = True
+                _LOGGER.warning(
+                    "geschiedenis: de blokjes van gas en water lukten nog niet (%s); "
+                    "de volgende ronde opnieuw",
+                    fout,
+                )
+
+    async def _async_blokjes_uit_recorder(
+        self, entity_ids: list[str], van: datetime, tot: datetime
+    ) -> dict[str, list[dict[str, Any]]]:
+        """De vijfminutenblokken van tellers: wat ze in elk blok opliepen, in m³."""
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        return (
+            await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period,
+                self.hass,
+                _utc(van),
+                _utc(tot),
+                set(entity_ids),
+                "5minute",
+                {"volume": "m³"},
+                {"change"},
+            )
+            or {}
+        )
+
+    @staticmethod
+    def blokjes_uit_recorder(
+        gevonden: dict[str, list[dict[str, Any]]]
+    ) -> list[tuple[str, int, float]]:
+        """De blokjes als regels: de teller, het begin in seconden sinds 1970 (UTC) en het verschil.
+
+        Een blok zonder verschil (de teller was weg) komt er niet in: dat is een gat
+        en geen nul. Een negatief verschil is een teller die opnieuw begon of een
+        meter die gewisseld is, en geen verbruik.
+        """
+        uit = []
+        for entity_id, blokjes in gevonden.items():
+            for blokje in blokjes or []:
+                verschil = blokje.get("change")
+                if verschil is None:
+                    continue
+                ruw = blokje.get("start")
+                # Seconden sinds 1970, zoals bij de kwartieren (zie `kwartieren_uit_blokjes`).
+                moment = dt_util.utc_from_timestamp(ruw) if isinstance(ruw, (int, float)) else ruw
+                if not isinstance(moment, datetime) or _utc(moment) < ONDERGRENS:
+                    continue
+                uit.append((entity_id, int(_utc(moment).timestamp()), max(0.0, float(verschil))))
+        return uit
+
+    def _laatste_blokjes(self, entity_ids: list[str]) -> dict[str, datetime]:
+        """Het begin van het laatste blokje per teller dat al in de opslag staat."""
+        with sqlite3.connect(self._pad) as db:
+            return {
+                rij[0]: datetime.fromtimestamp(rij[1], tz=timezone.utc)
+                for rij in db.execute(
+                    "SELECT entity_id, MAX(start) FROM blokjes WHERE entity_id IN "
+                    f"({','.join('?' for _ in entity_ids)}) GROUP BY entity_id",
+                    entity_ids,
+                )
+                if rij[1] is not None
+            }
+
+    def _schrijf_blokjes(self, rijen: list[tuple[str, int, float]]) -> None:
+        with sqlite3.connect(self._pad) as db:
+            # Vervangen: het blok van nu groeit nog, de laatste versie is de volledigste.
+            db.executemany(
+                "INSERT OR REPLACE INTO blokjes (entity_id, start, verschil) VALUES (?, ?, ?)",
+                rijen,
+            )
+
+    async def async_lees_blokjes(
+        self, entity_ids: list[str], start: datetime, einde: datetime
+    ) -> dict[str, list[dict[str, float]]]:
+        """De vijfminutenblokjes van deze tellers tussen twee momenten (v0.273.0).
+
+        Eerst wat er sinds het laatste blok bij kwam, zodat vandaag tot nu toe compleet is.
+        """
+        await self._async_blokjes(dt_util.utcnow())
+        try:
+            return await self.hass.async_add_executor_job(
+                self._lees_blokjes, entity_ids, start, einde
+            )
+        except sqlite3.Error as fout:
+            _LOGGER.warning("de blokjes konden niet worden gelezen: %s", fout)
+            return {}
+
+    def _lees_blokjes(
+        self, entity_ids: list[str], start: datetime, einde: datetime
+    ) -> dict[str, list[dict[str, float]]]:
+        uit: dict[str, list[dict[str, float]]] = {e: [] for e in entity_ids}
+        if not entity_ids:
+            return uit
+        vragen = ",".join("?" for _ in entity_ids)
+        with sqlite3.connect(self._pad) as db:
+            db.execute(_TABEL_BLOKJES)
+            for rij in db.execute(
+                f"SELECT entity_id, start, verschil FROM blokjes WHERE entity_id IN ({vragen}) "
+                f"AND start >= ? AND start < ? ORDER BY start",
+                (*entity_ids, int(_utc(start).timestamp()), int(_utc(einde).timestamp())),
+            ):
+                uit[rij[0]].append({"start": rij[1], "verschil": rij[2]})
+        return uit
 
     # --- teruglezen ---------------------------------------------------------
 
