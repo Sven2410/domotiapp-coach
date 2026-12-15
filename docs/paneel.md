@@ -123,6 +123,9 @@ gebruik wil ik vooraan kunnen zetten." `orderDevices`, `deviceOrder` en
 `saveDeviceOrder` in layout.js (`dac-device-order`); een nieuw apparaat komt
 achteraan. "Standaard terugzetten" zet ook de apparaten terug.
 
+Sinds v0.273.0 heeft Historie dezelfde Indelen, met een eigen sleutel (`dac-history-layout`): `indeling(kaarten,
+sleutel)` in layout.js voor beide schermen, en `schuif` dat een kaart overslaat die er niet is (docs/eerste-woning.md).
+
 ## De volgorde in Apparaten
 
 Sinds v0.103.0 met pijltjes omhoog en omlaag naast de prullenbak, zodra er meer

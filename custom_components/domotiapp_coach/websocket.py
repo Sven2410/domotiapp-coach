@@ -1362,6 +1362,37 @@ async def async_history_quarters(
     connection.send_result(msg["id"], rijen)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "domotiapp_coach/history/blocks",
+        vol.Required("entity_ids"): [str],
+        vol.Required("start"): str,
+        vol.Required("end"): str,
+    }
+)
+@websocket_api.async_response
+async def async_history_blocks(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Wat de tellers van gas en water per vijf minuten opliepen, uit de eigen opslag (v0.273.0).
+
+    Voor Gedetailleerd in Historie. De recorder heeft ze tien dagen; `archive.py` houdt ze
+    zo lang als de kwartieren.
+    """
+    from .archive import async_get_archive
+
+    start = dt_util.parse_datetime(msg["start"])
+    einde = dt_util.parse_datetime(msg["end"])
+    if start is None or einde is None:
+        connection.send_error(msg["id"], "invalid_format", t("start of end is geen tijd"))
+        return
+
+    rijen = await async_get_archive(hass).async_lees_blokjes(msg["entity_ids"], start, einde)
+    connection.send_result(msg["id"], rijen)
+
+
 @websocket_api.websocket_command({vol.Required("type"): "domotiapp_coach/savings/list"})
 @websocket_api.async_response
 async def async_savings_list(
@@ -2276,6 +2307,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, async_set_active_car)
     websocket_api.async_register_command(hass, async_set_car_soc)
     websocket_api.async_register_command(hass, async_history_quarters)
+    websocket_api.async_register_command(hass, async_history_blocks)
     websocket_api.async_register_command(hass, async_coach_state)
     websocket_api.async_register_command(hass, async_prices)
     websocket_api.async_register_command(hass, async_contract_check)

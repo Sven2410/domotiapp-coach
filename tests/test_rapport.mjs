@@ -4948,6 +4948,7 @@ function nepEl(tag = "div") {
     append(...k) { this.kinderen.push(...k); },
     replaceChildren(...k) { this.kinderen = k; },
     setAttribute(naam, waarde) { this.attributen[naam] = waarde; },
+    toggleAttribute(naam, aan) { if (aan) this.attributen[naam] = ""; else delete this.attributen[naam]; },
     addEventListener(soort, fn) { this.luisteraars[soort] = fn; },
   };
 }
@@ -5926,7 +5927,7 @@ proef("per apparaat: de lijst met kWh, het deel van het huis, en de rest van het
   assert.ok(!/boven wat het huis/.test(vak["#apparaten-note"].textContent));
 
   const html = Object.create(Historie.prototype).render();
-  assert.ok(html.includes('id="apparaten-card" hidden') && html.includes("Per apparaat"), "de kaart staat in Historie");
+  assert.ok(html.includes('id="apparaten-card" data-card="apparaten" hidden') && html.includes("Per apparaat"), "de kaart staat in Historie");
 });
 
 // --- Per apparaat: elk apparaat bij naam, de kosten, en zijn verloop (v0.268.0) ------
@@ -8057,6 +8058,313 @@ proef("een prijs vanaf een datum: de tweeling, Historie, de catalogus en Contrac
   assert.deepEqual(c.gas.prices_from, []);
 });
 
+// Gedetailleerd in Historie (v0.273.0). Een bewoner van een klantwoning op 14-12-2026 over gas
+// per uur: "Het verbruik per uur zegt me helemaal niks", en de eigenaar: "Je zou gebruikers de
+// keuze kunnen laten maken, tussen gedetailleerde weergave en weergave per uur".
+proef("Historie gedetailleerd: per vijf minuten, de hele dag, de keuze die blijft staan (v0.273.0)", async () => {
+  const d = await import("../custom_components/domotiapp_coach/frontend/src/detail.js");
+  const f = await import("../custom_components/domotiapp_coach/frontend/src/format.js");
+  const st = await import("../custom_components/domotiapp_coach/frontend/src/statistics.js");
+  const store = {};
+  const oudOpslag = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
+  try {
+    // De keuze: per uur is de standaard, gedetailleerd blijft staan op dit scherm.
+    assert.equal(d.weergave(), "uur");
+    d.bewaarWeergave("detail");
+    assert.equal(d.weergave(), "detail");
+    assert.equal(store["dac-history-detail"], "detail");
+    d.bewaarWeergave("uur");
+    assert.equal(d.weergave(), "uur");
+    assert.ok(!("dac-history-detail" in store), "per uur hoeft niet bewaard");
+    globalThis.localStorage = { getItem: () => { throw new Error("privé"); }, setItem: () => { throw new Error("vol"); }, removeItem: () => {} };
+    assert.equal(d.weergave(), "uur", "zonder opslag gewoon per uur");
+    d.bewaarWeergave("detail");
+    globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
+
+    // Het fijnste: vijf minuten uit de recorder, anders de kwartieren.
+    const rij = (ms, gem, piek, laag = gem) => ({ utc: new Date(ms), start: new Date(ms), gemiddeld: gem, piek, laagste: laag });
+    const t0 = Date.UTC(2026, 11, 14, 2, 0);
+    const vijf = new Map([["sensor.net", [rij(t0, 9300, 11500)]]]);
+    const kwart = new Map([["sensor.net", [rij(t0, 9000, 11000)]], ["sensor.oud", [rij(t0, 100, 200)]]]);
+    assert.equal(d.fijnste(vijf, kwart, "sensor.net").stap, 5);
+    assert.equal(d.fijnste(vijf, kwart, "sensor.oud").stap, 15);
+    assert.equal(d.fijnste(vijf, kwart, "sensor.niets").stap, 0);
+
+    // Het net: een meter met een teken, omgedraaid; en twee losse meters.
+    const getekend = new Map([["sensor.p1", [rij(t0, -2000, 500, -3000), rij(t0 + 300000, 1500, 2500, 800)]]]);
+    const n1 = d.netPunten({ grid_mode: "signed", grid_signed: "sensor.p1", grid_signed_invert: true }, (e) => d.fijnste(getekend, null, e));
+    assert.deepEqual(n1.afname.map((p) => [p.v, p.piek]), [[2000, 3000], [0, 0]], "omgedraaid: min is afname, het laagste de piek");
+    assert.deepEqual(n1.terug.map((p) => [p.v, p.piek]), [[0, 500], [1500, 2500]], "een korte teruglevering binnen een blok van afname is een piek naar het net");
+    const los = new Map([["sensor.af", [rij(t0, 800, 900)]], ["sensor.op", [rij(t0, 50, 60)]]]);
+    const n2 = d.netPunten({ grid_mode: "split", grid_import: "sensor.af", grid_export: "sensor.op" }, (e) => d.fijnste(null, los, e));
+    assert.equal(n2.stap, 15);
+    assert.deepEqual([n2.afname[0].v, n2.terug[0].v, n2.afname[0].duur], [800, 50, 900000]);
+    // Na een nieuwe meter: de andere vorm als de gekozen niets heeft (zoals netReeks).
+    const n3 = d.netPunten({ grid_mode: "signed", grid_signed: "sensor.nieuw", grid_import: "sensor.af" }, (e) => d.fijnste(null, los, e));
+    assert.equal(n3.afname[0].v, 800);
+
+    // Ketelpulsen per vijf minuten, zoals de recorder ze op 14-12-2026 gaf (03:00 tot 05:00).
+    const pulsen = [0, .030, .017, 0, .028, .025, 0, .025, .027, 0, .026, .026, 0, .027, .026, 0, .025, .027, 0, .026, .026, 0, .027, .026];
+    const begin = Date.UTC(2026, 11, 14, 2, 0);
+    const blok = pulsen.map((m3, i) => ({ utc: new Date(begin + i * 300000), start: new Date(begin + i * 300000), waarde: m3 }));
+    const punten = d.blokPunten(blok);
+    assert.equal(punten.length, 24, "24 blokken van vijf minuten in twee uur");
+    assert.equal(d.blokPunten(blok, 1000)[1].v, 30, "water in liters");
+    const dagBegin = Date.UTC(2026, 11, 13, 23, 0);
+    const dagEind = dagBegin + 24 * 3600000;
+    const uren = [0, 6, 12, 18].map((u) => ({ ms: dagBegin + u * 3600000, label: `${String(u).padStart(2, "0")}:00` })).concat({ ms: dagEind, label: "24:00" });
+    const gas = d.tekenDetail({ W: 280, H: 130, begin: dagBegin, eind: dagEind, uren, boven: [{ punten, kleur: "var(--dac-warn)", soort: "trap" }], eenheid: (v) => `${v} m³` });
+    const trap = gas.svg.match(/class="d-vlak" d="([^"]+)"/)[1];
+    // Een trede per blok: twee punten per blok, plus begin en eind van het stuk.
+    assert.equal((trap.match(/L/g) ?? []).length, 24 * 2 + 1, "elk blok een eigen trede");
+    assert.ok(gas.svg.includes('viewBox="0 0 280 130"'), "past op 280 px");
+    const labels = [...gas.svg.matchAll(/class="tick" x="([\d.]+)"[^>]*>(\d\d:\d\d)</g)].map((m) => [m[2], Number(m[1])]);
+    assert.deepEqual(labels.map((l) => l[0]), ["00:00", "06:00", "12:00", "18:00", "24:00"], "de as is altijd de hele dag");
+    assert.ok(labels.every(([, x]) => x >= 0 && x <= 280), "geen bijschrift buiten beeld");
+    // Een blok zonder verbruik is een nul, maar een blok dat ontbreekt is een gat, geen schuine lijn.
+    const metGat = d.tekenDetail({ W: 390, H: 150, begin: dagBegin, eind: dagEind, uren, boven: [{ punten: [punten[0], punten[1], { ...punten[2], t: punten[2].t + 3600000 }], kleur: "x", soort: "vlak" }], eenheid: String });
+    assert.equal((metGat.svg.match(/class="d-vlak" d="[^"]+"/)[0].match(/M/g) ?? []).length, 2, "twee stukken");
+
+    // Aanwijzen: het moment onder de vinger geeft het blok waar het in valt.
+    const px = gas.x(begin + 7 * 300000 + 60000);
+    const p = d.bijTijd(punten, gas.moment(px));
+    assert.equal(p.v, .025);
+    assert.equal(d.bijTijd(punten, dagBegin), null, "om middernacht nog geen blok");
+
+    // De schaal: ronde stappen, hoogstens drie lijnen, in de eenheid van de meter.
+    assert.deepEqual([d.schaalStap(11500), d.schaalStap(0.03), d.schaalStap(12)], [5000, 0.01, 5]);
+    assert.equal(d.mediaan([{ v: 200 }, { v: 9300 }, { v: 250 }]), 250, "het gewone verbruik, niet de piek");
+    const net = d.tekenDetail({ W: 390, H: 200, begin: dagBegin, eind: dagEind, uren, boven: [{ punten: d.vermogenPunten([rij(begin, 9300, 11500)], 5), kleur: "x", soort: "vlak", piek: true }], eenheid: (v) => `${v / 1000} kW`, gewoon: 250, nu: begin + 3600000 });
+    assert.ok(net.svg.includes(">5 kW<") && net.svg.includes(">10 kW<"), "de schaal in watt");
+    assert.ok(net.svg.includes('class="d-piek"') && net.svg.includes('class="d-gewoon"') && net.svg.includes('class="d-nu"'), "de piek, het gewone verbruik en nu");
+    const gisteren = d.tekenDetail({ W: 390, H: 200, begin: dagBegin, eind: dagEind, uren, boven: [], eenheid: String, nu: dagEind + 1000 });
+    assert.ok(!gisteren.svg.includes('class="d-nu"'), "een andere dag heeft geen nu");
+
+    // Gestapeld: een apparaat met kwartieren en een met vijf minuten op één raster.
+    const lagen = d.stapel([
+      { punten: [{ t: begin, duur: 900000, v: 1000 }] },
+      { punten: [{ t: begin + 300000, duur: 300000, v: 2000 }] },
+    ]);
+    assert.deepEqual(lagen[0].map((q) => q.v), [1000, 1000, 1000]);
+    assert.deepEqual(lagen[1].map((q) => [q.v, q.basis]), [[2000, 1000]], "boven op de eerste");
+    assert.deepEqual(d.optellen([[{ t: begin, duur: 300000, v: 1 }], [{ t: begin, duur: 300000, v: 2 }]]).map((q) => q.v), [3]);
+
+    // Zomer- en wintertijd: een dag van 25 uur. De twee uren van 02:00 staan elk op hun eigen plek.
+    f.zetHuisZone("Europe/Amsterdam");
+    const Hist = geregistreerd.get("dac-view-history");
+    const el = Object.create(Hist.prototype);
+    el.settings_ = {};
+    el.period_ = "day";
+    el.offset_ = 0;
+    el.periodeStart_ = () => f.alsHuis(Date.UTC(2026, 9, 24, 22, 0));
+    const lang = el.detailDag_(500);
+    assert.equal(lang.eind - lang.begin, 25 * 3600000, "25 uur");
+    assert.equal(lang.uren.at(-1).label, "24:00");
+    assert.equal(lang.uren[1].ms - lang.begin, 4 * 3600000, "03:00 is vier echte uren na middernacht");
+    const zomer = d.tekenDetail({ W: 390, H: 150, ...lang, boven: [], eenheid: String });
+    assert.ok(zomer.x(Date.UTC(2026, 9, 25, 0, 30)) < zomer.x(Date.UTC(2026, 9, 25, 1, 30)), "het tweede 02:30 rechts van het eerste");
+    el.periodeStart_ = () => f.alsHuis(Date.UTC(2026, 2, 28, 23, 0));
+    const kort = el.detailDag_(280);
+    assert.equal(kort.eind - kort.begin, 23 * 3600000, "23 uur");
+    assert.deepEqual(kort.uren.map((u) => u.label), ["00:00", "06:00", "12:00", "18:00", "24:00"], "op 280 px om de zes uur");
+
+    // Het ophalen: vijf minuten van de recorder in watt, de blokjes uit de eigen opslag.
+    const gevraagd = [];
+    const hass = { callWS: async (msg) => {
+      gevraagd.push(msg);
+      if (msg.type === "recorder/statistics_during_period") return { "sensor.net": [{ start: begin, mean: 9300, min: 9200, max: 11500 }, { start: begin + 300000, mean: null }] };
+      return { "sensor.gas": [{ start: begin / 1000, verschil: 0.03 }, { start: begin / 1000 + 300, verschil: -1 }] };
+    } };
+    const vm = await st.vijfMinuten(hass, ["sensor.net"], new Date(dagBegin), new Date(dagEind));
+    assert.equal(gevraagd[0].period, "5minute");
+    assert.deepEqual(gevraagd[0].units, { power: "W" });
+    assert.deepEqual(vm.get("sensor.net").map((r) => [r.gemiddeld, r.piek, r.laagste, r.utc.getTime()]), [[9300, 11500, 9200, begin]], "een blok zonder gemiddelde telt niet");
+    const bl = await st.blokjes(hass, ["sensor.gas"], new Date(dagBegin), new Date(dagEind));
+    assert.equal(gevraagd[1].type, "domotiapp_coach/history/blocks");
+    assert.deepEqual(bl.get("sensor.gas").map((r) => [r.waarde, r.utc.getTime()]), [[0.03, begin], [0, begin + 300000]], "een teller die terugloopt is geen verbruik");
+  } finally {
+    f.zetHuisZone(null);
+    globalThis.localStorage = oudOpslag;
+  }
+});
+
+proef("Historie gedetailleerd in de kaarten: het net, gas, een dag van voor de blokjes, en het rapport (v0.273.0)", async () => {
+  const f = await import("../custom_components/domotiapp_coach/frontend/src/format.js");
+  const Hist = geregistreerd.get("dac-view-history");
+  const html = Object.create(Hist.prototype).render();
+  assert.ok(html.includes('id="weergave-rij" hidden') && html.includes('<option value="detail">'), "de keuze staat er, verborgen tot Dag");
+  const oudTekst = globalThis.document.createTextNode;
+  globalThis.document.createTextNode = (tekst) => ({ textContent: tekst });
+  try {
+    f.zetHuisZone("Europe/Amsterdam");
+    const knopen = new Map();
+    const svgNep = { getBoundingClientRect: () => ({ left: 0, width: 390 }), querySelector: () => null, querySelectorAll: () => [], addEventListener: (soort, fn) => { (svgNep.l ??= {})[soort] = fn; } };
+    const el = Object.create(Hist.prototype);
+    el.$ = (sel) => {
+      if (!knopen.has(sel)) {
+        const knoop = nepEl();
+        knoop.getBoundingClientRect = () => ({ width: 390 });
+        knoop.querySelector = () => svgNep;
+        knopen.set(sel, knoop);
+      }
+      return knopen.get(sel);
+    };
+    el.$$ = () => [];
+    const dag = f.alsHuis(Date.UTC(2026, 11, 13, 23, 0));
+    el.periodeStart_ = () => dag;
+    el.period_ = "day";
+    el.offset_ = -2;
+    el.weergave_ = "detail";
+    el.settings_ = { sources: { grid_mode: "signed", grid_signed: "sensor.p1", meters: { gas_enabled: true, gas: "sensor.gas", water_enabled: true, water: "sensor.water" } } };
+    const b = Date.UTC(2026, 11, 14, 1, 0);
+    const blok = (i, m3) => ({ utc: new Date(b + i * 300000), start: f.alsHuis(b + i * 300000), waarde: m3 });
+    const p1 = (i, w, piek) => ({ utc: new Date(b + i * 300000), start: f.alsHuis(b + i * 300000), gemiddeld: w, piek, laagste: w, seconden: 300 });
+    el.detail_ = {
+      sleutel: `${dag.getTime()}|x`,
+      vijf: new Map([["sensor.p1", [p1(0, 9300, 11500), p1(1, 9400, 11491), p1(2, 205, 6926)]]]),
+      kwart: new Map(),
+      blok: new Map([["sensor.gas", [blok(0, 0), blok(1, 0.030), blok(2, 0.017)]]]),
+    };
+    // Het net: in watt, met de piek, en aanwijzen zet het tijdstip en de waarde boven de grafiek.
+    assert.equal(el.tekenEnergieDetail_(el.$("#stage")), true);
+    assert.ok(el.$("#stage").innerHTML.includes('class="d-piek"'), "de piek licht erboven");
+    assert.match(el.$("#note").textContent, /^Per vijf minuten/);
+    svgNep.l.pointerdown({ clientX: 4 + (382 * (2 * 60 + 7)) / (24 * 60), pointerType: "touch" });
+    assert.match(el.$("#totals-title").textContent, /^02:05: van het net 9[.,]40? kW, piek 11[.,]49? kW$/);
+    // Gas per vijf minuten als treden; het totaal erboven blijft de dag tot je aanwijst.
+    el.rows_ = { gas: [{ start: dag, value: 2.1 }], water: [{ start: dag, value: 0.055 }] };
+    el.meters_ = () => ({ solar: [], import: [], export: [], gas: ["sensor.gas"], water: ["sensor.water"] });
+    el.paintVolume_("gas", "Gas");
+    assert.ok(el.$("#gas-stage").innerHTML.includes('class="d-vlak"'), "treden");
+    assert.match(el.$("#gas-note").textContent, /^Per vijf minuten/);
+    assert.match(el.$("#gas-total").textContent, /verbruikt$/);
+    // Water van een dag zonder blokjes: per uur, en dat gezegd.
+    el.paintVolume_("water", "Water");
+    assert.ok(!el.$("#water-stage").innerHTML.includes("d-vlak"), "per uur");
+    assert.match(el.$("#water-note").textContent, /niets bewaard, dus per uur/);
+    // Met blokjes: water in liters, ook bij aanwijzen (een tap van 6 L om 02:05).
+    el.detail_ = { ...el.detail_, blok: new Map([...el.detail_.blok, ["sensor.water", [blok(0, 0), blok(1, 0.006)]]]) };
+    el.paintVolume_("water", "Water");
+    assert.ok(el.$("#water-stage").innerHTML.includes(" L<"), "de schaal in liters");
+    svgNep.l.pointerdown({ clientX: 4 + (382 * (2 * 60 + 7)) / (24 * 60), pointerType: "touch" });
+    assert.equal(el.$("#water-total").textContent, "6 L om 02:05");
+    // Ouder dan tien dagen: kwartieren, en de zin zegt waarom.
+    el.detail_ = { ...el.detail_, vijf: new Map(), kwart: new Map([["sensor.p1", [{ ...p1(0, 9000, 11000), seconden: 900 }]]]) };
+    el.$("#note").textContent = "";
+    assert.equal(el.tekenEnergieDetail_(el.$("#stage")), true);
+    assert.match(el.$("#note").textContent, /^Per kwartier, want per vijf minuten bewaart Home Assistant tien dagen/);
+    // Zonder vermogen van het net (alleen tellers) blijft het per uur.
+    el.detail_ = { ...el.detail_, kwart: new Map() };
+    assert.equal(el.tekenEnergieDetail_(el.$("#stage")), false);
+    // Per uur gekozen, of een week: nooit gedetailleerd.
+    el.weergave_ = "uur";
+    assert.equal(el.detailAan_(), false);
+    el.weergave_ = "detail";
+    el.period_ = "week";
+    assert.equal(el.detailAan_(), false);
+    // Het rapport leest de vakken van de dag, ook als de grafiek gedetailleerd is.
+    const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/history.js", import.meta.url), "utf8");
+    const voor = bron.slice(bron.indexOf("  paintChart_() {"), bron.indexOf("if (this.detailAan_() && this.tekenEnergieDetail_(stage)) return;"));
+    assert.ok(voor.includes("this.rowsShown_ = rows;"), "rowsShown_ staat er vóór het gedetailleerde vertakken");
+  } finally {
+    f.zetHuisZone(null);
+    globalThis.document.createTextNode = oudTekst;
+  }
+});
+
+// Indelen in Historie (v0.273.0), zoals het overzicht: per kaart verbergen en de volgorde met
+// pijltjes, niet slepen (de eigenaar op 14-12-2026, afvinklijst).
+proef("Historie indelen: verbergen, de volgorde, een nieuwe kaart en wat er niet is (v0.273.0)", async () => {
+  const layout = await import("../custom_components/domotiapp_coach/frontend/src/layout.js");
+  const store = {};
+  const oudOpslag = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
+  try {
+    const H = layout.HISTORIE;
+    const Hist = geregistreerd.get("dac-view-history");
+    const html = Object.create(Hist.prototype).render();
+    // Elke kaart van de lijst staat in Historie, en elke data-card in de lijst.
+    const inBron = [...html.matchAll(/data-card="([a-z]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(inBron, layout.HISTORY_CARDS.map((c) => c.id));
+    assert.ok(html.includes('id="arrange-open"') && !html.includes("draggable"), "pijltjes, niet slepen");
+    assert.deepEqual(H.effectiveLayout().map((c) => c.id), ["energie", "fasen", "apparaten", "tijdlijn", "geld", "gas", "water"]);
+    // Een eigen sleutel: het overzicht verandert er niet door.
+    H.saveLayout([{ id: "gas" }, { id: "energie", hidden: true }]);
+    assert.ok("dac-history-layout" in store && !("dac-overview-layout" in store));
+    // Een kaart die er later bij kwam (hier: alles behalve gas en energie) na zijn voorganger.
+    assert.deepEqual(H.effectiveLayout().map((c) => `${c.id}${c.hidden ? "-" : ""}`),
+      ["gas", "water", "energie-", "fasen", "apparaten", "tijdlijn", "geld"]);
+    // Onbekend en dubbel valt weg; rommel in de opslag geeft de standaard.
+    store["dac-history-layout"] = JSON.stringify([{ id: "weg" }, { id: "water" }, { id: "water" }]);
+    const schoon = H.effectiveLayout().map((c) => c.id);
+    assert.ok(schoon.length === 7 && new Set(schoon).size === 7 && !schoon.includes("weg"), JSON.stringify(schoon));
+    store["dac-history-layout"] = "{kapot";
+    assert.equal(H.effectiveLayout().length, 7);
+    // Schuiven slaat een kaart over die er niet is (geen fasen bij deze installatie).
+    const lijst = H.defaultLayout();
+    const zonderFasen = (id) => id !== "fasen";
+    assert.deepEqual(layout.schuif(lijst, "apparaten", -1, zonderFasen).map((c) => c.id).slice(0, 3), ["apparaten", "fasen", "energie"]);
+    assert.equal(layout.schuif(lijst, "energie", -1), null, "de bovenste kan niet hoger");
+    assert.equal(layout.schuif(lijst, "fasen", 1, zonderFasen), null, "een kaart die er niet is schuift niet");
+
+    // Op het scherm: de volgorde met order, verborgen met data-off, en balken alleen op wat er is.
+    const knopen = new Map();
+    const el = Object.create(Hist.prototype);
+    el.$ = (sel) => {
+      if (!knopen.has(sel)) {
+        const k = nepEl();
+        k.querySelector = () => k.balk ?? null;
+        k.querySelectorAll = () => [];
+        k.prepend = (kind) => { k.balk = kind; };
+        knopen.set(sel, k);
+      }
+      return knopen.get(sel);
+    };
+    el.$$ = () => [];
+    el.rendered_ = true;
+    el.toggleAttribute = () => {};
+    store["dac-history-layout"] = JSON.stringify([{ id: "gas" }, { id: "energie", hidden: true }]);
+    el.paintIndeling_();
+    assert.equal(el.$('[data-card="gas"]').style.order, "1");
+    assert.ok("data-off" in el.$('[data-card="energie"]').attributen && !("data-off" in el.$('[data-card="gas"]').attributen));
+    el.$('[data-card="fasen"]').hidden = true;
+    el.$("#arrange-bar").hidden = true;
+    const oudMaak = globalThis.document.createElement;
+    globalThis.document.createElement = (tag) => {
+      const balk = nepEl(tag);
+      const delen = new Map();
+      balk.querySelector = (sel) => {
+        if (!delen.has(sel)) {
+          const deel = nepEl();
+          deel.classList = { toggle() {} };
+          delen.set(sel, deel);
+        }
+        return delen.get(sel);
+      };
+      balk.querySelectorAll = () => [];
+      return balk;
+    };
+    try {
+      el.startIndelen_();
+    } finally {
+      globalThis.document.createElement = oudMaak;
+    }
+    assert.ok(!el.$('[data-card="fasen"]').balk, "geen balk op een kaart die er niet is");
+    assert.ok(el.$('[data-card="gas"]').balk, "wel op de rest");
+    el.wisselKaart_("energie");
+    assert.ok(!JSON.parse(store["dac-history-layout"]).find((c) => c.id === "energie").hidden, "het oog zet hem terug");
+    el.schuifKaart_("apparaten", -1);
+    assert.ok(JSON.parse(store["dac-history-layout"]).map((c) => c.id).indexOf("apparaten") < JSON.parse(store["dac-history-layout"]).map((c) => c.id).indexOf("energie"), "over fasen heen, voor energie");
+    // Het rapport staat los van wat er op het scherm verborgen is.
+    const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/history.js", import.meta.url), "utf8");
+    const rapport = bron.slice(bron.indexOf("  async reportData_("), bron.indexOf("  vermogenBronnen_() {"));
+    assert.ok(!/indeling_|data-off|HISTORIE/.test(rapport), "reportData_ kijkt niet naar de indeling");
+  } finally {
+    globalThis.localStorage = oudOpslag;
+  }
+});
+
 for (const [naam, fn] of proeven) {
   try {
     await fn();
@@ -8065,7 +8373,7 @@ for (const [naam, fn] of proeven) {
   } catch (error) {
     fout += 1;
     console.log(`  FOUT  ${naam}`);
-    console.log(`        ${error.message.split("\n")[0]}`);
+    console.log(`        ${error.message.split("\n").slice(0, process.env.LANG_FOUT ? 14 : 1).join("\n")}`);
   }
 }
 console.log(`\n${goed} goed, ${fout} fout`);

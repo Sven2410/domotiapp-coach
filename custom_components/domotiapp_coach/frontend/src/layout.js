@@ -35,72 +35,127 @@ export const OVERVIEW_CARDS = [
   { id: "flow", label: nt("Energiestroom") },
 ];
 
-const KNOWN = new Set(OVERVIEW_CARDS.map((card) => card.id));
-
-const KEY = "dac-overview-layout";
-
-/** The default: everything, in the order above. */
-export const defaultLayout = () =>
-  OVERVIEW_CARDS.map((card) => ({ id: card.id, hidden: false }));
+/**
+ * De kaarten van Historie (v0.273.0), in de volgorde van een nieuwe installatie. Een bewoner van
+ * een klantwoning op 14-12-2026: "En ook in historie velden aan en uit zetten [...] Net zoals je
+ * in overzicht kunt." De eigenaar die dag: "met pijltjes zoals het overzicht, niet slepen."
+ * De id is `data-card` van de kaart in views/history.js.
+ */
+export const HISTORY_CARDS = [
+  { id: "energie", label: nt("Energie") },
+  { id: "fasen", label: nt("Per fase") },
+  { id: "apparaten", label: nt("Per apparaat") },
+  { id: "tijdlijn", label: nt("Tijdlijn") },
+  { id: "geld", label: nt("In geld") },
+  { id: "gas", label: nt("Gas") },
+  { id: "water", label: nt("Water") },
+];
 
 /**
- * Clean up a stored arrangement and fill in whatever it does not mention.
- *
- * A card added in a later version is in nobody's stored layout, and dropping it
- * would mean a new feature silently never appears for existing customers. So
- * unknown ids are thrown away and missing ones are put in, visible, right after
- * the card that comes before them by default (sinds v0.133.0; tot dan achteraan,
- * en dan stond de vooruitblik onder de energiestroom).
+ * Eén indeling: een lijst kaarten en de sleutel waaronder dit scherm hem onthoudt
+ * (v0.273.0; tot dan alleen voor het overzicht, met dezelfde regels).
  */
-function reconcile(cards) {
-  const seen = new Set();
-  const out = [];
+export function indeling(kaarten, key) {
+  const known = new Set(kaarten.map((card) => card.id));
 
-  for (const card of cards ?? []) {
-    if (!KNOWN.has(card?.id) || seen.has(card.id)) continue;
-    seen.add(card.id);
-    out.push({ id: card.id, hidden: Boolean(card.hidden) });
-  }
+  /** De standaard: alles, in de volgorde van de lijst. */
+  const standaard = () => kaarten.map((card) => ({ id: card.id, hidden: false }));
 
-  OVERVIEW_CARDS.forEach((card, index) => {
-    if (seen.has(card.id)) return;
-    const voorganger = index > 0 ? OVERVIEW_CARDS[index - 1].id : null;
-    const plek = voorganger === null ? -1 : out.findIndex((c) => c.id === voorganger);
-    out.splice(plek + 1, 0, { id: card.id, hidden: false });
-    seen.add(card.id);
-  });
+  /**
+   * Clean up a stored arrangement and fill in whatever it does not mention.
+   *
+   * A card added in a later version is in nobody's stored layout, and dropping it
+   * would mean a new feature silently never appears for existing customers. So
+   * unknown ids are thrown away and missing ones are put in, visible, right after
+   * the card that comes before them by default (sinds v0.133.0; tot dan achteraan,
+   * en dan stond de vooruitblik onder de energiestroom).
+   */
+  const reconcile = (cards) => {
+    const seen = new Set();
+    const out = [];
 
-  return out;
+    for (const card of Array.isArray(cards) ? cards : []) {
+      if (!known.has(card?.id) || seen.has(card.id)) continue;
+      seen.add(card.id);
+      out.push({ id: card.id, hidden: Boolean(card.hidden) });
+    }
+
+    kaarten.forEach((card, index) => {
+      if (seen.has(card.id)) return;
+      const voorganger = index > 0 ? kaarten[index - 1].id : null;
+      const plek = voorganger === null ? -1 : out.findIndex((c) => c.id === voorganger);
+      out.splice(plek + 1, 0, { id: card.id, hidden: false });
+      seen.add(card.id);
+    });
+
+    return out;
+  };
+
+  return {
+    kaarten,
+    reconcile,
+    defaultLayout: standaard,
+    /** The arrangement to draw on this screen. */
+    effectiveLayout() {
+      try {
+        const raw = localStorage.getItem(key);
+        return reconcile(raw ? JSON.parse(raw) : null);
+      } catch {
+        // Private mode, a full quota, a half-written value: none of it is worth
+        // breaking the dashboard over.
+        return standaard();
+      }
+    },
+    /** Remember this arrangement on this screen. */
+    saveLayout(cards) {
+      try {
+        localStorage.setItem(key, JSON.stringify(reconcile(cards)));
+      } catch {
+        // Nothing to be done, and nothing worth interrupting the customer for.
+      }
+    },
+    /** Forget it, back to the arrangement this panel ships with. */
+    resetLayout() {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // As above.
+      }
+    },
+  };
 }
 
+const OVERZICHT = indeling(OVERVIEW_CARDS, "dac-overview-layout");
+
+/** Historie, met een eigen sleutel (v0.273.0). */
+export const HISTORIE = indeling(HISTORY_CARDS, "dac-history-layout");
+
+/** The default: everything, in the order above. */
+export const defaultLayout = OVERZICHT.defaultLayout;
 /** The arrangement to draw on this screen. */
-export function effectiveLayout() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return reconcile(raw ? JSON.parse(raw) : null);
-  } catch {
-    // Private mode, a full quota, a half-written value: none of it is worth
-    // breaking the dashboard over.
-    return defaultLayout();
-  }
-}
-
+export const effectiveLayout = () => OVERZICHT.effectiveLayout();
 /** Remember this arrangement on this screen. */
-export function saveLayout(cards) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(reconcile(cards)));
-  } catch {
-    // Nothing to be done, and nothing worth interrupting the customer for.
-  }
-}
-
+export const saveLayout = (cards) => OVERZICHT.saveLayout(cards);
 /** Forget it, back to the arrangement this panel ships with. */
-export function resetLayout() {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
-    // As above.
-  }
+export const resetLayout = () => OVERZICHT.resetLayout();
+
+/**
+ * Een kaart een plek opschuiven tussen de kaarten die in beeld zijn (v0.273.0).
+ *
+ * Een kaart die er bij deze periode of deze installatie niet is (geen gas, geen fasen) staat
+ * niet in beeld en krijgt geen pijltjes; een pijltje slaat hem over, anders lijkt een tik
+ * niets te doen. Geeft een nieuwe lijst, of null als het niet verder kan.
+ */
+export function schuif(layout, id, delta, inBeeld = () => true) {
+  const zichtbaar = layout.filter((card) => inBeeld(card.id)).map((card) => card.id);
+  const plek = zichtbaar.indexOf(id);
+  const doel = zichtbaar[plek + delta];
+  if (plek < 0 || doel === undefined) return null;
+  const uit = layout.map((card) => ({ ...card }));
+  const van = uit.findIndex((card) => card.id === id);
+  const naar = uit.findIndex((card) => card.id === doel);
+  [uit[van], uit[naar]] = [uit[naar], uit[van]];
+  return uit;
 }
 
 // --- de volgorde van de apparaten -------------------------------------------

@@ -936,3 +936,52 @@ meter als groep (`docs/groepen.md`) of als apparaat Overig.
 
 Proeven in test_rapport.mjs: negen apparaten allemaal bij naam, met kosten ook voor een geschat apparaat; de kosten
 in de lijst gelijk aan het rapport, vast en dynamisch; en tikken voor het verloop, op een dag en over een week.
+
+## Gedetailleerd: een dag per vijf minuten, en Historie indelen (v0.273.0)
+
+Een bewoner van een klantwoning op 14-12-2026, met de app van zijn energiemeter naast Historie. Over gas per uur:
+"Dit vertelt me namelijk heel duidelijk wat mijn ketel aan het doen is. Het verbruik per uur zegt me helemaal niks."
+Over het net: "nu is het één staaf", en over de as van de hele dag en de schaal in watt: "Dan kun je verbruik beter op
+waarde schatten. Piek t.o.v. normaal bijvoorbeeld." De eigenaar die dag: "Je zou gebruikers de keuze kunnen laten maken,
+tussen gedetailleerde weergave en weergave per uur", en "die dikke staven [moeten] te wisselen [zijn] met
+gedetailleerd": Energie, Per apparaat, Gas en Water.
+
+**Weergave bij Dag: Per uur of Gedetailleerd.** Eén keuze voor heel Historie, onthouden op dit scherm
+(`dac-history-detail`, `weergave` in detail.js); standaard per uur. Week, Maand en Jaar blijven zoals ze waren.
+Gedetailleerd tekent elke grafiek over de hele dag, van 00:00 tot 24:00, ook vandaag (met een stippel bij nu), op het
+echte moment, zodat een dag van 23 of 25 uur klopt (`detailDag_`, `tekenDetail`):
+
+- **Energie:** het net in watt, afname boven de lijn en teruglevering eronder, het gemiddelde als vlak met de piek
+  licht erboven, de zon als lijn, en een stippellijn op het gewone verbruik van die dag (de mediaan van de afname). De
+  tegels erboven blijven de dag; aanwijzen zet het tijdstip en de waarden erboven. Een meter met een teken, met het
+  vinkje omdraaien, of twee losse meters, en na een nieuwe meter de andere vorm als de gekozen niets heeft, zoals
+  `netReeks` (`netPunten`). Zonder vermogen van het net (alleen tellers) blijft het per uur.
+- **Per apparaat:** het vermogen van elk apparaat gestapeld, in de kleuren van de balken; "Overige apparaten" is de som
+  van zijn leden. Een apparaat met alleen een energieteller staat er niet in, wel in de lijst. Het verloop van één
+  apparaat (tik op de regel) is dan ook per vijf minuten.
+- **Gas en water:** wat de meter per vijf minuten deed, als treden, in m³ en in liters. Zo zie je wanneer de ketel
+  brandde en hoe lang. Een kwartier was te grof: op 14-12-2026 tussen 03:00 en 05:00 gaf de recorder per vijf minuten
+  `0, .030, .017, 0, .028, .025, ...` m³, per kwartier steeds zo'n 0,05: een vlakke lijn.
+
+**Waar het vandaan komt.** Het vermogen per vijf minuten uit de recorder van Home Assistant (`vijfMinuten` in
+statistics.js, `mean`, `min`, `max`), en voor een dag die de recorder niet meer heeft (standaard tien dagen) de
+kwartieren uit de eigen opslag, met een zin die zegt waarom (`fijnste`). Voor gas en water houdt de opslag sinds deze
+uitgave zelf de blokken van vijf minuten bij, net zo lang als de kwartieren (`blokjes` in archive.py, 288 regels per
+dag per meter): elke halfuur, bij het opstarten en voor elke vraag van het paneel wat er sinds het laatste blok bij
+kwam, en bij de eerste keer de tien dagen die de recorder nog heeft. Een herstart kost dus niets. Een blok zonder
+verschil is een gat, een teller die terugloopt geen verbruik. Het paneel vraagt ze met
+`domotiapp_coach/history/blocks`. Van een dag van daarvoor blijven gas en water per uur, en dat staat eronder.
+
+**Indelen**, zoals het overzicht: onder de laatste kaart "Indeling aanpassen", per kaart een oog om te verbergen en
+omhoog en omlaag met pijltjes, niet slepen (de eigenaar op 14-12-2026: "met pijltjes zoals het overzicht, niet
+slepen"; zie docs/paneel.md, De volgorde op het overzicht). Per scherm, met een eigen sleutel (`dac-history-layout`,
+`HISTORIE` en `HISTORY_CARDS` in layout.js, dat sindsdien met `indeling(kaarten, sleutel)` voor beide schermen werkt).
+Een kaart die er niet is (geen fasen, geen gas) krijgt geen balk en de pijltjes slaan hem over (`schuif`). Het rapport
+staat los van wat er op het scherm verborgen is. Sessies hoort er niet bij.
+
+Proeven in test_rapport.mjs: de keuze die blijft staan; ketelpulsen als 24 treden in twee uur, de as van de hele dag
+op 280 px; een gat dat geen schuine lijn wordt; aanwijzen; de schaal in watt; een dag van 25 en van 23 uur; het net met
+en zonder teken; Gas, Water zonder blokjes en een dag ouder dan tien dagen in de kaarten; en Indelen: verbergen, de
+volgorde, een nieuwe kaart in een oude indeling, wat er niet is, en het rapport. In test_archive.py (14): de blokjes,
+288 per dag, na een herstart vanaf het laatste blok, een maand later nog, een recorder die er nog niet is, en
+opruimen na twee jaar.

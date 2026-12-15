@@ -589,3 +589,88 @@ export function samenvatting(rows) {
   if (!seconden) return null;
   return { laagste, piek, gemiddeld: gewogen / seconden, piekOp };
 }
+
+/**
+ * Het vermogen per vijf minuten uit de recorder (v0.273.0), voor Gedetailleerd in Historie:
+ * per blok het gemiddelde, het laagste en de piek. Home Assistant bewaart dat tien dagen;
+ * daarvoor zijn er de kwartieren (`quarters`). Dezelfde vorm als die, zodat de tekening
+ * niet hoeft te weten waar het vandaan kwam. Waarden in watt.
+ *
+ * @returns {Promise<Map<string, {start: Date, utc: Date, laagste: number, piek: number,
+ *   gemiddeld: number, seconden: number}[]>>}
+ */
+export async function vijfMinuten(hass, entityIds, start, end) {
+  const uit = new Map();
+  const wanted = [...new Set(entityIds.filter(Boolean))];
+  if (!wanted.length || !hass) return uit;
+  try {
+    const result = await hass.callWS({
+      type: "recorder/statistics_during_period",
+      start_time: vanHuis(start).toISOString(),
+      end_time: vanHuis(end).toISOString(),
+      statistic_ids: wanted,
+      period: "5minute",
+      types: ["mean", "min", "max"],
+      units: { power: "W" },
+    });
+    for (const [id, rows] of Object.entries(result ?? {})) {
+      uit.set(
+        id,
+        (rows ?? [])
+          .filter((row) => Number.isFinite(Number(row.mean)) && row.mean !== null)
+          .map((row) => {
+            const gem = Number(row.mean);
+            const laag = row.min === null || row.min === undefined ? gem : Number(row.min);
+            const hoog = row.max === null || row.max === undefined ? gem : Number(row.max);
+            return {
+              // Het websocketcommando geeft milliseconden sinds 1970.
+              start: alsHuis(row.start),
+              utc: new Date(row.start),
+              laagste: laag,
+              piek: hoog,
+              gemiddeld: gem,
+              seconden: 300,
+            };
+          })
+      );
+    }
+  } catch (error) {
+    console.warn("[COACH] kon het vermogen per vijf minuten niet ophalen", error);
+  }
+  return uit;
+}
+
+/**
+ * Wat de tellers van gas en water per vijf minuten opliepen (v0.273.0), uit de eigen opslag
+ * (`domotiapp_coach/history/blocks`, archive.py). In m³.
+ *
+ * @returns {Promise<Map<string, {start: Date, utc: Date, waarde: number}[]>>}
+ */
+export async function blokjes(hass, entityIds, start, end) {
+  const uit = new Map();
+  const wanted = [...new Set(entityIds.filter(Boolean))];
+  if (!wanted.length || !hass) return uit;
+  try {
+    const result = await hass.callWS({
+      type: "domotiapp_coach/history/blocks",
+      entity_ids: wanted,
+      start: vanHuis(start).toISOString(),
+      end: vanHuis(end).toISOString(),
+    });
+    for (const [id, rows] of Object.entries(result ?? {})) {
+      uit.set(
+        id,
+        (rows ?? []).map((row) => ({
+          // Seconden sinds 1970, zoals de kwartieren.
+          start: alsHuis(row.start * 1000),
+          utc: new Date(row.start * 1000),
+          waarde: Math.max(0, Number(row.verschil) || 0),
+        }))
+      );
+    }
+  } catch (error) {
+    // Een installatie die nog niet bijgewerkt is kent dit commando niet: dan per uur.
+    console.warn("[COACH] kon de blokjes van gas en water niet ophalen", error);
+  }
+  return uit;
+}
