@@ -2304,7 +2304,7 @@ growatt_opstart = growatt_zon_onzeker_zonder.kopie(
 )
 growatt_opstart_nooit = growatt_opstart.kopie(
     naam="growatt-opstart-nooit",
-    uitleg="hetzelfde, en de zonvoorspeller komt de hele nacht niet: dan de schatting, zoals tot v0.217.0",
+    uitleg="hetzelfde, en de zonvoorspeller komt de hele nacht niet: dan zijn laatste kromme (v0.274.0)",
     gebeurtenissen=[("23:00", "herstart", None), ("23:00", "voorspeller_weg", 600)],
 )
 # Eerst herstellen, dan sturen, punt 2 en 4 van dezelfde werkbon (v0.253.0): na een herstart rekent de coach met de

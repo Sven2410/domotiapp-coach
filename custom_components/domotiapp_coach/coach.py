@@ -2146,6 +2146,9 @@ class ChargerCoach:
         self._schaal_tot: datetime | None = None
         self._zon_kwh: dict[datetime, float] = {}
         self._zon_geschat = True
+        # De laatste kromme van de voorspeller, ook in `GeheugenStore` (v0.274.0, `_zon_laatste`): komt de
+        # voorspeller na een herstart niet terug, dan die in plaats van de schatting.
+        self._zon_laatst: dict[datetime, float] = {}
         # Wat de zonverwachting per ronde beloofde en wat de meter gaf, als
         # (moment, voorspeld W, gemeten W, minuten). Van het huis en niet van
         # een laadpunt: de zon is van de woning. Zie `_zon_gemeten`.
@@ -14346,6 +14349,7 @@ class ChargerCoach:
             if kromme:
                 self._zon_kwh, self._zon_geschat = kromme, False
                 self._zon_tot = now + ZON_VERVERSEN
+                self._zon_onthouden(kromme)
                 _LOGGER.debug("zonverwachting van de voorspeller na een schatting")
             return
         self._zon_tot = now + ZON_VERVERSEN
@@ -14355,6 +14359,13 @@ class ChargerCoach:
         kromme = await self._async_zon_voorspeld(settings)
         if kromme:
             self._zon_kwh, self._zon_geschat = kromme, False
+            self._zon_onthouden(kromme)
+            return
+
+        # De voorspeller is er (nog) niet, maar zijn laatste kromme wel (v0.274.0, `_zon_laatste`).
+        laatste = self._zon_laatste(now) if self._zon_voorspeller else {}
+        if laatste:
+            self._zon_kwh, self._zon_geschat = laatste, True
             return
 
         sensoren = self._zon_uit_sensoren(settings, now)
@@ -14367,6 +14378,46 @@ class ChargerCoach:
             if eigen:
                 sensoren = {**eigen, **sensoren}
         self._zon_kwh, self._zon_geschat = sensoren, True
+
+    def _zon_onthouden(self, kromme: dict[datetime, float]) -> None:
+        """De kromme van de voorspeller bewaren, over een herstart heen (v0.274.0).
+
+        Kwam de voorspeller na een herstart niet terug, dan rekende de coach na de wachttijd
+        (`_bron_wacht_tot`) met de schatting uit de eigen opwek en het weer. Na een donkere week voor een
+        heldere dag laadde hij de batterij dan 's nachts van het net: in het virtuele huis
+        `opstart-growatt-nooit` € 2,52 tegen € 1,10 zonder herstart, `opstart-batterij-nooit` € 0,17 tegen
+        € -0,32. De laatste kromme van de voorspeller zelf is beter dan die schatting.
+        """
+        if kromme == self._zon_laatst:
+            return
+        self._zon_laatst = dict(kromme)
+        self._onthoud("zonverwachting", {
+            "uren": [[_naar_geheugen(uur), round(float(kwh), 4)] for uur, kwh in sorted(kromme.items())],
+        })
+
+    def _zon_laatste(self, now: datetime) -> dict[datetime, float]:
+        """De laatste kromme van de voorspeller, als die nog over een uur vanaf nu gaat; anders leeg (v0.274.0).
+
+        Zolang hij geen nieuwe geeft. Hij blijft een schatting (`_zon_geschat`): de coach vraagt de voorspeller
+        elke minuut opnieuw, en wacht na de opstart even lang op hem als zonder (`_bron_wacht_tot`). Wat
+        `GeheugenStore` langer dan `GEHEUGEN_MAX_UREN` niet bijwerkte, komt niet terug.
+        """
+        uur = now.replace(minute=0, second=0, microsecond=0)
+        if not any(k >= uur for k in self._zon_laatst):
+            return {}
+        return dict(self._zon_laatst)
+
+    def _zon_terug(self, data: dict[str, Any]) -> None:
+        """De bewaarde kromme na een herstart terug (`_zon_onthouden`)."""
+        uit: dict[datetime, float] = {}
+        for rij in data.get("uren") or []:
+            try:
+                uur, kwh = _uit_geheugen(rij[0]), float(rij[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if uur is not None and kwh >= 0:
+                uit[uur] = kwh
+        self._zon_laatst = uit
 
     async def _async_zon_voorspeld(self, settings: dict[str, Any]) -> dict[datetime, float]:
         """De uurkromme van de voorspeller: uit het energiedashboard, anders via de zonsensoren."""
@@ -19230,6 +19281,8 @@ class ChargerCoach:
                 self._water_gemeld = bool(data.get("gemeld")) and self._water_loopt_sinds is not None
             elif sleutel == "meldingen":
                 self._meldingen_terug(data)
+            elif sleutel == "zonverwachting":
+                self._zon_terug(data)
             else:
                 self._geheugen_terug[sleutel] = data
 

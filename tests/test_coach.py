@@ -21782,6 +21782,74 @@ controle("de websocket: een regel per deel, met een verplichte datum en lege vel
          and 'vol.Required("from"): _VANAF_DATUM' in bron304
          and 'vol.Optional("energy_tax"): vol.Any(None, _EURO)' in bron304, "")
 
+print("=== 305. na een herstart de laatste zonverwachting van de voorspeller, als die niet terugkomt (v0.274.0) ===")
+# Werkbon zonverwachting-over-herstart: kwam de voorspeller na een herstart niet terug, dan rekende de coach na de
+# wachttijd met de schatting uit de eigen opwek en het weer; na een donkere week voor een heldere dag laadde hij de
+# batterij 's nachts van het net (virtueel opstart-growatt-nooit € 2,52 tegen € 1,10).
+T305 = dt.datetime(2026, 12, 15, 22, 0)
+KROMME305 = {dt.datetime(2026, 12, 16, u): kwh for u, kwh in ((9, 0.4), (10, 1.1), (11, 1.8), (12, 2.0), (13, 1.5))}
+SCHATTING305 = {dt.datetime(2026, 12, 16, 11): 0.3}
+
+
+def zon305(coach, voorspeld):
+    async def voorspeld_(settings):
+        return dict(voorspeld)
+
+    async def voorspeller(settings):
+        return ["forecast_solar"]
+
+    async def opwek(settings, now):
+        return dict(SCHATTING305)
+
+    coach._async_zon_voorspeld = voorspeld_
+    coach._async_voorspeller = voorspeller
+    coach._async_zon_uit_opwek = opwek
+    coach._zon_uit_sensoren = lambda settings, now: {}
+
+
+inst305 = instellingen()
+hass305, _, c305 = bouw(huis(), inst305)
+# Zoals in het echt: het geheugen is gelezen vóór de eerste ronde, en pas dan neemt het iets aan.
+asyncio.run(c305._async_geheugen_laden())
+zon305(c305, KROMME305)
+asyncio.run(c305._async_zonkromme(inst305, T305))
+controle("de kromme van de voorspeller", c305._zon_kwh == KROMME305 and not c305._zon_geschat, f"{c305._zon_kwh}")
+# Een herstart: dezelfde opslag, de voorspeller komt niet terug.
+c305b = herstart213(hass305)
+asyncio.run(c305b._async_geheugen_laden())
+zon305(c305b, {})
+c305b._opstart = T305 + dt.timedelta(hours=1)
+asyncio.run(c305b._async_zonkromme(inst305, T305 + dt.timedelta(hours=1)))
+controle("na de herstart zijn laatste kromme, niet de schatting uit de opwek",
+         c305b._zon_kwh == KROMME305, f"{c305b._zon_kwh}")
+controle("en hij blijft een schatting: elke minuut opnieuw vragen, en na de opstart even wachten",
+         c305b._zon_geschat and c305b._bron_wacht_tot(inst305, T305 + dt.timedelta(hours=1, minutes=1)) is not None, "")
+# Komt hij een paar minuten later toch, dan zijn nieuwe kromme, en die wordt bewaard.
+NIEUW305 = {**KROMME305, dt.datetime(2026, 12, 16, 12): 2.6}
+zon305(c305b, NIEUW305)
+asyncio.run(c305b._async_zonkromme(inst305, T305 + dt.timedelta(hours=1, minutes=2)))
+controle("de voorspeller terug: zijn nieuwe kromme", c305b._zon_kwh == NIEUW305 and not c305b._zon_geschat, "")
+c305c = herstart213(hass305)
+asyncio.run(c305c._async_geheugen_laden())
+controle("en de nieuwe is wat een volgende herstart terugkrijgt", c305c._zon_laatst == NIEUW305, f"{c305c._zon_laatst}")
+# Een kromme die helemaal voorbij is telt niet: dan de schatting.
+zon305(c305c, {})
+asyncio.run(c305c._async_zonkromme(inst305, dt.datetime(2026, 12, 16, 14, 5)))
+controle("een kromme die voorbij is: de schatting", c305c._zon_kwh == SCHATTING305, f"{c305c._zon_kwh}")
+# Zonder voorspeller (meer) is de schatting wat er is, zoals altijd.
+c305d = herstart213(hass305)
+asyncio.run(c305d._async_geheugen_laden())
+zon305(c305d, {})
+
+
+async def geen305(settings):
+    return []
+
+
+c305d._async_voorspeller = geen305
+asyncio.run(c305d._async_zonkromme(inst305, T305 + dt.timedelta(hours=2)))
+controle("zonder voorspeller de schatting, ook met een bewaarde kromme", c305d._zon_kwh == SCHATTING305, f"{c305d._zon_kwh}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

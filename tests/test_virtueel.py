@@ -2246,8 +2246,9 @@ for naam, vl in V.items():
     # hij 's nachts van het net voor een zon die toch komt, en dan maakt de batterij de dag duurder (€ 1,59 tegen
     # € 1,45). Dat is precies wat die twee scenario's laten zien; met de gemeten dagen wordt het € 1,34.
     # En een zonvoorspeller die na een herstart niet terugkomt (v0.217.0): dan de schatting uit een donkere week.
-    zon_fout = naam in ("growatt-zon-onzeker-zonder", "growatt-zon-te-hoog", "growatt-opstart-nooit",
-                        "opstart-growatt-nooit", "opstart-batterij-nooit")
+    # Sinds v0.274.0 rekent hij na een herstart met de laatste kromme van de voorspeller (`_zon_laatste`), en zijn
+    # `opstart-growatt-nooit` en `opstart-batterij-nooit` hier niet meer uitgezonderd.
+    zon_fout = naam in ("growatt-zon-onzeker-zonder", "growatt-zon-te-hoog", "growatt-opstart-nooit")
     # `uitschieter-hele-amps` (v0.221.0) gaat over de paal. Met de puls van 3,5 kW om het half uur laadt de batterij
     # 's nachts tot 76% voor een ochtend die maar 400 W vraagt (€ 21,90 tegen € 19,64; met de code van voor v0.221.0
     # € 21,77): elke puls wekt een ronde die hem ziet. Dat staat open; zonder de puls klopt het (€ 19,49 tegen 19,56).
@@ -2303,7 +2304,6 @@ for naam, vl in V.items():
         # batterij-kwartier-zelf 18 wissels van de modus in plaats van 8 en over twee dagen niet goedkoper. De eigenaar
         # koos op 01-12-2026 om dat niet te doen; zie docs/batterij.md.
         if (bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and not eigen and naam != "growatt-opstart-nooit"
-                and naam != "opstart-growatt-nooit"
                 and not naam.startswith("batterij-zaagtand-zelf")):
             controle(f"{naam}: niet verder dan € 0,75 boven de optimizer",
                      vl.bat_kosten_met <= vl.bat_optimizer + 0.75,
@@ -3283,24 +3283,28 @@ if (vr := v("growatt-vreemd")) and (gz := v("growatt-zon")):
 
 # Eerst herstellen, dan sturen (v0.217.0): na een herstart om 23:00 is de zonvoorspeller er een minuut later.
 # Bij de bouw: 5,95 kWh van het net in de accu en € 1,10, net als zonder herstart; komt hij niet terug,
-# dan rekent de coach met de schatting uit een donkere week: 14,88 kWh en € 2,52.
+# dan rekende de coach tot v0.274.0 met de schatting uit een donkere week: 14,88 kWh en € 2,52. Nu met de
+# laatste kromme van de voorspeller: 5,95 kWh en € 1,10.
 if (vo := v("growatt-opstart")) and (vn := v("growatt-opstart-nooit")):
     voor5 = [w for w in vo.gw_schrijf if w[0] < bat_moment(vo, "05:00")]
     print(f"  growatt-opstart: {vo.bat_afname_kwh:.2f} kWh €{vo.bat_kosten_met:.2f}, nooit terug: "
           f"{vn.bat_afname_kwh:.2f} kWh €{vn.bat_kosten_met:.2f}; {[(f'{w[0]:%a %H:%M}', w[2], w[3]) for w in voor5]}")
     controle("growatt-opstart: de voorspeller een minuut later terug, dus voor het vak van 05:00 het plan met zijn zon",
              voor5 and voor5[-1][3] == 32 and voor5[-1][4] == [("07:00", "09:00")], f"{voor5[-1:]}")
-    controle("growatt-opstart: veel minder van het net dan met alleen de schatting",
-             vo.bat_afname_kwh < vn.bat_afname_kwh - 5 and vo.bat_kosten_met < vn.bat_kosten_met - 1,
-             f"{vo.bat_afname_kwh:.2f} tegen {vn.bat_afname_kwh:.2f}")
+    # Komt hij niet terug, dan sinds v0.274.0 de laatste kromme van de voorspeller van voor de herstart
+    # (`_zon_laatste`), en niet de schatting uit de donkere week. Tot dan: 14,88 kWh en € 2,52.
+    controle("growatt-opstart-nooit: met de laatste kromme van de voorspeller net zo weinig van het net als wanneer hij terugkomt",
+             vn.bat_afname_kwh <= vo.bat_afname_kwh + 0.2 and vn.bat_kosten_met <= vo.bat_kosten_met + 0.02,
+             f"{vn.bat_afname_kwh:.2f} kWh €{vn.bat_kosten_met:.2f} tegen {vo.bat_afname_kwh:.2f} kWh €{vo.bat_kosten_met:.2f}")
     # Punt 2 (v0.253.0): niets in de Growatt op de schatting zolang de voorspeller eraan komt. Tot v0.252.0 stond er om
     # 23:00 een vak 05:00-09:00 tot 64% in, een minuut later vervangen.
     na = [w for w in vo.gw_schrijf if w[0] >= bat_moment(vo, "23:00")]
     controle("growatt-opstart: na de herstart het eerste schema pas als de voorspeller terug is, om 23:01",
              na and na[0][0] >= bat_moment(vo, "23:01") and na[0][3] == 32, f"{na[:1]}")
     na = [w for w in vn.gw_schrijf if w[0] >= bat_moment(vn, "23:00")]
-    controle("growatt-opstart-nooit: komt hij niet, dan na de wachttijd (5 min, geleerd: hij was er meteen) toch een schema",
-             na and bat_moment(vn, "23:05") <= na[0][0] < bat_moment(vn, "23:07") and na[0][3] == 64, f"{na[:1]}")
+    controle("growatt-opstart-nooit: komt hij niet, dan na de wachttijd (5 min, geleerd: hij was er meteen) een schema "
+             "met de laatste kromme van de voorspeller: 32%, niet de 64% van de schatting", 
+             na and bat_moment(vn, "23:05") <= na[0][0] < bat_moment(vn, "23:07") and na[0][3] == 32, f"{na[:1]}")
 
 # Het raster na een herstart (v0.253.0, `OPSTART` in scenarios.py): wachten op de voorspeller kost niets en de
 # klaar-tijd blijft gehaald, met de voorspeller na 5 minuten terug of nooit, in vier vormen.
@@ -3312,14 +3316,12 @@ for vorm in ("growatt", "batterij", "paal", "vaatwasser"):
             continue
         kosten = vl.betaald + vl.bat_kosten_met + vl.vw_betaald
         zonder = vz.betaald + vz.bat_kosten_met + vz.vw_betaald
-        # Een batterij met een voorspeller die nooit terugkomt rekent na de wachttijd met de schatting, zoals
-        # `growatt-opstart-nooit`; na een donkere week voor een heldere dag kost dat geld. Tot v0.270.0 viel de
-        # herstart van deze twee na het einde, en leek het niets te kosten. Dat staat open: zie docs/herstart.md.
-        if later == "nooit" and vorm in ("growatt", "batterij"):
-            print(f"  opstart-{vorm}-nooit: €{kosten:.2f} tegen €{zonder:.2f} zonder herstart (de schatting, open)")
-        else:
-            controle(f"opstart-{vorm}-{later}: niet duurder dan zonder herstart",
-                     kosten <= zonder + 0.02, f"€{kosten:.2f} tegen €{zonder:.2f}")
+        # Een batterij met een voorspeller die nooit terugkomt rekent sinds v0.274.0 met de laatste kromme van die
+        # voorspeller (`_zon_laatste`), niet met de schatting uit een donkere week. Tot dan: € 2,52 tegen € 1,10
+        # (growatt) en € 0,17 tegen € -0,32 (batterij).
+        print(f"  opstart-{vorm}-{later}: €{kosten:.2f} tegen €{zonder:.2f} zonder herstart")
+        controle(f"opstart-{vorm}-{later}: niet duurder dan zonder herstart",
+                 kosten <= zonder + 0.02, f"€{kosten:.2f} tegen €{zonder:.2f}")
         controle(f"opstart-{vorm}-{later}: de klaar-tijd gehaald",
                  gehaald(vl) and (vl.scenario.vaatwasser is None or (vl.vw_klaar is not None
                                                                      and vl.vw_klaar <= bat_moment(vl, "17:00"))),

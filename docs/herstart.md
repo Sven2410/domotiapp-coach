@@ -28,6 +28,7 @@ stopt niets.
 | een airco die niet luistert: de pogingen en of het gemeld is | `sessions` (`airco_miss`, `airco_try`, `airco_miss_told`) | v0.205.0 |
 | wat een kamer met een airco doet: het geleerde | `airco_learned` in de instellingen | v0.207.0 |
 | het venster waarin de kamer gemeten wordt, sinds wanneer de airco uit staat | `GeheugenStore`, `airco-leren:<id>` | v0.207.0 |
+| de laatste zonverwachting van de voorspeller, voor als hij na een herstart niet terugkomt | `GeheugenStore`, `zonverwachting` (`_zon_onthouden`, `_zon_laatste`) | v0.274.0 |
 | een paal die een auto meldt die zelf zegt dat hij weg is: al gemeld | `GeheugenStore`, `auto-weg:<paal>` | v0.208.0 |
 | de auto komt terug na een paal die bleef hangen: een nieuwe beurt, ook na een herstart | `auto-weg:<paal>`, en `laden:<paal>` gaat mee weg | v0.216.0 |
 | wanneer de coach de auto voor het laatst dichtbij zag | niet: na een herstart telt weg vanaf de herstart, zoals `last_changed` | v0.213.0 |
@@ -239,7 +240,8 @@ voorspeller na 5 minuten terug of nooit. Bij de bouw ook met 1 en 20 minuten, en
 de vormen kwam er hetzelfde uit als zonder herstart. De schatting stuurde ze daar niet de verkeerde kant op; zo wachtte
 de paal ook op de schatting op de zon van 10:00. Het raster bewaakt nu dat wachten niets kost en de klaar-tijd haalt.
 Wat het wachten zelf doet meet proef 288 in test_coach.py, en `growatt-opstart` en `growatt-opstart-nooit` het schema:
-het eerste na de herstart om 23:01 (de voorspeller is er), en zonder voorspeller om 23:05.
+het eerste na de herstart om 23:01 (de voorspeller is er), en zonder voorspeller om 23:05 (sinds v0.274.0 met zijn
+laatste kromme).
 
 ## Wat er nog open staat
 
@@ -249,8 +251,18 @@ Zie de werkbon van 28-10-2026 in de privénotities:
 - een laadbeurt die langer dan een half uur uit stond;
 - het kasboek van de batterij tussen twee opslagen;
 - leren dat halverwege was (het laadrendement, de stap van de accustand).
-- een zonvoorspeller die na een herstart niet terugkomt (gemeten in v0.270.0). Na de wachttijd rekent de coach met de
-  schatting uit de eigen opwek en het weer, en na een donkere week voor een heldere dag laadt hij de batterij dan 's
-  nachts van het net: `opstart-growatt-nooit` € 2,52 tegen € 1,10 zonder herstart, `opstart-batterij-nooit` € 0,17
-  tegen € -0,32. Tot v0.270.0 viel de herstart in die twee scenario's na het einde, en leek het niets te kosten. Een
-  mogelijke oplossing: de laatste verwachting van vóór de herstart bewaren en die gebruiken zolang er geen nieuwe is.
+
+## Een zonvoorspeller die na een herstart niet terugkomt (v0.274.0)
+
+Gemeten in v0.270.0, toen de herstart in de opstartscenario's echt ging gebeuren: kwam de voorspeller niet terug, dan
+rekende de coach na de wachttijd (`_bron_wacht_tot`) met de schatting uit de eigen opwek en het weer, en na een
+donkere week voor een heldere dag laadde hij de batterij 's nachts van het net: `opstart-growatt-nooit` € 2,52 tegen
+€ 1,10 zonder herstart, `opstart-batterij-nooit` € 0,17 tegen € -0,32.
+
+Sinds v0.274.0 bewaart hij elke nieuwe kromme van de voorspeller in `GeheugenStore` (`zonverwachting`,
+`_zon_onthouden`), en komt de voorspeller niet, dan rekent hij met die laatste kromme zolang er een uur vanaf nu in
+staat (`_zon_laatste`). Pas als die er niet is, of hij voorbij is, of er geen voorspeller meer is, de schatting. Hij
+blijft een schatting (`_zon_geschat`): de coach vraagt de voorspeller elke minuut opnieuw en wacht na de opstart even
+lang op hem. Nu: `opstart-growatt-nooit` € 1,10 en `opstart-batterij-nooit` € -0,32, gelijk aan zonder herstart, en
+`growatt-opstart-nooit` schrijft na de wachttijd het schema van de voorspeller (tot 32%), niet dat van de schatting
+(64%). De uitzondering in test_virtueel is weg. Proef 305 in test_coach.py.
