@@ -2562,6 +2562,24 @@ controle("wat er al in ging gaat eraf: zeventien uur maal 0,25 is 4,25, min 1 is
          abs(nodig_al - 3.25) < 0.001, f"{nodig_al}")
 controle("zonder meting is er niets te zeggen",
          planner.boiler_nodig(dt.datetime(2026, 9, 7, 19, 0), planner.Boiler(), venster_b.deadline) is None, "")
+# Werkbon boiler-vol-gemist (v0.280.0): er ging meer in dan er in past. Dan was het vat ertussen vol, en is het geen 0
+# maar een heel vat. In een klantwoning gaf het afkappen vóór het aftrekken twee dagen 0 (5,31 tegen 6,64).
+nodig_gemist = planner.boiler_nodig(
+    dt.datetime(2026, 12, 16, 15, 51),
+    geleerde_boiler(vol_kwh=5.312, verbruik_kwh_h=0.142, vol_sinds=dt.datetime(2026, 12, 14, 16, 16), kwh_sinds_vol=6.641),
+    dt.datetime(2026, 12, 17, 7, 0),
+)
+controle("meer erin dan er past: een heel vat, geen 0", abs(nodig_gemist - 5.312) < 0.001, f"{nodig_gemist}")
+nodig_onbekend = planner.boiler_nodig(
+    dt.datetime(2026, 9, 7, 19, 0),
+    geleerde_boiler(vol_sinds=dt.datetime(2026, 9, 7, 14, 0), kwh_sinds_vol=1.0, vat_onbekend=True),
+    venster_b.deadline,
+)
+controle("de som klopte niet (een proef die trok): een heel vat min wat er sindsdien in ging, 6 min 1",
+         abs(nodig_onbekend - 5.0) < 0.001, f"{nodig_onbekend}")
+controle("ook dan telt een net gemeten vol vat", planner.boiler_nodig(
+    dt.datetime(2026, 9, 7, 19, 0), geleerde_boiler(vol_sinds=dt.datetime(2026, 9, 7, 18, 0), vat_onbekend=True),
+    venster_b.deadline) == 0.0, "")
 
 # Het gewone geval: 's avonds om 19:00, klaar om 07:00. De nacht is goedkoop.
 avond_b = planner.plan_boiler(

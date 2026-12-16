@@ -359,3 +359,51 @@ Proeven: 309 in test_coach.py (met de hand aan zonder opdracht van de coach, tot
 tik terwijl het element trekt; met de hand uit tijdens Nu opwarmen en tijdens een geplande beurt, door een herstart
 heen; een tik op Nu opwarmen daarna; een nieuwe klaar-tijd; een stekker die de opdracht niet aanneemt; onbereikbaar en
 dan uit), en het scenario. Niet in het echt beproefd.
+
+## Een gemist vol vat: eerst vol meten, een proef die trekt wint, en het vat uit één beurt (v0.280.0)
+
+In een klantwoning sloeg de thermostaat op 15-12-2026 om 02:10:48 af, aan het eind van een beurt die de coach afmaakte.
+Twintig seconden later zei de som "genoeg" en ging de stekker uit. Vol is pas een meting na drie minuten stroom zonder
+vraag (`BOILER_STIL`), dus het volle vat werd niet gezien. Daarna kwam wat er sinds het vorige volle vat in ging (6,64
+kWh) boven het vat dat hij kende (5,31). `boiler_nodig` kapte het verbruik af op een heel vat voordat het aftrok, en gaf
+twee dagen 0. Elke proef van drie minuten trok 2,4 kW, en toch bleef het "genoeg". Bij het volgende volle vat telde hij
+alles tussen de twee volle vaten op tot de inhoud: 13,4 kWh, waar er 6,79 in ging. Het verslag zei "13,4 kWh vanaf
+19:18", met 19:18 van de dag ervoor.
+
+**Eerst vol meten, dan pas uit.** Trok de boiler in deze aanzetting stroom (`trok` in de boilersessie) en is hij net
+stil, dan blijft de stroom erop tot de coach "vol" meet (regel `vol-meten`, hoogstens `BOILER_AANLOOP` plus
+`BOILER_STIL`). Dat kost niets, want een thermostaat die afslaat trekt niets. Niet als de bewoner hem uitzette (met de
+hand, `hand-uit`, of een tweede tik op Nu opwarmen). `trok` staat in het geheugen: na een herstart meet hij eerst vol.
+
+**Een proef die trekt wint van de som.** Vraagt de boiler bij een proef warmte terwijl de som "genoeg" zegt, dan klopt
+de som niet. Vanaf dan rekent hij met een heel vat (`vat_onbekend` bij het geleerde, `kwh_sinds_vol` telt vanaf dat
+moment), en plant hij de goedkoopste blokken vóór de klaar-tijd, tot hij weer een vol vat meet. Eis 7: liever eerder vol
+dan niet vol. Eén regel in de geschiedenis, geen melding: "De boiler vroeg bij de proef warmte, terwijl de coach dacht
+dat er genoeg in zat. Hij plant nu een heel vat, tot hij vol is."
+
+**Meer erin dan er past is geen 0.** Is wat er sinds het volle vat in ging meer dan het vat, dan was het vat ertussen
+vol, en heeft de som geen vast punt meer. `boiler_nodig` zegt dan een heel vat; de thermostaat neemt niet meer dan er
+past.
+
+**Het vat uit één beurt.** Wat er tussen twee volle vaten in ging is het verbruik, en pas de inhoud als het vat ertussen
+leeg was. `vol_kwh` is nu het meeste wat één aanzetting in ging die op een vol vat eindigde (`beurt_kwh`), en groeit
+alleen door een grotere beurt. Een `vol_kwh` van vóór v0.280.0 was zo'n som; die vervangt de eerste volle beurt eenmalig
+(`vol_uit_beurt`). Is die eerste beurt een kleine aanvulling, dan is het vat even te klein geschat. De coach maakt een
+beurt dan toch af tot de thermostaat afslaat (`afmaken`), en een proef die trekt plant een heel vat, dus het groeit
+binnen een dag of twee naar de echte maat.
+
+**Het verslag noemt deze beurt**: dezelfde kWh als de regels over het geld eronder en de beurt onder Sessies (`kwh` van
+de boilersessie), en het begin met de dag erbij als die niet vandaag was: "6,8 kWh vanaf 17:58", of "vanaf gisteren
+19:18" (`_dag_klok_terug`). Tot v0.280.0 telde het alles sinds het vorige volle vat, en zette het alleen de klok.
+
+In het virtuele huis, `boiler-vol-gemist` (dynamisch, geen zon, klaar om 07:00): een vat van 6,8 kWh dat de coach op
+5,3 schat, 2,2 kWh douchen om 07:20 en 2,4 om 19:30, een herstart in de tweede nacht. Met v0.279.0 zat er op de
+klaar-tijd 6,63, 1,07 en 0,02 kWh in het vat, 0 keer vol, 17 keer "genoeg". Met v0.280.0 6,63, 6,51 en 6,51 kWh, 11 keer
+vol (2 keer na `vol-meten`), 20,4 kWh in 62 uur. `boiler-legionella` veranderde mee: het lauwe vat vroeg daar bij de
+eerste proef al warmte, en dan wordt het nu vol, en dus ook helemaal heet, zonder aparte beurt tegen legionella. Die
+beurt zelf beproeft proef 307.
+
+Proeven: 310 in test_coach.py (de thermostaat slaat af in een beurt die hij afmaakt: aan tot vol, ook door een herstart
+heen; niet na een tweede tik; niet als hij nog trekt; een proef die trekt bij "genoeg": een heel vat, één regel, door een
+herstart heen tot vol; twee beurten tussen twee volle vaten; een grotere beurt; een vat van vóór v0.280.0; het verslag
+met "gisteren"), boiler_nodig in test_planner.py, en het scenario. Niet in het echt beproefd.

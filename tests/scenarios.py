@@ -1138,7 +1138,7 @@ boiler_hand_aan = boiler_nu_vol.kopie(
 # de kosten, en een herstart midden in de beurt.
 boiler_legionella = boiler_nacht.kopie(
     naam="boiler-legionella",
-    uitleg="dynamisch, geen zon: een week niet helemaal heet, genoeg warm water volgens de coach; een beurt tot vol op het goedkoopste uur binnen de dag, herstart erin",
+    uitleg="dynamisch, geen zon: een week niet helemaal heet, genoeg warm water volgens de som, maar de proef vraagt warmte: een heel vat vóór de klaar-tijd, en dat is ook helemaal heet (v0.280.0), herstart erin",
     boiler=Boiler(inhoud_kwh=4.5, tappen={}),
     boiler_geleerd={"heat_w": 2000.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.01,
                     "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T17:00:00", "vol_echt": "2026-08-31T20:00:00",
@@ -1149,8 +1149,24 @@ boiler_legionella = boiler_nacht.kopie(
 # En dezelfde week met de beurt uit: dan gebeurt er niets.
 boiler_legionella_uit = boiler_legionella.kopie(
     naam="boiler-legionella-uit",
-    uitleg="dezelfde week met de beurt tegen legionella uit: geen beurt, het vat blijft lauw",
+    uitleg="dezelfde week met de beurt tegen legionella uit: de proef die warmte vraagt maakt het vat net zo goed vol (v0.280.0)",
     boiler_instelling={"legionella": False}, gebeurtenissen=[],
+)
+
+# --- de boiler: eerst vol meten, en een proef die trekt wint van de som (v0.280.0) ----------
+#
+# Werkbon boiler-vol-gemist. Een vat van 6,8 kWh dat de coach op 5,3 schat, met een verbruik dat hij te laag kent, en
+# twee dagen douchen. Tot v0.280.0 zette "genoeg" de stekker uit vlak nadat de thermostaat afsloeg, zag hij het volle vat
+# niet, en bleef de som op 0 terwijl elke proef trok. Een herstart in de tweede nacht.
+boiler_vol_gemist = boiler_nacht.kopie(
+    naam="boiler-vol-gemist",
+    uitleg="dynamisch, geen zon: een vat van 6,8 kWh dat de coach op 5,3 schat, twee dagen douchen; elke ochtend minstens een half vat",
+    boiler=Boiler(element_w=2400.0, vat_kwh=6.8, inhoud_kwh=2.5, tappen={"07:20": 2.2, "19:30": 2.4}),
+    boiler_geleerd={"heat_w": 2400.0, "vol_kwh": 5.312, "verbruik_kwh_h": 0.142, "verbruik_uren": 40.0,
+                    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T12:00:00", "vol_echt": "2026-09-07T12:00:00",
+                    "heet_op": "2026-09-07T12:00:00", "getrokken_op": "2026-09-07T12:00:00", "runs": 3},
+    begin="2026-09-07 18:00", duur_uren=62,
+    gebeurtenissen=[("+1 01:30", "herstart", None)],
 )
 
 # --- de boiler: van het net alleen onder een eigen grens (v0.277.0) ------------------------
@@ -2725,7 +2741,7 @@ ALLE = [
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
-    boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit,
+    boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
     boiler_gasgrens, boiler_gasgrens_nacht,
     auto_twee_tijden, auto_twee_tijden_vast,

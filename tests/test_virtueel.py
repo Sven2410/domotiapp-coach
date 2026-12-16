@@ -2019,6 +2019,17 @@ if (vh := v("boiler-hand-aan")):
     controle("boiler hand aan: op 07:00 warm water", (vh.boiler_bij_klaar or 0) > 5.0, f"{vh.boiler_bij_klaar}")
     controle("boiler hand aan: geen melding op de telefoon", not [m for _, m in vh.meldingen if "zelf" in m],
              f"{[m for _, m in vh.meldingen]}")
+if vg := v("boiler-vol-gemist"):
+    # Werkbon boiler-vol-gemist (v0.280.0): elke ochtend minstens een half vat, en het volle vat gezien.
+    om_g = {k: round(w, 2) for k, w in sorted(vg.boiler_om.items())}
+    regels_g = [r for _t, r, _o in vg.boiler_regels]
+    print(f"  boiler-vol-gemist: {vg.boiler_kwh:.2f} kWh €{vg.boiler_betaald:.2f}, op de klaar-tijd {om_g}, "
+          f"laagste {vg.boiler_laagste:.2f}, {regels_g.count('full')}x vol, {regels_g.count('vol-meten')}x vol-meten")
+    controle("boiler vol gemist: elke ochtend op de klaar-tijd minstens een half vat (3,4 kWh)",
+             len(om_g) >= 2 and all(w >= 3.4 for w in om_g.values()), f"{om_g}")
+    controle("boiler vol gemist: het volle vat gezien, elke dag", regels_g.count("full") >= 2, f"{regels_g}")
+    controle("boiler vol gemist: geen melding op de telefoon over de boiler",
+             not [m for _, m in vg.meldingen if "oiler" in m], f"{[m for _, m in vg.meldingen]}")
 if (vl := v("boiler-legionella")) and (vu := v("boiler-legionella-uit")):
     # De regels staan er alleen bij een wissel in; de schakelaar zegt hoe lang de beurt liep.
     leg = [t.replace(second=0, microsecond=0) for t, r, _o in vl.boiler_regels if r == "legionella"]
@@ -2026,15 +2037,20 @@ if (vl := v("boiler-legionella")) and (vu := v("boiler-legionella-uit")):
     leg_uit = next((t for t, a in schakel_l if not a and leg and t > leg[0]), None)
     print(f"  boiler-legionella: {vl.boiler_kwh:.2f} kWh €{vl.boiler_betaald:.2f}, beurt van {leg[0] if leg else None} "
           f"tot {leg_uit}; uit: {vu.boiler_kwh:.2f} kWh €{vu.boiler_betaald:.2f}")
-    controle("boiler legionella: één beurt tegen legionella, door de herstart van 13:30 heen",
-             len(leg) == 1 and leg_uit is not None and leg[0] < dt.datetime(2026, 9, 8, 13, 30) < leg_uit
-             and (leg[0], True) in schakel_l, f"{leg} {leg_uit}")
-    controle("boiler legionella: binnen de dag na zeven dagen, en tot het vat vol was",
-             leg and dt.datetime(2026, 9, 7, 20, 0) <= leg[0] < dt.datetime(2026, 9, 8, 20, 0)
-             and any(r == "full" and t.replace(second=0, microsecond=0) >= leg_uit for t, r, _o in vl.boiler_regels), "")
-    controle("boiler legionella: met de beurt uit geen beurt, en dan blijft het vat lauw",
-             not any(r == "legionella" for _, r, _o in vu.boiler_regels) and vl.boiler_kwh > vu.boiler_kwh + 1.0,
-             f"{vu.boiler_kwh}")
+    # Sinds v0.280.0 wint een proef die warmte vraagt van de som. In deze week vraagt het lauwe vat bij de eerste proef
+    # warmte, en dan plant de coach een heel vat in de goedkoopste uren; een vol vat zonder temperatuursensor is ook
+    # helemaal heet, dus een aparte beurt tegen legionella is niet meer nodig. Tot v0.280.0 zei hij "genoeg" en bleef het
+    # vat lauw tot de beurt tegen legionella; die beurt zelf beproeft test_coach.py (proef 307, v0.276.0).
+    vol_l = [t.replace(second=0, microsecond=0) for t, r, _o in vl.boiler_regels if r == "full"]
+    na_proef = [r for t, r, _o in vl.boiler_regels if t > dt.datetime(2026, 9, 7, 20, 0)][:1]
+    controle("boiler legionella: de proef vraagt warmte en wint van de som, geen 'genoeg'",
+             na_proef and na_proef[0] != "genoeg", f"{na_proef}")
+    controle("boiler legionella: een heel vat vóór de klaar-tijd, en dan is een aparte beurt niet nodig",
+             vol_l and vol_l[0] < dt.datetime(2026, 9, 8, 6, 0) and not leg and (vl.boiler_bij_klaar or 0) > 5.0,
+             f"{vol_l[:2]} {leg} {vl.boiler_bij_klaar}")
+    controle("boiler legionella: met de beurt uit net zo goed een vol vat",
+             abs(vl.boiler_kwh - vu.boiler_kwh) < 0.3 and (vu.boiler_bij_klaar or 0) > 5.0,
+             f"{vl.boiler_kwh} {vu.boiler_kwh}")
     controle("boiler legionella: geen melding op de telefoon", not [m for _, m in vl.meldingen if "legionella" in m],
              f"{[m for _, m in vl.meldingen]}")
 

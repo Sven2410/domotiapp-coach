@@ -5734,6 +5734,9 @@ class Boiler:
     # Van het net alleen onder deze prijs per kWh (v0.277.0, `boiler_net_grens`), of None. Daarboven maakt de ketel het
     # warme water goedkoper; zon mag altijd.
     net_grens: float | None = None
+    # De som klopte niet (v0.280.0): een proef trok stroom terwijl hij "genoeg" zei. Dan rekent hij met een heel vat, min
+    # wat er sindsdien in ging (`kwh_sinds_vol` telt dan vanaf dat moment), tot hij weer een vol vat meet.
+    vat_onbekend: bool = False
 
 
 # De regels waarmee de coach een boiler op de zon aanzet (v0.271.0).
@@ -5963,6 +5966,16 @@ def boiler_nodig(
     # kijkmoment telt de som weer.
     if vers_telt and boiler.vol_sinds is not None and echte_duur(boiler.vol_sinds, now) < BOILER_KIJKEN:
         return 0.0
+
+    # De som klopte niet (v0.280.0): een proef trok stroom terwijl hij "genoeg" zei. Dan een heel vat, zoals hieronder
+    # zonder verbruik, tot er weer een vol vat gemeten is.
+    if boiler.vat_onbekend:
+        return max(0.0, boiler.vol_kwh - al_in)
+    # Er ging meer in dan er in past (v0.280.0): dan was het vat ertussen vol, en weet de som niet meer waar hij staat.
+    # Geen 0 maar een heel vat; de thermostaat neemt niet meer dan er past. In een klantwoning op 15-12-2026 gaf het
+    # afkappen vóór het aftrekken twee dagen 0, bij een vat dat leegliep.
+    if al_in > boiler.vol_kwh:
+        return boiler.vol_kwh
 
     if boiler.verbruik_kwh_h is None:
         # Eén volle beurt gezien, maar nog niet hoe snel het vat leegloopt.

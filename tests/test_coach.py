@@ -22377,6 +22377,186 @@ controle("met het schema uit: met de hand uit is geen regel en geen hand_uit",
          len([m for m in regels309()[voor309:] if "zelf" in m]) == 0
          and coach309._boiler["dev-boiler"].get("hand_uit") is None, f"{regels309()[voor309:]}")
 
+print("=== 310. de boiler: eerst vol meten, dan uit; een proef die trekt wint van de som; het vat uit één beurt (v0.280.0) ===")
+# Werkbon boiler-vol-gemist. In een klantwoning sloeg de thermostaat op 15-12-2026 om 02:10:48 af, en twintig seconden
+# later zette "genoeg" de stekker uit: het volle vat werd niet gezien. Daarna kwam wat erin ging boven het vat uit, gaf
+# de som twee dagen 0, trok elke proef 2,4 kW en bleef het "genoeg". Bij het volgende volle vat werd het vat 13,4 kWh
+# (twee beurten samen, echt 6,79), en het verslag zei "13,4 kWh vanaf 19:18", met 19:18 van de dag ervoor.
+BEGIN310 = dt.datetime(2026, 12, 15, 0, 0)
+
+
+def bouw310(geleerd, aan=False, reden=""):
+    inst = instellingen(devices=[dict(BOILER)])
+    inst["strategy"]["schedules"] = [{
+        "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+        "window": {"not_before": "", "start_by": "", "done_by": "07:00"}, "days": [],
+    }]
+    rij = {"device": "dev-boiler", "heat_w": 2400.0, "runs": 5, "kwh_sinds_echt": 0.0}
+    rij.update({k: (v.isoformat() if isinstance(v, dt.datetime) else v) for k, v in geleerd.items()})
+    inst["boiler_learned"] = [rij]
+    hass, store, coach = bouw({**huis73, "switch.boiler": "on" if aan else "off"}, inst)
+    if aan:
+        coach._boiler["dev-boiler"] = {**coach._lege_boiler_sessie(BEGIN310), "reden_aan": reden, "opdracht": True,
+                                       "aan_sinds": BEGIN310 - dt.timedelta(minutes=30)}
+    return {"hass": hass, "store": store, "coach": coach, "vat": 0.0}
+
+
+def draai310(h, van, minuten, herstart_na=None, tot=None):
+    klok = van
+    while klok < van + dt.timedelta(minutes=minuten):
+        if herstart_na is not None and klok == van + dt.timedelta(minutes=herstart_na):
+            asyncio.run(h["coach"]._async_remember("dev-boiler"))
+            h["coach"] = herstart213(h["hass"])
+            h["coach"]._restore(h["store"].instellingen)
+            asyncio.run(h["coach"]._async_geheugen_laden())
+        aan = h["hass"].states.get("switch.boiler").state == "on"
+        watt = 2400 if aan and h["vat"] > 0 else 0
+        if watt:
+            h["vat"] = max(0.0, h["vat"] - 2.4 / 60.0)
+        h["hass"].services.verstuurd.clear()
+        h["hass"].states.zet("sensor.boiler_vermogen", str(watt))
+        asyncio.run(h["hass"].afmaken())
+        asyncio.run(h["coach"]._round(klok))
+        asyncio.run(h["hass"].afmaken())
+        h.setdefault("gezegd", []).extend(d[2].get("message", "") for d in h["hass"].services.verstuurd
+                                          if d[0] == "notify")
+        for _domein, dienst, gegevens in h["hass"].services.verstuurd:
+            if gegevens.get("entity_id") == "switch.boiler":
+                h["hass"].states.zet("switch.boiler", "on" if dienst == "turn_on" else "off")
+        klok += dt.timedelta(minutes=1)
+        if tot is not None and tot(h):
+            break
+    return klok
+
+
+def geleerd310(h):
+    return next(r for r in h["store"].instellingen["boiler_learned"] if r["device"] == "dev-boiler")
+
+
+def regels310(h):
+    return [m["message"] for m in asyncio.run(h["hass"].data["domotiapp_coach"]["meldingen"].async_list())]
+
+
+def stand310(h):
+    return h["hass"].states.get("switch.boiler").state
+
+
+# 1. Eerst vol meten, dan uit. Een beurt die de coach op het goedkoopste uur aanzette; de som zegt al "genoeg" (er
+# ging al 4,5 kWh in sinds het vat vol was), en hij maakt hem af zolang de boiler trekt. Dan slaat de thermostaat af.
+oud310 = {"vol_kwh": 6.0, "vol_uit_beurt": True, "verbruik_kwh_h": 0.25, "vol_sinds": BEGIN310 - dt.timedelta(hours=12),
+          "vol_echt": BEGIN310 - dt.timedelta(hours=12), "heet_op": BEGIN310 - dt.timedelta(hours=12),
+          "getrokken_op": BEGIN310 - dt.timedelta(hours=1), "kwh_sinds_vol": 4.5}
+h310 = bouw310(oud310, aan=True, reden="cheapest-hour")
+h310["vat"] = 0.2
+klok310 = draai310(h310, BEGIN310, 5)
+controle("vooraf: hij trekt nog en maakt de beurt af", stand310(h310) == "on" and h310["vat"] == 0.0,
+         f"{h310['coach'].state['dev-boiler'].get('rule')} {h310['vat']}")
+klok310 = draai310(h310, klok310, 1)
+controle("de thermostaat slaat af: de stroom blijft erop, om vol te meten (niet meteen uit)",
+         stand310(h310) == "on" and h310["coach"].state["dev-boiler"]["rule"] == "vol-meten",
+         f"{h310['coach'].state['dev-boiler'].get('rule')}")
+klok310 = draai310(h310, klok310, 6, tot=lambda h: stand310(h) == "off")
+controle("na drie minuten stil: vol gemeten, en dan pas uit", stand310(h310) == "off"
+         and geleerd310(h310)["vol_sinds"] is not None
+         and dt.datetime.fromisoformat(geleerd310(h310)["vol_sinds"]) > BEGIN310
+         and geleerd310(h310)["kwh_sinds_vol"] == 0.0, f"{geleerd310(h310)}")
+
+# 1b. Hetzelfde met een herstart in de minuten van het vol meten.
+h310b = bouw310(oud310, aan=True, reden="cheapest-hour")
+h310b["vat"] = 0.2
+klok310b = draai310(h310b, BEGIN310, 7)
+controle("vooraf: de stroom blijft erop om vol te meten", h310b["coach"].state["dev-boiler"]["rule"] == "vol-meten", "")
+klok310b = draai310(h310b, klok310b, 1, herstart_na=0)
+controle("na een herstart: nog steeds aan, om vol te meten", stand310(h310b) == "on"
+         and h310b["coach"]._boiler["dev-boiler"].get("trok") is True,
+         f"{h310b['coach'].state['dev-boiler'].get('rule')}")
+klok310b = draai310(h310b, klok310b, 10, tot=lambda h: stand310(h) == "off")
+controle("en daarna vol gemeten, dan uit", stand310(h310b) == "off"
+         and dt.datetime.fromisoformat(geleerd310(h310b)["vol_sinds"]) > BEGIN310, f"{geleerd310(h310b)}")
+
+# 1c. Niet als de bewoner hem uittikte: dan gaat de stroom eraf, ook als hij net afsloeg.
+h310c = bouw310({**oud310, "kwh_sinds_vol": 0.0, "vol_sinds": BEGIN310 - dt.timedelta(hours=1)}, aan=False)
+h310c["vat"] = 0.2
+h310c["coach"].async_boost("dev-boiler", True)
+klok310c = draai310(h310c, BEGIN310, 6)
+controle("Nu opwarmen, hij trok en sloeg af", stand310(h310c) == "on" and h310c["vat"] == 0.0, "")
+h310c["coach"].async_boost("dev-boiler", False)
+klok310c = draai310(h310c, klok310c, 1)
+controle("een tweede tik: de stroom eraf, niet eerst vol meten", stand310(h310c) == "off",
+         f"{h310c['coach'].state['dev-boiler'].get('rule')}")
+
+# 1d. Een beurt die het goedkope blok uit loopt terwijl hij nog trekt: gewoon uit, er is niets om te meten.
+h310d = bouw310({**oud310, "kwh_sinds_vol": 0.0}, aan=True, reden="cheapest-hour")
+h310d["vat"] = 5.0
+h310d["coach"]._boiler["dev-boiler"]["reden_aan"] = "proef"
+klok310d = draai310(h310d, BEGIN310, 1)
+controle("trekt hij nog en wil de coach hem uit, dan geen vol-meten",
+         h310d["coach"].state["dev-boiler"]["rule"] != "vol-meten", f"{h310d['coach'].state['dev-boiler'].get('rule')}")
+h310d["hass"].states.zet("switch.boiler", "off")
+draai310(h310d, klok310d, 1)
+controle("en met de stroom eraf begint een nieuwe aanzetting: trok is weer uit",
+         stand310(h310d) == "off" and h310d["coach"]._boiler["dev-boiler"].get("trok") is False,
+         f"{stand310(h310d)} {h310d['coach']._boiler['dev-boiler'].get('trok')}")
+
+# 2. Een proef die stroom trekt wint van de som. Tien uur sinds vol, 0,142 per uur: de som zegt "genoeg". Maar het vat
+# is half leeg, en de proef trekt.
+gemist310 = {"vol_kwh": 5.312, "vol_uit_beurt": True, "verbruik_kwh_h": 0.142,
+             "vol_sinds": dt.datetime(2026, 12, 14, 19, 10), "vol_echt": dt.datetime(2026, 12, 14, 19, 10),
+             "heet_op": dt.datetime(2026, 12, 14, 19, 10), "getrokken_op": dt.datetime(2026, 12, 14, 19, 10),
+             "kwh_sinds_vol": 3.0}
+BEGIN310e = dt.datetime(2026, 12, 15, 5, 10)
+h310e = bouw310(gemist310)
+h310e["vat"] = 3.0
+klok310e = draai310(h310e, BEGIN310e, 1)
+controle("vooraf: een proef", h310e["coach"].state["dev-boiler"]["rule"] == "proef" and stand310(h310e) == "on",
+         f"{h310e['coach'].state['dev-boiler'].get('rule')}")
+klok310e = draai310(h310e, klok310e, 4)
+controle("de proef trekt: niet 'genoeg', maar een heel vat", h310e["coach"].state["dev-boiler"]["rule"] != "genoeg"
+         and geleerd310(h310e).get("vat_onbekend") is not None
+         and (h310e["coach"].state["dev-boiler"]["needed_kwh"] or 0) > 5.0,
+         f"{h310e['coach'].state['dev-boiler'].get('rule')} {geleerd310(h310e)}")
+controle("een regel in de geschiedenis, geen melding",
+         sum("vroeg bij de proef warmte" in m for m in regels310(h310e)) == 1
+         and not [m for m in h310e.get("gezegd", []) if "proef" in m], f"{regels310(h310e)[-3:]} {h310e.get('gezegd')}")
+klok310e = draai310(h310e, klok310e, 150, herstart_na=20, tot=lambda h: geleerd310(h).get("vat_onbekend") is None)
+controle("door een herstart heen tot het vat vol is, en dan klopt de som weer",
+         h310e["vat"] == 0.0 and geleerd310(h310e).get("vat_onbekend") is None
+         and geleerd310(h310e)["kwh_sinds_vol"] == 0.0, f"{h310e['vat']} {geleerd310(h310e)}")
+controle("de regel kwam één keer, ook na de herstart",
+         sum("vroeg bij de proef warmte" in m for m in regels310(h310e)) == 1, "")
+
+# 3. Het vat uit één beurt: twee beurten tussen twee volle vaten tellen niet op. Er ging al 2,0 kWh in een eerdere
+# beurt, en deze beurt neemt 2,5 kWh: het vat blijft 3,0, niet 4,5.
+h310f = bouw310({**oud310, "vol_kwh": 3.0, "kwh_sinds_vol": 2.0, "verbruik_kwh_h": 0.01}, aan=True,
+                reden="cheapest-hour")
+h310f["vat"] = 2.5
+klok310f = draai310(h310f, BEGIN310, 90, tot=lambda h: stand310(h) == "off")
+controle("twee beurten: het vat is de grootste, niet de som", geleerd310(h310f)["vol_kwh"] == 3.0,
+         f"{geleerd310(h310f)}")
+controle("het verslag noemt deze beurt: 2,5 kWh, niet 4,5",
+         any("is weer warm" in m and "2,5 kWh" in m and "4,5" not in m for m in regels310(h310f)), f"{regels310(h310f)[-2:]}")
+# Een grotere beurt laat het vat groeien.
+h310g = bouw310({**oud310, "vol_kwh": 3.0, "kwh_sinds_vol": 0.0, "verbruik_kwh_h": 0.01}, aan=True,
+                reden="cheapest-hour")
+h310g["vat"] = 4.0
+draai310(h310g, BEGIN310, 150, tot=lambda h: stand310(h) == "off")
+controle("een grotere beurt: het vat groeit", abs(geleerd310(h310g)["vol_kwh"] - 4.0) < 0.1, f"{geleerd310(h310g)}")
+# Een vat van vóór v0.280.0 (de som van twee beurten): de eerste volle beurt vervangt het, eenmalig.
+h310h = bouw310({k: v for k, v in {**oud310, "vol_kwh": 13.422, "kwh_sinds_vol": 6.641}.items() if k != "vol_uit_beurt"},
+                aan=True, reden="nu-opwarmen")
+h310h["vat"] = 6.8
+draai310(h310h, BEGIN310, 240, tot=lambda h: stand310(h) == "off")
+controle("een te groot vat van vóór v0.280.0: de eerste volle beurt vervangt het (13,4 naar 6,8)",
+         abs(geleerd310(h310h)["vol_kwh"] - 6.8) < 0.1 and geleerd310(h310h).get("vol_uit_beurt") is True,
+         f"{geleerd310(h310h)}")
+
+# 4. Het verslag van een beurt die gisteren begon: met de dag erbij, niet alleen de klok.
+h310i = bouw310({**oud310, "kwh_sinds_vol": 0.0, "verbruik_kwh_h": 0.01}, aan=True, reden="cheapest-hour")
+h310i["vat"] = 1.0
+draai310(h310i, dt.datetime(2026, 12, 14, 23, 50), 60, tot=lambda h: stand310(h) == "off")
+controle("het verslag van een beurt van voor middernacht: 'gisteren 23:5x'",
+         any("is weer warm" in m and "gisteren 23:5" in m for m in regels310(h310i)), f"{regels310(h310i)[-2:]}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
