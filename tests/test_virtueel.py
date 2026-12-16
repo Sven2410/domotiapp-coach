@@ -2003,6 +2003,22 @@ if (vn := v("boiler-nu-vol")):
     controle("boiler nu vol: daarna voor 07:00 alleen wat er weer uit ging, niet nog een heel vat",
              vn.boiler_kwh < 3.0 + 1.5, f"{vn.boiler_kwh}")
     controle("boiler nu vol: op 07:00 warm water", (vn.boiler_bij_klaar or 0) > 5.0, f"{vn.boiler_bij_klaar}")
+# Met de hand aan is Nu opwarmen (v0.279.0, werkbon boiler-hand-aan).
+if (vh := v("boiler-hand-aan")):
+    schakel_h = [(t.replace(second=0, microsecond=0), a) for t, a in vh.boiler_schakels]
+    regels_h = [(t.replace(second=0, microsecond=0), r) for t, r, _o in vh.boiler_regels]
+    uit_h = next((t for t, a in schakel_h if not a), None)
+    print(f"  boiler-hand-aan: {vh.boiler_kwh:.2f} kWh, €{vh.boiler_betaald:.2f}, de coach schakelde "
+          f"{[(t.strftime('%a %H:%M'), a) for t, a in schakel_h]}, regels {[(t.strftime('%H:%M'), r) for t, r in regels_h][:6]}")
+    controle("boiler hand aan: de coach zet hem niet uit, door de herstart van 17:45 heen tot het vat vol is",
+             uit_h is not None and uit_h > dt.datetime(2026, 9, 7, 18, 0)
+             and [r for t, r in regels_h if dt.datetime(2026, 9, 7, 17, 15) <= t < uit_h] == ["nu-opwarmen"],
+             f"{uit_h} {regels_h[:6]}")
+    controle("boiler hand aan: daarna voor 07:00 alleen wat er weer uit ging, niet nog een heel vat",
+             vh.boiler_kwh < 3.0 + 1.5, f"{vh.boiler_kwh}")
+    controle("boiler hand aan: op 07:00 warm water", (vh.boiler_bij_klaar or 0) > 5.0, f"{vh.boiler_bij_klaar}")
+    controle("boiler hand aan: geen melding op de telefoon", not [m for _, m in vh.meldingen if "zelf" in m],
+             f"{[m for _, m in vh.meldingen]}")
 if (vl := v("boiler-legionella")) and (vu := v("boiler-legionella-uit")):
     # De regels staan er alleen bij een wissel in; de schakelaar zegt hoe lang de beurt liep.
     leg = [t.replace(second=0, microsecond=0) for t, r, _o in vl.boiler_regels if r == "legionella"]

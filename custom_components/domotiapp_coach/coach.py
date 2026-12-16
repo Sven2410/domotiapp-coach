@@ -8452,6 +8452,7 @@ class ChargerCoach:
         watts = _watts(self.hass, device.get("entity"))
         stand = _text(self.hass, schakelaar).strip().lower() if schakelaar else ""
         aan = stand == "on"
+        hand = self._boiler_hand(sessie, stand)
         if not aan and sessie.get("aan_sinds") is not None:
             # De schakelaar ging eraf, door wie dan ook: de opwarmbeurt is uit.
             sessie["aan_sinds"] = None
@@ -8520,6 +8521,10 @@ class ChargerCoach:
             sessie = self._boiler[device_id]
 
         zon_instelling = boiler_zon_instelling(device)
+        # De bewoner zette de stekker zelf om (v0.279.0). Alleen als de coach hem stuurt: anders wint de bewoner al.
+        stuurt_nu = window.enabled and (level == LEVEL_STEER or (level == LEVEL_PROPOSE and device_id in self._approved))
+        if hand is not None and stuurt_nu and schakelaar:
+            await self._async_boiler_hand(device, naam, sessie, hand, window.deadline, now)
         # Met het schema uit stuurt de coach niet, en dan is er niets om over heen te gaan (v0.276.0).
         if not window.enabled and device_id in self._boost:
             self._boost.discard(device_id)
@@ -8604,8 +8609,10 @@ class ChargerCoach:
         # dit ging de stroom eraf zodra de klaar-tijd voorbij was, midden in de beurt, en bleef het
         # laatste "vol" een dag oud. Met twee klaar-tijden (07:00 en 18:00) dacht hij daardoor na de
         # douche van 07:30 dat er voor 18:00 nog genoeg in zat; gezien in `boiler-twee-tijden`.
+        # Niet als de bewoner Nu opwarmen uittikte (v0.279.0): dan wil hij de stroom eraf. Een bewoner op 16-12-2026: "Als ik
+        # nu op de knop druk, geeft hij aan dat hij de laadbeurt afmaakt tot vol. Lijkt me niet wenselijk."
         if (aan and draait and not decision.charge and decision.rule == "genoeg"
-                and sessie.get("reden_aan") in BOILER_AFMAKEN):
+                and sessie.get("reden_aan") in BOILER_AFMAKEN and not sessie.get("niet_afmaken")):
             decision = Decision(
                 True, 0,
                 t("De boiler vraagt nog warmte, dus hij maakt deze beurt af."),
@@ -8618,6 +8625,24 @@ class ChargerCoach:
         wacht = self._bron_wacht_tot(settings, now)
         if wacht is not None and decision.charge and not aan and decision.rule in BRON_WACHT_BOILER:
             decision = Decision(False, 0, self._bron_wacht_zin(wacht), plan=decision.plan, rule="bron-wacht")
+
+        # Met de hand uit blijft uit (v0.279.0), tot zijn volgende geplande beurt: een besluit van de coach dat hem
+        # niet aan wil, een nieuwe klaar-tijd, of een tik op Nu opwarmen. De eigenaar op 16-12-2026: "Dat de bewoner zijn
+        # eigen stekker niet uit krijgt, is het ergste wat een sturing kan doen."
+        if sessie.get("hand_uit") is not None:
+            tot = sessie.get("hand_uit_tot")
+            if (window.enabled and decision.charge and device_id not in self._boost
+                    and (tot is None or window.deadline == tot)):
+                decision = Decision(
+                    False, 0,
+                    t("Je zette hem zelf uit. Hij blijft uit tot zijn volgende geplande beurt."),
+                    plan=t("Tik op Nu opwarmen om hem toch aan te zetten."),
+                    rule="hand-uit",
+                )
+            else:
+                sessie["hand_uit"] = None
+                sessie["hand_uit_tot"] = None
+                self._boiler_onthouden(device_id, meteen=True)
 
         # Sinds wanneer er warmte bij moest: het ijkpunt voor Bespaard, net als
         # het inpluggen bij een auto en het vrijgeven bij een vaatwasser.
@@ -8679,6 +8704,9 @@ class ChargerCoach:
         if level in (LEVEL_READ, LEVEL_ADVISE) or not mag or not schakelaar:
             return
         if decision.charge == aan:
+            # De stekker staat zoals de coach wil: dat is zijn opdracht (v0.279.0), ook na een herstart of als de
+            # bewoner hem zelf omzette.
+            sessie["opdracht"] = aan
             return
         # Vergeefs aanzetten: er moest verwarmd worden en er liep niets. Dan is
         # er iets met de stekker of de schakelaar.
@@ -8731,6 +8759,7 @@ class ChargerCoach:
         # "full", en dan is dit het enige dat nog zegt of er werkelijk warmte
         # bij moest; zie `_async_boiler_vol`.
         sessie["reden_aan"] = decision.rule
+        sessie["niet_afmaken"] = False
         if decision.rule == "proef":
             sessie["proef_sinds"] = now
 
@@ -8783,8 +8812,60 @@ class ChargerCoach:
         return boiler_net_grens(device, gas, dynamisch, self._boiler_factor(geleerd))
 
     async def _async_boiler_zetten(self, device: dict[str, Any], aan: bool) -> None:
-        """De stroom van de boiler erop of eraf."""
+        """De stroom van de boiler erop of eraf.
+
+        Eerst onthouden wat hij wil, dan schakelen (v0.279.0): de wisseling die daarop volgt is van de coach, ook als
+        de stekker hem pas na de volgende ronde meldt. Zie `_boiler_hand`.
+        """
+        sessie = self._boiler.get(device.get("id", ""))
+        if sessie is not None:
+            sessie["opdracht"] = aan
         await self._async_schakelen(device, aan, "switch")
+
+    @staticmethod
+    def _boiler_hand(sessie: dict[str, Any], stand: str) -> bool | None:
+        """Of de bewoner de stekker van de boiler sinds de vorige ronde zelf omzette (v0.279.0): True aan, False uit.
+
+        De stekker wisselde tussen twee rondes van aan naar uit of andersom, en de nieuwe stand is niet wat de coach
+        wil (`opdracht`, gezet vóór hij schakelt). Een opdracht die niet aankwam is geen wisseling, en via onbereikbaar
+        telt niet: een stekker die na een stroomstoring uit opkomt, zette niemand uit.
+        Een bewoner op 16-12-2026 om 17:16:52: de stekker met de hand aan, en een seconde later zette de coach hem weer uit.
+        """
+        nu = True if stand == "on" else False if stand == "off" else None
+        vorig = sessie.get("gezien")
+        sessie["gezien"] = nu
+        if nu is None or vorig is None or nu == vorig:
+            return None
+        if sessie.get("opdracht") is None or sessie["opdracht"] == nu:
+            return None
+        sessie["opdracht"] = nu
+        return nu
+
+    async def _async_boiler_hand(self, device: dict[str, Any], naam: str, sessie: dict[str, Any], aan: bool,
+                                 deadline: datetime | None, now: datetime) -> None:
+        """De bewoner zette de boiler zelf aan of uit, en dat wint (v0.279.0).
+
+        Aan is Nu opwarmen: tot het vat vol is, zonder grens, en daarna weer het schema. Uit blijft uit tot zijn
+        volgende geplande beurt. Een regel in de geschiedenis, geen melding op de telefoon.
+        """
+        device_id = device.get("id", "")
+        sessie["niet_afmaken"] = False
+        if aan:
+            self._boost.add(device_id)
+            sessie["hand_uit"] = None
+            sessie["hand_uit_tot"] = None
+            sessie["reden_aan"] = "nu-opwarmen"
+            zin = t("Je zette {naam} zelf aan. Hij blijft aan tot het vat vol is en volgt daarna weer het schema.",
+                    naam=naam)
+        else:
+            self._boost.discard(device_id)
+            sessie["hand_uit"] = now
+            sessie["hand_uit_tot"] = deadline
+            zin = t("Je zette {naam} zelf uit. Hij blijft uit tot zijn volgende geplande beurt.", naam=naam)
+        _LOGGER.info("%s: de bewoner zette de stekker zelf %s", device_id, "aan" if aan else "uit")
+        self._remember(device_id)
+        self._boiler_onthouden(device_id, meteen=True)
+        await self._async_tell(zin, telefoon=False, plek=self._plek(device))
 
     async def _async_boiler_vol(
         self,
@@ -8960,6 +9041,8 @@ class ChargerCoach:
         self._boiler[device_id] = {
             **self._lege_boiler_sessie(now),
             "gekeken": now,
+            "opdracht": sessie.get("opdracht"),
+            "gezien": sessie.get("gezien"),
             "vergeefs": sessie.get("vergeefs") or 0,
             # Een melding die gedaan is blijft gedaan: anders komt "er loopt
             # geen stroom" bij elke volgende vergeefse poging opnieuw.
@@ -9053,6 +9136,11 @@ class ChargerCoach:
             "gekeken": None,        # wanneer de coach zag hoe het vat ervoor staat
             "proef_sinds": None,    # of er een proef loopt, en sinds wanneer
             "reden_aan": "",        # waarom de stroom erop ging
+            "opdracht": None,       # wat de coach wil: aan (True), uit (False), of nog niets (v0.279.0)
+            "gezien": None,         # de stand van de stekker in de vorige ronde: aan, uit, of None (weg)
+            "hand_uit": None,       # sinds wanneer de bewoner hem zelf uitzette
+            "hand_uit_tot": None,   # de klaar-tijd van toen: een nieuwe klaar-tijd is een nieuw blok
+            "niet_afmaken": False,  # de bewoner tikte Nu opwarmen uit: deze beurt niet afmaken
             "nodig_sinds": None,    # wanneer er warmte bij moest: het ijkpunt
             "prijzen": [],
             "beurt_kwh": 0.0,       # wat er sinds de laatste volle beurt in ging
@@ -19388,7 +19476,8 @@ class ChargerCoach:
     _BOILER_GETALLEN = ("beurt_kwh", "draai_seconden", "kwh", "zon_kwh", "betaald", "maat", "zon_winst",
                         "accu_kwh", "net_eur")
     # `zon_naloop_tot` (v0.271.0): een naloop die loopt maakt hij na een herstart af.
-    _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds", "zon_naloop_tot")
+    # `hand_uit` en `hand_uit_tot` (v0.279.0): met de hand uit blijft na een herstart uit.
+    _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds", "zon_naloop_tot", "hand_uit", "hand_uit_tot")
     # En van een programma dat vrijgegeven is maar nog niet draait.
     _PROGRAMMA_MOMENTEN = ("vrijgegeven", "gedrukt", "gevraagd", "knop_weg", "offline_sinds")
 
@@ -19492,6 +19581,9 @@ class ChargerCoach:
         data["maat_onbekend"] = bool(sessie.get("maat_onbekend"))
         data["net_eur_onbekend"] = bool(sessie.get("net_eur_onbekend"))
         data["reden_aan"] = sessie.get("reden_aan") or ""
+        # Wat de coach zelf wil (v0.279.0): zo herkent hij na een herstart een stekker die de bewoner omzette.
+        data["opdracht"] = sessie.get("opdracht")
+        data["niet_afmaken"] = bool(sessie.get("niet_afmaken"))
         data["vergeefs"] = int(sessie.get("vergeefs") or 0)
         data["gemeld"] = sorted(sessie.get("gemeld") or ())
         data["prijzen"] = self._prijzen_naar_geheugen(sessie.get("prijzen"), sessie.get("nodig_sinds"))
@@ -19520,6 +19612,9 @@ class ChargerCoach:
         if data.get("net_eur_onbekend"):
             sessie["net_eur_onbekend"] = True
         sessie["reden_aan"] = str(data.get("reden_aan") or "")
+        if data.get("opdracht") in (True, False):
+            sessie["opdracht"] = data["opdracht"]
+        sessie["niet_afmaken"] = bool(data.get("niet_afmaken"))
         try:
             sessie["vergeefs"] = max(0, int(data.get("vergeefs") or 0))
         except (TypeError, ValueError):
@@ -19855,6 +19950,15 @@ class ChargerCoach:
         else:
             self._boost.discard(device_id)
             self._nul_gezien.discard(device_id)
+        # Een boiler (v0.279.0): een tik uit is de stroom eraf, niet de beurt afmaken; een tik aan wint van met de
+        # hand uit. Een bewoner op 16-12-2026: de tweede tik zette `_boost` uit, en `afmaken` hield de stroom erop.
+        boiler = self._boiler.get(device_id)
+        if boiler is not None:
+            boiler["niet_afmaken"] = not on
+            if on:
+                boiler["hand_uit"] = None
+                boiler["hand_uit_tot"] = None
+            self._boiler_onthouden(device_id, meteen=True)
         self._snel_app.discard(device_id)
         self._vreemd_opnieuw(device_id)
         self._remember(device_id)

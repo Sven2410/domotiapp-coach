@@ -22204,6 +22204,179 @@ controle("een gasmeter zonder prijs maakt hem, en hij is nog niet gelezen",
 controle("zonder gasmeter en zonder prijs: niets", bm308.gasprijs_bericht(False, None, False) is None
          and bm308.gasprijs_bericht(True, None, True) is None and bm308.gasprijs_bericht(True, 1.2, False) is None, "")
 
+print("=== 309. de boiler: de bewoner wint, met de hand aan of uit, en een tweede tik zet hem echt uit (v0.279.0) ===")
+# Werkbon boiler-hand-aan. Op 16-12-2026 zette de bewoner de stekker met de hand aan en zette de coach hem een
+# seconde later weer uit; een tweede tik op "Warmt op tot vol" liet de stroom erop (`afmaken`), en met de hand uit zette
+# de coach hem meteen weer aan. Met de hand aan is Nu opwarmen, met de hand uit blijft uit tot zijn volgende geplande
+# beurt, en een tik uit is de stroom eraf. Een regel in de geschiedenis, geen melding; en een herstart halverwege.
+inst309 = instellingen(devices=[dict(BOILER)])
+inst309["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": "07:00"}, "days": [],
+}]
+BEGIN309 = dt.datetime(2026, 12, 16, 17, 10)
+inst309["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.12, "verbruik_uren": 50.0,
+    "kwh_sinds_vol": 0.0, "kwh_sinds_echt": 0.0, "vol_sinds": (BEGIN309 - dt.timedelta(hours=1)).isoformat(),
+    "vol_echt": (BEGIN309 - dt.timedelta(hours=1)).isoformat(), "heet_op": (BEGIN309 - dt.timedelta(hours=1)).isoformat(),
+    "getrokken_op": (BEGIN309 - dt.timedelta(hours=1)).isoformat(), "runs": 5,
+}]
+hass309, store309, coach309 = bouw(dict(huis73), inst309)
+vat309 = {"leeg": 3.0}
+stekker309 = {"doet_het": True}
+gezegd309 = []
+
+
+async def ronde309(nu, watt):
+    hass309.services.verstuurd.clear()
+    hass309.states.zet("sensor.boiler_vermogen", str(watt))
+    await hass309.afmaken()
+    await coach309._round(nu)
+    await hass309.afmaken()
+    for domein, dienst, gegevens in hass309.services.verstuurd:
+        if gegevens.get("entity_id") == "switch.boiler" and stekker309["doet_het"]:
+            hass309.states.zet("switch.boiler", "on" if dienst == "turn_on" else "off")
+    gezegd309.extend(d[2]["message"] for d in hass309.services.verstuurd if d[0] == "notify")
+
+
+def draai309(van, minuten, herstart_na=None):
+    global coach309
+    klok = van
+    while klok < van + dt.timedelta(minutes=minuten):
+        if herstart_na is not None and klok == van + dt.timedelta(minutes=herstart_na):
+            asyncio.run(coach309._async_remember("dev-boiler"))
+            coach309 = herstart213(hass309)
+            coach309._restore(store309.instellingen)
+            asyncio.run(coach309._async_geheugen_laden())
+        aan = hass309.states.get("switch.boiler").state == "on"
+        watt = 2400 if aan and vat309["leeg"] > 0 else 0
+        if watt:
+            vat309["leeg"] = max(0.0, vat309["leeg"] - 2.4 / 60.0)
+        asyncio.run(ronde309(klok, watt))
+        klok += dt.timedelta(minutes=1)
+    return klok
+
+
+def stekker309_nu():
+    return hass309.states.get("switch.boiler").state
+
+
+def regels309():
+    return [m["message"] for m in asyncio.run(hass309.data["domotiapp_coach"]["meldingen"].async_list())]
+
+
+# 17:10, een duur uur en het vat is net vol: de coach houdt de stroom eraf.
+klok309 = draai309(BEGIN309, 5)
+controle("vooraf: een duur uur, de stroom eraf", stekker309_nu() == "off" and not coach309.state["dev-boiler"]["charge"],
+         f"{coach309.state['dev-boiler'].get('rule')}")
+# 17:15: de bewoner zet de stekker met de knop aan, zonder Home Assistant.
+hass309.states.zet("switch.boiler", "on")
+klok309 = draai309(klok309, 3)
+controle("met de hand aan: hij blijft aan, als Nu opwarmen",
+         stekker309_nu() == "on" and "dev-boiler" in coach309._boost
+         and coach309.state["dev-boiler"]["rule"] == "nu-opwarmen", f"{coach309.state['dev-boiler'].get('rule')}")
+controle("de coach zette hem niet uit", not any(d[1] == "turn_off" for d in hass309.services.verstuurd), "")
+controle("een regel in de geschiedenis dat hij zelf aan ging",
+         sum("zelf aan" in m for m in regels309()) == 1, f"{regels309()[-3:]}")
+controle("en geen melding op de telefoon", not [m for m in gezegd309 if "zelf" in m], f"{gezegd309}")
+# Een herstart halverwege: hij gaat door tot vol.
+klok309 = draai309(klok309, 6, herstart_na=3)
+controle("na een herstart: nog steeds aan, als Nu opwarmen", stekker309_nu() == "on" and "dev-boiler" in coach309._boost,
+         f"{coach309.state['dev-boiler'].get('rule')}")
+controle("na de herstart niet nog een keer de regel", sum("zelf aan" in m for m in regels309()) == 1, "")
+# Tot vol, en dan uit en weer het schema; geen tweede beurt meteen erna.
+klok309 = draai309(klok309, 90)
+controle("vol: uit, Nu opwarmen is klaar, en weer het schema",
+         stekker309_nu() == "off" and "dev-boiler" not in coach309._boost, f"{coach309.state['dev-boiler'].get('rule')}")
+controle("de coach zelf uit telt niet als de hand", sum("zelf uit" in m for m in regels309()) == 0, f"{regels309()[-3:]}")
+
+# 0. Een tweede tik zet de stroom eraf, ook als het element nog trekt (geen `afmaken`).
+vat309["leeg"] = 3.0
+coach309.async_boost("dev-boiler", True)
+klok309 = draai309(klok309, 10)
+controle("Nu opwarmen: aan en hij trekt", stekker309_nu() == "on" and coach309.state["dev-boiler"]["running"], "")
+coach309.async_boost("dev-boiler", False)
+klok309 = draai309(klok309, 2)
+controle("een tweede tik: de stroom eraf, niet afmaken", stekker309_nu() == "off"
+         and coach309.state["dev-boiler"]["rule"] != "afmaken", f"{coach309.state['dev-boiler'].get('rule')}")
+controle("en de coach zelf uit is geen hand", sum("zelf uit" in m for m in regels309()) == 0, "")
+
+# 1. Met de hand uit tijdens Nu opwarmen: uit blijft uit, ook na een herstart.
+coach309.async_boost("dev-boiler", True)
+klok309 = draai309(klok309, 3)
+controle("weer Nu opwarmen: aan", stekker309_nu() == "on", "")
+hass309.states.zet("switch.boiler", "off")
+klok309 = draai309(klok309, 3)
+controle("met de hand uit: hij blijft uit, Nu opwarmen is weg", stekker309_nu() == "off"
+         and "dev-boiler" not in coach309._boost, f"{coach309.state['dev-boiler'].get('rule')}")
+controle("een regel in de geschiedenis dat hij zelf uit ging, geen melding",
+         sum("zelf uit" in m for m in regels309()) == 1 and not [m for m in gezegd309 if "zelf" in m], f"{regels309()[-3:]}")
+
+# Met de hand uit tijdens een geplande beurt: om 23:00 een klaar-tijd die dichtbij komt, met een leeg vat.
+store309.instellingen["strategy"]["schedules"][0]["window"]["done_by"] = "01:00"
+vat309["leeg"] = 5.0
+store309.instellingen["boiler_learned"][0].update({
+    "kwh_sinds_vol": 0.0, "kwh_sinds_echt": 0.0, "verbruik_kwh_h": 0.2,
+    "vol_sinds": "2026-12-15T09:00:00", "vol_echt": "2026-12-15T09:00:00"})
+coach309._boiler["dev-boiler"].update(beurt_kwh=0.0, gekeken=dt.datetime(2026, 12, 16, 22, 59))
+klok309 = draai309(dt.datetime(2026, 12, 16, 23, 0), 3)
+controle("23:00: een geplande beurt, aan", stekker309_nu() == "on" and coach309.state["dev-boiler"]["charge"]
+         and coach309.state["dev-boiler"]["rule"] in ("deadline", "cheapest-hour"),
+         f"{coach309.state['dev-boiler'].get('rule')}")
+gepland309 = coach309.state["dev-boiler"]["rule"]
+hass309.states.zet("switch.boiler", "off")
+klok309 = draai309(klok309, 4, herstart_na=2)
+controle("met de hand uit in een geplande beurt: uit, met de regel hand-uit, ook na een herstart",
+         stekker309_nu() == "off" and coach309.state["dev-boiler"]["rule"] == "hand-uit"
+         and coach309._boiler["dev-boiler"].get("hand_uit") is not None,
+         f"{gepland309} {coach309.state['dev-boiler'].get('rule')}")
+controle("de coach zette hem niet weer aan", not any(d[1] == "turn_on" for d in hass309.services.verstuurd), "")
+# Een tik op Nu opwarmen wint van met de hand uit.
+coach309.async_boost("dev-boiler", True)
+klok309 = draai309(klok309, 2)
+controle("een tik op Nu opwarmen: weer aan", stekker309_nu() == "on" and coach309._boiler["dev-boiler"].get("hand_uit") is None,
+         f"{coach309.state['dev-boiler'].get('rule')}")
+hass309.states.zet("switch.boiler", "off")
+klok309 = draai309(klok309, 2)
+controle("en weer met de hand uit: uit", stekker309_nu() == "off" and coach309.state["dev-boiler"]["rule"] == "hand-uit", "")
+# Na de klaar-tijd is er een nieuwe: dat is de volgende geplande beurt.
+klok309 = draai309(dt.datetime(2026, 12, 17, 1, 5), 3)
+controle("na de klaar-tijd: met de hand uit is voorbij", coach309._boiler["dev-boiler"].get("hand_uit") is None
+         and coach309.state["dev-boiler"]["rule"] != "hand-uit", f"{coach309.state['dev-boiler'].get('rule')}")
+
+# Een opdracht die niet aankwam is geen hand: de coach schrijft hem gewoon opnieuw.
+store309.instellingen["strategy"]["schedules"][0]["window"]["done_by"] = "07:00"
+hass309.states.zet("switch.boiler", "off")
+coach309._boiler["dev-boiler"]["gekeken"] = dt.datetime(2026, 12, 17, 11, 59)
+klok309 = draai309(dt.datetime(2026, 12, 17, 12, 0), 2)
+controle("12:00: uit", stekker309_nu() == "off", f"{coach309.state['dev-boiler'].get('rule')}")
+stekker309["doet_het"] = False
+coach309.async_boost("dev-boiler", True)
+klok309 = draai309(klok309, 3)
+controle("een stekker die de opdracht niet aanneemt: de coach vraagt het opnieuw, geen hand",
+         stekker309_nu() == "off" and any(d[1] == "turn_on" for d in hass309.services.verstuurd)
+         and "dev-boiler" in coach309._boost and coach309._boiler["dev-boiler"].get("hand_uit") is None,
+         f"{coach309.state['dev-boiler'].get('rule')}")
+stekker309["doet_het"] = True
+# En via onbereikbaar telt niet: een stekker die na een storing uit opkomt zette niemand uit.
+klok309 = draai309(klok309, 2)
+controle("hij doet het weer: aan", stekker309_nu() == "on", "")
+hass309.states.zet("switch.boiler", "unavailable")
+klok309 = draai309(klok309, 1)
+hass309.states.zet("switch.boiler", "off")
+klok309 = draai309(klok309, 2)
+controle("na onbereikbaar uit: geen hand, de coach zet hem weer aan", stekker309_nu() == "on"
+         and coach309._boiler["dev-boiler"].get("hand_uit") is None, f"{coach309.state['dev-boiler'].get('rule')}")
+# Met het schema uit stuurt de coach niet: dan wint de bewoner al, en is er niets te zeggen.
+store309.instellingen["strategy"]["schedules"][0]["enabled"] = False
+klok309 = draai309(klok309, 2)
+voor309 = len(regels309())
+hass309.states.zet("switch.boiler", "off")
+klok309 = draai309(klok309, 2)
+controle("met het schema uit: met de hand uit is geen regel en geen hand_uit",
+         len([m for m in regels309()[voor309:] if "zelf" in m]) == 0
+         and coach309._boiler["dev-boiler"].get("hand_uit") is None, f"{regels309()[voor309:]}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

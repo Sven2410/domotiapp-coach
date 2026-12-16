@@ -1121,6 +1121,18 @@ boiler_nu_vol = boiler_nacht.kopie(
     begin="2026-09-07 14:00", duur_uren=18,
     gebeurtenissen=[("15:00", "boiler_opwarmen", True), ("15:30", "herstart", None)],
 )
+# Werkbon boiler-hand-aan (v0.279.0): om 17:15, op een duur uur, met het schema aan (klaar om 07:00), zet de
+# bewoner de stekker met de hand aan. Te meten: hij blijft aan tot vol, door een herstart heen, en daarna geen dubbele
+# beurt voor 07:00.
+boiler_hand_aan = boiler_nu_vol.kopie(
+    naam="boiler-hand-aan",
+    uitleg="dynamisch, geen zon: om 17:15 de stekker met de hand aan op een duur uur, herstart om 17:45; hij hoort aan te blijven tot vol, en daarna voor 07:00 niet nog eens",
+    begin="2026-09-07 16:00", duur_uren=16,
+    boiler_geleerd={"heat_w": 2000.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.1,
+                    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T15:00:00", "vol_echt": "2026-09-07T15:00:00",
+                    "getrokken_op": "2026-09-07T15:00:00", "runs": 3},
+    gebeurtenissen=[("17:15", "boiler_hand", True), ("17:45", "herstart", None)],
+)
 # Werkbon boiler-legionella: het vat was een week niet helemaal heet, de coach denkt dat er genoeg in zit (weinig
 # verbruik geleerd), en er gaat zonder de beurt niets bij. Te meten: één beurt tot vol, op een goedkoop uur, de kWh en
 # de kosten, en een herstart midden in de beurt.
@@ -2713,7 +2725,7 @@ ALLE = [
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
-    boiler_nu_vol, boiler_legionella, boiler_legionella_uit,
+    boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
     boiler_gasgrens, boiler_gasgrens_nacht,
     auto_twee_tijden, auto_twee_tijden_vast,
