@@ -306,3 +306,9 @@ Proeven: 86 in test_planner.py, 308 in test_coach.py (de gasprijs uit Contract, 
 zonder gas niet, het stilstandverlies met 3 en 60 L, het bericht en Overnemen, de herinnering), de twee scenario's, en
 de proef "boiler: van het net alleen onder een grens" in test_rapport.mjs. Het blok met Reken uit headless bekeken op
 390 en 280 px. Niet in het echt beproefd.
+
+## De batterij en de boiler (v0.278.0)
+
+Warmt de boiler van het net, dan staat een batterij standaard stil; met het vinkje "De accu mag de boiler helpen." bij
+de batterij helpt ze boven haar grens. Het besluit van de boiler zegt of hij van het net warmt (`from_grid`). Zie
+docs/batterij.md.

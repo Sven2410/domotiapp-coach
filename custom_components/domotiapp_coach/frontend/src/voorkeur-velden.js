@@ -156,7 +156,7 @@ function herinnering() {
 export const HANDELEN_KAN_NIET =
   nt("Handelen kan nu niet: de coach kent je terugleverprijs niet. Daarvoor is bij Contract een marktprijssensor nodig, of salderen.");
 
-function thuisbatterij(device) {
+function thuisbatterij(device, { metBoiler = false } = {}) {
   // De ventilator alleen met een temperatuur erbij: zonder meet de coach niets om hem op aan te zetten.
   const ventilator = device.entities?.fan && device.entities?.temperature
     ? blok(t("Ventilator"), `
@@ -206,6 +206,10 @@ function thuisbatterij(device) {
     ${vinkMetGetal("car_above", t("De accu mag de auto helpen."),
       t("Laadt de auto, dan geeft de batterij normaal niets af: laden en ontladen van de accu en laden van de auto is drie keer verlies. Met dit aan mag wat boven de grens zit naar de auto. Met de nachtstrategie aan (Voorkeuren) houdt hij altijd genoeg over voor de nacht."))}
     ${getal("data-vk-accu", "car_above", t("Boven deze accustand (%)"), 'min="0" max="100" step="5"', "", t("Zonder grens staat dit uit."))}`) : ""}
+    ${keuzes && metBoiler ? blok(t("De boiler"), `
+    ${vinkMetGetal("boiler_above", t("De accu mag de boiler helpen."),
+      t("Warmt de boiler van het net op, dan staat de batterij stil en bewaart ze haar stroom voor later: laden en ontladen kost rendement. Met dit aan mag wat boven de grens zit naar de boiler. Met de nachtstrategie aan (Voorkeuren) houdt hij altijd genoeg over voor de nacht. Zon opslaan mag altijd."))}
+    ${getal("data-vk-accu", "boiler_above", t("Boven deze accustand (%)"), 'min="0" max="100" step="5"', "", t("Zonder grens staat dit uit."))}`) : ""}
     ${ventilator}`;
 }
 
@@ -375,10 +379,10 @@ function boiler(device, { heatW = null, onder = false, gas = null } = {}) {
  * zonnepanelen zijn (`heeftZon` in toepassing.js): zonder geen modus Zon en geen "Zon: beginnen
  * vanaf" (v0.186.0), tenzij Zon al gekozen was. Onbekend telt als wel.
  */
-export function voorkeurHtml(device, { zon = true, heatW = null, onder = false, gas = null } = {}) {
+export function voorkeurHtml(device, { zon = true, heatW = null, onder = false, gas = null, metBoiler = false } = {}) {
   if (device?.type === "laadpaal") return laadpaal(device, zon);
   if (device?.type === "boiler") return boiler(device, { heatW, onder, gas });
-  if (device?.type === "thuisbatterij") return thuisbatterij(device);
+  if (device?.type === "thuisbatterij") return thuisbatterij(device, { metBoiler });
   if (device?.type === "airco") return airco();
   if (canSkipRelease(device)) return vaatwasser(device);
   return "";
@@ -577,7 +581,7 @@ export function voorkeurWijziging(el) {
     }
     // Leeg is uit bij deze twee; bij de rest is leeg niets om op te slaan. Het vinkje
     // erboven gaat dan ook uit (21-10-2026).
-    if (sleutel === "car_above" || sleutel === "fan_above_c") {
+    if (sleutel === "car_above" || sleutel === "boiler_above" || sleutel === "fan_above_c") {
       if (n === null) {
         const aan = el.closest?.(".block")?.querySelector?.("[data-vk-aan]");
         if (aan) aan.dataset.open = "";

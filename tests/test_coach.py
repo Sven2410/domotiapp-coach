@@ -21693,15 +21693,18 @@ controle("de naloop staat in de opslag van de boiler", "zon_naloop_tot" in coach
 bat303 = sys.modules["domotiapp_coach.batterij"]
 for stand303, verwacht303 in ((bat303.NUL, bat303.ZONNELADEN), (bat303.ONTLADEN, bat303.STANDBY),
                               (bat303.NETLADEN, bat303.NETLADEN)):
-    uit303 = bat303.met_boiler(bat303.Besluit(stand303, power_w=800.0, reason="x", rule="y"), True)
+    uit303 = bat303.met_boiler(bat303.Besluit(stand303, power_w=800.0, reason="x", rule="y"), "drempel")
     controle(f"met_boiler: {stand303} wordt {verwacht303}", uit303.stand == verwacht303
              and (stand303 == bat303.NETLADEN or (uit303.rule == "boiler-drempel" and uit303.power_w == 0.0)), f"{uit303}")
 controle("met_boiler: zonder boiler op de drempel blijft het besluit",
-         bat303.met_boiler(bat303.Besluit(bat303.NUL, power_w=0.0, reason="x", rule="y"), False).stand == bat303.NUL, "")
+         bat303.met_boiler(bat303.Besluit(bat303.NUL, power_w=0.0, reason="x", rule="y"), None).stand == bat303.NUL, "")
 c303.state = {"b": {"kind": "boiler", "on": True, "charge": True, "rule": "zon-naloop"},
               "p": {"kind": "laadpaal", "on": True, "charge": True, "rule": "zon-drempel"}}
-controle("een boiler op de naloop telt, op het hele element niet", c303._boiler_op_drempel()
-         and not (c303.state.update(b={"kind": "boiler", "on": True, "charge": True, "rule": "zon"}) or c303._boiler_op_drempel()), "")
+controle("een boiler op de naloop telt, op het hele element niet", c303._boiler_net() == "drempel"
+         and not (c303.state.update(b={"kind": "boiler", "on": True, "charge": True, "rule": "zon"}) or c303._boiler_net()), "")
+# Sinds v0.278.0 ook een boiler die van het net warmt, om welke reden ook (`from_grid`).
+c303.state["b"] = {"kind": "boiler", "on": True, "charge": True, "rule": "cheapest-hour", "from_grid": True}
+controle("een boiler die van het net warmt: net", c303._boiler_net() == "net", "")
 
 print("=== 304. een prijs vanaf een datum: vast, gas en dynamisch over de jaarwisseling (v0.272.0) ===")
 # Een vast contract met de energiebelasting van 2027 erin (de leverancier, 14-12-2026), en
@@ -21978,6 +21981,10 @@ asyncio.run(coach307._async_remember("dev-boiler"))
 klok307 = draai307(klok307, 10, herstart_na=2)
 controle("na een herstart midden in het opwarmen: nog steeds aan",
          hass307.states.get("switch.boiler").state == "on" and "dev-boiler" in coach307._boost, "")
+# Hij warmt zonder zon van het net (v0.278.0): dan staat een batterij stil (`_boiler_net`).
+controle("de boiler warmt van het net: from_grid, en _boiler_net zegt net",
+         coach307.state["dev-boiler"].get("from_grid") is True and coach307._boiler_net() == "net",
+         f"{coach307.state['dev-boiler'].get('from_grid')}")
 klok307 = draai307(klok307, 30)
 controle("het vat is vol: de knop gaat vanzelf uit, en de stroom eraf",
          "dev-boiler" not in coach307._boost and hass307.states.get("switch.boiler").state == "off"

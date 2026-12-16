@@ -1016,12 +1016,14 @@ export class DacScheduleSheet extends DacElement {
     const onder = regels.some((rij) => rij.device === device.id) && regels[0]?.device !== device.id;
     // Een gascontract (v0.277.0): dan het blok Van het net met de rekenhulp.
     const gas = device.type === "boiler" ? gasInfo(this.settings_?.contract) : null;
+    // Een batterij met een boiler in huis (v0.278.0): dan het blok De boiler, met het vinkje zoals bij de auto.
+    const metBoiler = device.type === "thuisbatterij" && (this.settings_?.devices ?? []).some((d) => d?.type === "boiler");
     const vorm = JSON.stringify([device.id, device.type, (device.cars ?? []).map((c) => [c.id, c.name, c.brand, Boolean(c.wake_entity)]),
       Boolean(device.entities?.fan), Boolean(device.entities?.temperature), device.brand, zon,
       Boolean(device.goedkoop_blok), device.charge_mode === "zon", heatW, onder, device.boiler?.sun_from_w ?? null, gas,
-      device.boiler?.gas_efficiency ?? null]);
+      device.boiler?.gas_efficiency ?? null, metBoiler]);
     if (vorm !== this.vkVoor_) {
-      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder, gas });
+      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder, gas, metBoiler });
       this.vkVoor_ = vorm;
     }
     vulVoorkeuren(vk, device, this.shadowRoot?.activeElement ?? null, this.settings_?.contract ?? null,

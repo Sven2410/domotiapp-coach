@@ -3233,3 +3233,54 @@ die niet antwoordt eindigt op `setup_retry` zonder tweede herladen.
 e-mailadres van het account is. Maar in een klantwoning met elf slimme stekkers van één merk zei "De integratie <merk> komt
 niet op" niet welke stekker het was. Nu staat de titel erachter, "Stekkermerk (Keukenkraan)", behalve als die een @ heeft of gelijk is
 aan de naam (`_async_integratie_naam`).
+
+## De boiler van het net: de batterij staat stil, of helpt boven haar grens (v0.278.0)
+
+Een bewoner van een klantwoning, via de eigenaar op 14-12-2026: "mag de accu de boiler helpen? En zo ja, alleen het
+gedeelte boven een x-%? Eigenlijk vergelijkbaar als met de auto." Op 15-12: "Maar ook de keuze of de boiler stroom uit
+de accu mag trekken bij het warm maken van de boiler. Of dat de accu in standby moet wanneer de boiler stroom van het
+net vraagt." En op 16-12, met het vinkje van de auto omcirkeld: "Die functie dus ook voor de boiler".
+
+**Tot nu** gaf de batterij niets af als de boiler op de zondrempel draaide (v0.271.0), maar daarbuiten dekte een
+batterij die nul op de meter doet de boiler als gewoon huisverbruik, ook in een uur dat de coach juist van het net koos
+omdat het goedkoop was. Die stroom miste dan later, op een duur uur.
+
+**Nu, standaard** (het vinkje uit): warmt de boiler van het net, dan geeft de batterij niets af, zoals bij de laadpaal
+(`met_boiler` in batterij.py, regel `boiler-net`): "De boiler warmt op van het net. De batterij staat stil en bewaart
+haar stroom." Zon opslaan mag. **Dat is een verandering voor wie al een batterij en een boiler heeft.** Van het net
+telt als de boiler stroom trekt en het overschot zonder hem (en zonder de batterij) kleiner is dan het element
+(`from_grid` bij het besluit van de boiler, `_boiler_net` in coach.py), om welke reden ook: een gepland uur, de
+klaar-tijd, de thermostaat met het schema uit, Nu opwarmen of de beurt tegen legionella. Op de zondrempel blijft de zin
+van v0.271.0. Draagt de zon het hele element, dan is er niets om tegen te houden.
+
+**Met het vinkje** "De accu mag de boiler helpen." in het blok De boiler (alleen als er een boiler is, en niet bij een
+batterij met een laadschema, zoals De auto; `boiler_above`): boven de hoogste van de grens, de eigen ondergrens en met
+de nachtstrategie wat de nacht nodig heeft, houdt hij de meter op nul en komt de boiler uit de batterij (regel
+`boiler-helpen`). Dezelfde som als bij de auto (`hulp_grens`, `auto_grens` en `boiler_grens`), beginnen pas
+`AUTO_MARGE` erboven, en als hij al helpt door tot de grens (`boiler_helpt` in de sessie). Ook op de zondrempel.
+
+In het virtuele huis, vast contract, geen zon, batterij op 80%, de boiler van 20:00 tot 22:24 van het net (herstart
+20:30):
+
+| scenario | accu 20:05 | accu 22:20 | accu 's ochtends |
+|---|---|---|---|
+| `boiler-accu-standby` (uit) | 57,0% | 56,6% | 31,0% |
+| `boiler-accu-helpt` (boven 30%) | 57% | 30,4% | 5,5% |
+
+Wat het huis die nacht van het net kost: met de batterij stil € 2,13, met helpen € 1,24, maar dan staat de batterij 's
+ochtends op 5% in plaats van 31%. Bij een vast contract is de stroom in de batterij even veel waard als die van het
+net, dus levert stilstaan daar niets op; het helpt waar de stroom in de batterij later meer waard is (een dynamisch
+contract, een duur uur, de nacht).
+
+Op een zomerdag met wolkjes om de vier minuten, een drempel van 1000 W en helpen boven 50% (`boiler-accu-zomer`)
+helpt hij ook op de drempel en laadt hij daarna weer op van de zon: 18 keer van richting (21 wissels, 130 opdrachten)
+tegen 8 zonder het vinkje (`boiler-zon-drempel-accu`, 102 opdrachten). Het huis kost dan € 0,22 tegen € 0,42. Het
+volgt de wolken, zoals elke batterij die nul op de meter doet; daarom staat dit scenario, net als de andere met
+wolkjes, buiten de algemene grens van een wissel per twee uur, en meet het zelf dat het er niet meer dan 21 worden.
+`boiler-zon-drempel-accu-zonder` (geen drempel) wisselt nu 4 keer in plaats van 10: de batterij staat ook daar stil
+als de boiler van het net warmt. Tot 1-1-2027 is batterijstroom bij salderen even veel waard als het net; daarna
+levert wat over is alleen de lage terugleverprijs op, en kost wat er in de boiler gaat het rendement heen en terug en
+de slijtage.
+
+Proeven: in test_batterij.py (`boiler_grens`, `met_boiler`), 303 en 307 in test_coach.py (`_boiler_net`,
+`from_grid`), de drie scenario's in test_virtueel.py, en een proef in test_rapport.mjs. Niet in het echt beproefd.

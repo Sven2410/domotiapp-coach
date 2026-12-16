@@ -225,6 +225,9 @@ class Batterij:
     # Boven welke accustand de batterij de auto mag helpen als de paal laadt,
     # in procent, of None: dan geeft hij de auto niets (v0.90.0). Zie `auto_grens`.
     auto_boven: float | None = None
+    # Boven welke accustand de batterij de boiler mag helpen als die van het net warmt (v0.278.0), of None: dan niet,
+    # en dan staat ze stil zolang de boiler van het net warmt (`met_boiler`). Dezelfde som als bij de auto (`hulp_grens`).
+    boiler_boven: float | None = None
     # De nachtstrategie (Strategie, standaard aan): de batterij houdt genoeg
     # over om de nacht door te komen. Uit, dan mag hij voor de auto en voor
     # handelen leeg tot zijn eigen ondergrens (v0.90.0).
@@ -2254,7 +2257,17 @@ def met_paal(
 
 
 def auto_grens(b: Batterij, over_kwh: float | None) -> float | None:
-    """Tot welke accustand de batterij de auto mag helpen, of None: dan niet.
+    """Tot welke accustand de batterij de auto mag helpen, of None: dan niet (`hulp_grens` met `auto_boven`)."""
+    return hulp_grens(b, b.auto_boven, over_kwh)
+
+
+def boiler_grens(b: Batterij, over_kwh: float | None) -> float | None:
+    """Tot welke accustand de batterij de boiler mag helpen, of None: dan niet (v0.278.0, `hulp_grens`)."""
+    return hulp_grens(b, b.boiler_boven, over_kwh)
+
+
+def hulp_grens(b: Batterij, boven: float | None, over_kwh: float | None) -> float | None:
+    """Tot welke accustand de batterij een apparaat (de auto, sinds v0.278.0 ook de boiler) mag helpen, of None.
 
     De bewoner van de eerste woning op 23-09-2026, naar evcc: "bij laden van de
     auto mag alle batterijcapaciteit boven X% gebruikt worden." En de eigenaar
@@ -2267,9 +2280,9 @@ def auto_grens(b: Batterij, over_kwh: float | None) -> float | None:
     (`balans_kwh`, na het verlies, dus hier terug naar de accukant). Weet hij
     de nacht niet, dan helpt hij niet.
     """
-    if b.auto_boven is None or b.capacity_kwh is None or b.soc is None:
+    if boven is None or b.capacity_kwh is None or b.soc is None:
         return None
-    grens = max(float(b.auto_boven), b.bodem)
+    grens = max(float(boven), b.bodem)
     if b.nacht:
         if over_kwh is None:
             return None
@@ -2278,8 +2291,23 @@ def auto_grens(b: Batterij, over_kwh: float | None) -> float | None:
     return grens
 
 
-def met_boiler(besluit: Besluit, boiler_drempel: bool, b: Batterij | None = None) -> Besluit:
-    """De boiler draait op de zondrempel van de bewoner: dan geeft de batterij niets af (v0.271.0).
+def met_boiler(
+    besluit: Besluit, boiler_net: str | bool | None, b: Batterij | None = None, over_kwh: float | None = None,
+    *, grens: float | None = None, helpt: bool = False,
+) -> Besluit:
+    """De boiler warmt (deels) van het net: dan geeft de batterij niets af, behalve boven haar eigen grens (v0.278.0).
+
+    `boiler_net` is "drempel" (de boiler draait op de zondrempel van de bewoner, v0.271.0), "net" (hij warmt van het
+    net: het overschot zonder de boiler is kleiner dan het element) of None. De eigenaar op 15-12-2026: "Maar ook de
+    keuze of de boiler stroom uit de accu mag trekken bij het warm maken van de boiler. Of dat de accu in standby moet
+    wanneer de boiler stroom van het net vraagt." En op 16-12, bij het vinkje van de auto: "Die functie dus ook voor
+    de boiler". Standaard uit: dan staat de batterij stil zolang de boiler van het net warmt, zoals bij de laadpaal
+    (`_met_paal`); zon opslaan mag. Met het vinkje (`boiler_boven`) houdt hij de meter op nul boven `boiler_grens`,
+    de eerste keer pas vanaf de grens plus `AUTO_MARGE`, en daarna (`helpt`) tot de grens.
+
+    Tot v0.278.0 alleen op de drempel; daarbuiten dekte een batterij die nul op de meter doet de boiler als huisverbruik,
+    ook in een uur dat de coach juist van het net koos omdat het goedkoop was, en dan miste die stroom later op een
+    duur uur.
 
     Met een drempel onder het vermogen van het element, de hysterese of de nalooptijd komt "de rest" van het net,
     zoals de bewoner koos. Een batterij die nul op de meter doet, leverde die rest anders zelf, en laadde daarna weer
@@ -2287,15 +2315,28 @@ def met_boiler(besluit: Besluit, boiler_drempel: bool, b: Batterij | None = None
     zon opslaan mag wel. Een batterij met een laadschema doet buiten zijn vakken zelf nul op de meter; die houdt de
     coach niet tegen, en dan blijft het besluit zoals het was.
     """
-    if not boiler_drempel or besluit.stand not in (NUL, ONTLADEN, HANDELEN):
+    if not boiler_net or besluit.stand not in (NUL, ONTLADEN, HANDELEN):
         return besluit
     if b is not None and b.kan_vasthouden:
         return besluit
+    if grens is None and b is not None:
+        grens = boiler_grens(b, over_kwh)
+    if grens is not None and b is not None and b.soc is not None and b.soc > grens + (0.0 if helpt else AUTO_MARGE):
+        besluit.stand = NUL
+        besluit.power_w = 0.0
+        besluit.reason = t("De boiler warmt op, en de batterij zit boven {grens}%: tot daar helpt hij de boiler.",
+                           grens=f"{grens:.0f}")
+        besluit.rule = "boiler-helpen"
+        return besluit
     besluit.stand = ZONNELADEN if besluit.stand == NUL else STANDBY
     besluit.power_w = 0.0
-    besluit.reason = t("De boiler draait op je zondrempel. De rest komt van het net, niet uit de batterij.") + (
-        " " + t("Zonoverschot gaat er nog wel in.") if besluit.stand == ZONNELADEN else "")
-    besluit.rule = "boiler-drempel"
+    zon = " " + t("Zonoverschot gaat er nog wel in.") if besluit.stand == ZONNELADEN else ""
+    if boiler_net == "drempel":
+        besluit.reason = t("De boiler draait op je zondrempel. De rest komt van het net, niet uit de batterij.") + zon
+        besluit.rule = "boiler-drempel"
+    else:
+        besluit.reason = t("De boiler warmt op van het net. De batterij staat stil en bewaart haar stroom.") + zon
+        besluit.rule = "boiler-net"
     return besluit
 
 

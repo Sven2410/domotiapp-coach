@@ -362,5 +362,7 @@
   "Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.": "It heats {wanneer}, when electricity is cheaper than your limit.",
   "Met zon die het hele element draagt gaat hij wel aan.": "With solar that carries the whole element it does switch on.",
   "Stroom kost nu {prijs}, boven je grens van {grens}. De ketel maakt het warme water.": "Electricity now costs {prijs}, above your limit of {grens}. The boiler makes the hot water.",
-  "Dit bericht heeft niets om over te nemen.": "This message has nothing to accept."
+  "Dit bericht heeft niets om over te nemen.": "This message has nothing to accept.",
+  "De boiler warmt op, en de batterij zit boven {grens}%: tot daar helpt hij de boiler.": "The water heater is heating, and the battery is above {grens}%: down to there it helps the water heater.",
+  "De boiler warmt op van het net. De batterij staat stil en bewaart haar stroom.": "The water heater is heating from the grid. The battery stands still and keeps its energy."
 }

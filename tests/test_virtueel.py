@@ -2041,6 +2041,34 @@ if (vg := v("boiler-gasgrens")) and (vgn := v("boiler-gasgrens-nacht")) and (vbn
              and sum(1 for _, a in vgn.boiler_schakels if a) < sum(1 for _, a in vbn.boiler_schakels if a),
              f"{vgn.boiler_betaald} {vbn.boiler_betaald}")
 
+# De accu mag de boiler helpen, of staat stil als de boiler van het net warmt (v0.278.0).
+if (vs := v("boiler-accu-standby")) and (vh := v("boiler-accu-helpt")):
+    def soc_om(vl, uur, minuut=0):
+        moment = dt.datetime(2026, 9, 7, uur, minuut)
+        return min(vl.bat_verloop, key=lambda r: abs((r[0] - moment).total_seconds()))[3]
+    print(f"  boiler-accu-standby: accu 20:00 {soc_om(vs, 20):.1f}% 22:20 {soc_om(vs, 22, 20):.1f}% eind "
+          f"{vs.bat_verloop[-1][3]:.1f}%; -helpt 20:00 {soc_om(vh, 20):.1f}% 22:20 {soc_om(vh, 22, 20):.1f}% eind "
+          f"{vh.bat_verloop[-1][3]:.1f}%")
+    controle("boiler accu standby: tijdens de avondbeurt van het net geeft de batterij (vrijwel) niets af, ook na de herstart van 20:30",
+             soc_om(vs, 20, 5) - soc_om(vs, 22, 20) < 1.0, f"{soc_om(vs, 20, 5)} {soc_om(vs, 22, 20)}")
+    controle("boiler accu standby: de batterij zegt waarom", any("De batterij staat stil en bewaart haar stroom" in r
+                                                                 for _, r in vs.bat_redenen), "")
+    controle("boiler accu standby: het vat haalt zijn klaar-tijd", (vs.boiler_bij_klaar or 0) > 5.0, f"{vs.boiler_bij_klaar}")
+    laagst_h = min(r[3] for r in vh.bat_verloop if r[0] < dt.datetime(2026, 9, 7, 22, 20))
+    controle("boiler accu helpt: met het vinkje helpt hij tot zijn grens van 30% (niet al bij de marge van 35%), en niet verder",
+             soc_om(vh, 22, 20) < soc_om(vs, 22, 20) - 10 and 29.0 <= laagst_h <= 32.0,
+             f"{soc_om(vh, 22, 20)}")
+    controle("boiler accu: zonder vinkje heeft de batterij 's ochtends meer over",
+             vs.bat_verloop[-1][3] > vh.bat_verloop[-1][3] + 10, f"{vs.bat_verloop[-1][3]} {vh.bat_verloop[-1][3]}")
+if (vz := v("boiler-accu-zomer")):
+    print(f"  boiler-accu-zomer: boiler {vz.boiler_kwh:.2f} kWh €{vz.boiler_betaald:.2f}, {vz.bat_richtingen()} "
+          f"richtingwissels, accu op 18:00 {min(vz.bat_verloop, key=lambda r: abs((r[0] - dt.datetime(2026, 9, 7, 18)).total_seconds()))[3]:.1f}%")
+    controle("boiler accu zomer: met wolkjes hooguit 21 richtingwissels in twaalf uur (zonder het vinkje 8)",
+             vz.bat_wissels() <= 21, f"{vz.bat_wissels()}")
+    controle("boiler accu zomer: boven 50% helpt de batterij ook op de drempel, en zakt niet onder haar grens",
+             any("helpt hij de boiler" in r for _, r in vz.bat_redenen) and min(r[3] for r in vz.bat_verloop) >= 49.0,
+             f"{min(r[3] for r in vz.bat_verloop)}")
+
 # De boiler aan op zon vanaf een eigen drempel, met hysterese en naloop (v0.271.0).
 zd = {naam: v(naam) for naam in ("boiler-zon-drempel-zonder", "boiler-zon-drempel-kaal", "boiler-zon-drempel",
                                   "boiler-zon-drempel-accu")}
@@ -2074,8 +2102,11 @@ if (vk := zd["boiler-zon-drempel-kaal"]) and (vd := zd["boiler-zon-drempel"]):
 if (va := zd["boiler-zon-drempel-accu"]) and (vaz := v("boiler-zon-drempel-accu-zonder")):
     print(f"  boiler-zon-drempel-accu: {va.bat_richtingen()} richtingwissels van de batterij, zonder drempel "
           f"{vaz.bat_richtingen()}")
-    controle("boiler zon drempel met een batterij erboven: de batterij wisselt niet vaker van richting dan zonder drempel",
-             va.bat_richtingen() <= vaz.bat_richtingen(), f"{va.bat_richtingen()} tegen {vaz.bat_richtingen()}")
+    # Tot v0.278.0 dekte de batterij zonder drempel de boiler als huisverbruik: 10 wissels, en met de drempel 8. Sinds
+    # v0.278.0 staat ze ook zonder drempel stil als de boiler van het net warmt, en dan zijn het er 4; de drempel zelf
+    # bleef op 8. De vergelijking is daarom met het getal van v0.271.0.
+    controle("boiler zon drempel met een batterij erboven: de batterij wisselt niet vaker van richting dan met v0.271.0 (8)",
+             va.bat_richtingen() <= 8 and vaz.bat_richtingen() <= 10, f"{va.bat_richtingen()} tegen {vaz.bat_richtingen()}")
     houdt = [(t, r) for t, r in va.bat_redenen if "zondrempel" in r]
     controle("boiler zon drempel met een batterij erboven: op de drempel geeft de batterij niets af, en zegt dat",
              bool(houdt), f"{[r for _, r in va.bat_redenen][-5:]}")
@@ -2267,7 +2298,11 @@ for naam, vl in V.items():
     # tikt, 03:00-05:30 zo'n 50 opdrachten per uur en 20 keer aan en uit, met
     # v0.108.0 precies zo (171 opdrachten). Dat staat open.
     nalopen = naam == "batterij-kwartier-voorloper"
-    if naam != "batterij-klapperlast" and not nalopen:
+    # `boiler-accu-zomer` (v0.278.0): met wolkjes om de vier minuten, een drempel van 1000 W en helpen boven 50% helpt
+    # hij op de drempel en laadt hij bij zon weer op: 21 richtingwissels en 10,8 opdrachten per uur in twaalf uur (zonder
+    # het vinkje 8). Dat is volgen van de wolken, zoals bij `boiler-zon-drempel-accu`; de scenario's meten het zelf.
+    wolkjes = naam.startswith("boiler-zon-drempel-accu") or naam == "boiler-accu-zomer"
+    if naam != "batterij-klapperlast" and not nalopen and not wolkjes:
         controle(f"{naam}: hooguit {grens_per_uur} opdrachten per uur",
                  len(vl.bat_opdrachten) / uren <= grens_per_uur, f"{len(vl.bat_opdrachten) / uren:.1f} per uur")
     # Zes mag altijd: ontladen, laden bij een negatieve prijs, vol, en weer
@@ -2280,7 +2315,7 @@ for naam, vl in V.items():
     # op de meter en ontladen: zon opladen gold als een lopende beurt van het net (`_laadt_van_net` in batterij.py).
     # Met wolkjes om de vier minuten (v0.271.0) volgt een batterij die nul op de meter doet de wolken; daar meet
     # `boiler-zon-drempel-accu` zelf of de drempel het niet erger maakt.
-    if not nalopen and not naam.startswith("boiler-zon-drempel-accu"):
+    if not nalopen and not wolkjes:
         wissels_b = vl.bat_richtingen() if naam.startswith("voorrang-") else vl.bat_wissels()
         controle(f"{naam}: hooguit een richtingwissel per twee uur",
                  wissels_b <= max(6, uren / 2), f"{wissels_b} in {uren:.0f} uur")

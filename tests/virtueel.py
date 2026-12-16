@@ -926,6 +926,9 @@ class Batterij:
     min_winst: float | None = None
     # Boven welke accustand hij de auto mag helpen (v0.90.0), of None: nooit.
     auto_boven: float | None = None
+    # Boven welke accustand hij de boiler mag helpen (v0.278.0), of None: dan staat hij stil als de boiler van het net
+    # warmt.
+    boiler_boven: float | None = None
     wekelijks_vol_dag: int | None = None
     # --- de sensor ---
     # Gemeten aan de Anker van de eerste woning op 22-09-2026, naast een
@@ -1878,6 +1881,7 @@ def instellingen(s: Scenario) -> dict:
                 "grid_charge_below": bat.net_laden_onder,
                 "grid_charge_min_gain": bat.min_winst,
                 "car_above": bat.auto_boven,
+                "boiler_above": bat.boiler_boven,
                 "weekly_full": bat.wekelijks_vol_dag is not None,
                 "weekly_full_day": bat.wekelijks_vol_dag or 0,
                 "control_mode": "third_party_control",

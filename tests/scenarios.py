@@ -1198,6 +1198,31 @@ boiler_zon_drempel_accu_zonder = boiler_zon_drempel_accu.kopie(
     boiler_instelling={},
 )
 
+# --- de accu mag de boiler helpen, of staat stil (v0.278.0) -----------------------------
+#
+# Werkbon boiler-accu-helpen: een batterij die nul op de meter doet, dekte een boiler die in een goedkoop uur van het
+# net warmde, en die stroom miste later op een duur uur. Standaard staat de batterij nu stil zolang de boiler van het
+# net warmt; met het vinkje helpt ze boven haar grens. Dezelfde nacht als `boiler-nacht` met een vast contract, een
+# batterij op 80% en een herstart midden in de beurt.
+boiler_accu_standby = boiler_nacht.kopie(
+    naam="boiler-accu-standby",
+    uitleg="vast, geen zon, batterij op 80% die nul op de meter doet: de boiler warmt na de avondpiek van het net, de batterij staat dan stil; herstart 20:30",
+    contract="vast", batterij=Batterij(soc=80.0), gebeurtenissen=[("20:30", "herstart", None)],
+)
+boiler_accu_helpt = boiler_accu_standby.kopie(
+    naam="boiler-accu-helpt",
+    uitleg="dezelfde nacht, en de accu mag de boiler helpen boven 30%",
+    batterij=Batterij(soc=80.0, boiler_boven=30.0),
+)
+# Een zomerdag: de batterij is rond het middaguur vol, de boiler draait op een drempel van 1000 W en warmt 's avonds
+# nog een keer; de batterij mag helpen boven 50%.
+boiler_accu_zomer = boiler_zon_drempel.kopie(
+    naam="boiler-accu-zomer",
+    uitleg="vast, wolkjes, drempel 1000 W, batterij op 60% die bij zon voorgaat en de boiler mag helpen boven 50%",
+    batterij=Batterij(soc=60.0, boiler_boven=50.0), zon_voorrang=[{"device": "batterij"}, {"device": "boiler"}],
+    gebeurtenissen=[],
+)
+
 # --- meer klaar-tijden voor de paal (v0.270.0) -----------------------------------
 #
 # Een bewoner van een klantwoning op 13-12-2026: "Moet op maandag om 7u vol zijn, moet op dinsdag om
@@ -2689,6 +2714,7 @@ ALLE = [
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     boiler_nu_vol, boiler_legionella, boiler_legionella_uit,
+    boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
     boiler_gasgrens, boiler_gasgrens_nacht,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
