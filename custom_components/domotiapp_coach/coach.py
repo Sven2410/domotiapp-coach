@@ -1914,6 +1914,18 @@ def _wanneer(now: datetime, moment: datetime) -> str:
     return t("{dag} om {klok}", dag=t(DAGNAMEN[moment.weekday()]), klok=f"{moment:%H:%M}")
 
 
+def _dag_klok_terug(moment: datetime, now: datetime) -> str:
+    """"17:58", "gisteren 19:18" of "maandag 19:18": een moment dat voorbij is (v0.280.0).
+
+    Alleen de klok las bij een beurt die de dag ervoor begon als een tijd van vandaag.
+    """
+    if moment.date() == now.date():
+        return f"{moment:%H:%M}"
+    if moment.date() == (now - timedelta(days=1)).date():
+        return t("gisteren {klok}", klok=f"{moment:%H:%M}")
+    return t("{dag} {klok}", dag=t(DAGNAMEN[moment.weekday()]), klok=f"{moment:%H:%M}")
+
+
 def _time(value: str | None) -> time | None:
     """"07:00" as a time, or None."""
     if not value:
@@ -8457,6 +8469,9 @@ class ChargerCoach:
             # De schakelaar ging eraf, door wie dan ook: de opwarmbeurt is uit.
             sessie["aan_sinds"] = None
             sessie["stil_sinds"] = None
+        if not aan:
+            # Of hij in deze aanzetting stroom trok (v0.280.0): de stroom is eraf, dus een nieuwe aanzetting.
+            sessie["trok"] = False
         if aan and sessie.get("aan_sinds") is None:
             sessie["aan_sinds"] = now
 
@@ -8469,6 +8484,9 @@ class ChargerCoach:
 
         if draait:
             sessie["stil_sinds"] = None
+            if not sessie.get("trok"):
+                sessie["trok"] = True
+                self._boiler_onthouden(device_id, meteen=True)
             self._boiler_tellen(settings, sessie, now, watts)
         elif aan:
             sessie["stil_sinds"] = sessie.get("stil_sinds") or now
@@ -8571,6 +8589,8 @@ class ChargerCoach:
             heet_loopt=aan and sessie.get("reden_aan") == "legionella",
             # Van het net alleen onder de grens, met een gascontract (v0.277.0).
             net_grens=self._boiler_net_grens(settings, device, geleerd, now),
+            # De som klopte niet: een heel vat tot het weer vol is (v0.280.0).
+            vat_onbekend=geleerd.get("vat_onbekend") is not None,
         )
         # Wat er naar het net zou gaan als deze boiler níet liep. Zonder die
         # correctie zou hij zichzelf uitzetten zodra hij aangaat: hij eet zijn
@@ -8603,6 +8623,28 @@ class ChargerCoach:
             window, boiler,
             surplus_w=surplus,
         )
+        # Een proef die stroom trekt wint van de som (v0.280.0). Hij vraagt warmte, dus het vat is niet vol, en toch zegt
+        # de som "genoeg": dan klopt de som niet. Vanaf nu een heel vat, tot hij weer een vol vat meet. In een
+        # klantwoning trok de boiler van 15-12-2026 05:10 tot 16-12 15:51 bij elke proef 2,4 kW, en bleef het "genoeg".
+        if (vol is False and sessie.get("reden_aan") == "proef" and decision.rule == "genoeg"
+                and geleerd.get("vol_kwh") and geleerd.get("vat_onbekend") is None):
+            geleerd = await self._async_boiler_bewaren(settings, device_id, geleerd,
+                                                       {"vat_onbekend": now, "kwh_sinds_vol": 0.0})
+            boiler = replace(boiler, vat_onbekend=True, kwh_sinds_vol=sessie["beurt_kwh"])
+            decision = plan_boiler(
+                now, self._prices(settings), self._tarief(settings),
+                Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh,
+                         estimated=self._zon_geschat, solar_factor=self._zon_gemeten(now),
+                         solar_day=now.date()),
+                window, boiler,
+                surplus_w=surplus,
+            )
+            _LOGGER.info("%s: de proef trok stroom terwijl de som genoeg zei; een heel vat tot het vol is", device_id)
+            await self._async_tell(
+                t("{naam} vroeg bij de proef warmte, terwijl de coach dacht dat er genoeg in zat. "
+                  "Hij plant nu een heel vat, tot hij vol is.", naam=naam),
+                telefoon=False, plek=self._plek(device),
+            )
         # Een beurt die de coach voor warmte aanzette maakt hij af zolang de boiler nog vraagt
         # (v0.269.0), ook als de som al "genoeg" zegt: dan klopt de som niet, want een vol vat vraagt
         # niets. Zo meet hij aan het eind "vol", en rekent hij daarna vanaf een vers vol vat. Zonder
@@ -8643,6 +8685,21 @@ class ChargerCoach:
                 sessie["hand_uit"] = None
                 sessie["hand_uit_tot"] = None
                 self._boiler_onthouden(device_id, meteen=True)
+
+        # Eerst vol meten, dan pas uit (v0.280.0). Trok hij in deze aanzetting stroom en is hij net stil, dan sloeg de
+        # thermostaat af: de stroom blijft erop tot de coach "vol" meet. Dat kost niets, want een thermostaat die
+        # afslaat trekt niets. In een klantwoning sloeg hij op 15-12-2026 om 02:10:48 af, en twintig seconden later
+        # zette "genoeg" de stekker uit: het volle vat werd niet gezien, en de som bleef twee dagen op 0. Niet als de
+        # bewoner hem uitzette (met de hand, of een tweede tik op Nu opwarmen).
+        if (aan and not decision.charge and window.enabled and not draait and vol is None and sessie.get("trok")
+                and sessie.get("stil_sinds") is not None and now - sessie["stil_sinds"] < BOILER_AANLOOP + BOILER_STIL
+                and decision.rule != "hand-uit" and not sessie.get("niet_afmaken")):
+            decision = Decision(
+                True, 0,
+                t("De boiler sloeg net af. De stroom blijft er even op, zodat de coach ziet dat het vat vol is."),
+                plan=t("Daarna gaat hij uit."),
+                rule="vol-meten",
+            )
 
         # Sinds wanneer er warmte bij moest: het ijkpunt voor Bespaard, net als
         # het inpluggen bij een auto en het vrijgeven bij een vaatwasser.
@@ -8889,7 +8946,8 @@ class ChargerCoach:
         sessie["gemeld"].add("vol")
         device_id = device.get("id", "")
         erin = sessie["beurt_kwh"] + float(geleerd.get("kwh_sinds_vol") or 0.0)
-        nieuw: dict[str, Any] = {"vol_sinds": now, "kwh_sinds_vol": 0.0}
+        # Een vol vat: de som heeft weer een vast punt (v0.280.0).
+        nieuw: dict[str, Any] = {"vol_sinds": now, "kwh_sinds_vol": 0.0, "vat_onbekend": None}
 
         if sessie["beurt_kwh"] > BOILER_MIN_KWH and sessie["draai_seconden"] > 60:
             sessie["vergeefs"] = 0
@@ -8906,7 +8964,15 @@ class ChargerCoach:
             # Het vat is zo groot als de grootste volle beurt die hij zag: van
             # koud naar vol, en dat is een grens uit de natuurkunde en geen
             # gemiddelde.
-            nieuw["vol_kwh"] = round(max(float(geleerd.get("vol_kwh") or 0.0), erin), 3)
+            # Eén beurt, niet alles tussen twee volle vaten (v0.280.0): dat is het verbruik, en pas de inhoud als het
+            # vat ertussen leeg was. Met een gemist vol vat telde hij in een klantwoning op 16-12-2026 twee beurten op,
+            # 13,4 kWh, waar er 6,79 in ging. Een getal van vóór v0.280.0 (`vol_uit_beurt` ontbreekt) is zo'n som
+            # geweest: de eerste volle beurt vervangt het, en daarna groeit het alleen door een grotere beurt.
+            if geleerd.get("vol_uit_beurt"):
+                nieuw["vol_kwh"] = round(max(float(geleerd.get("vol_kwh") or 0.0), sessie["beurt_kwh"]), 3)
+            else:
+                nieuw["vol_kwh"] = round(sessie["beurt_kwh"], 3)
+            nieuw["vol_uit_beurt"] = True
             # Wat er per uur uit het vat gaat: afkoelen en douchen samen, van vol tot vol. Het begin is
             # de vorige echte volle beurt (`vol_echt`), niet `vol_sinds`: dat schuift ook op bij
             # een stroom die erop blijft staan en een thermostaat die even niets vraagt, en dat is
@@ -8955,10 +9021,13 @@ class ChargerCoach:
             # Het verslag gaat naar de geschiedenis en niet naar de telefoon:
             # een boiler die om drie uur 's nachts warm wordt hoeft niemand te
             # wekken. De eigenaar op 06-09-2026: "niet telkens onnodig meldingen."
+            # Wat er in deze beurt ging, met het begin erbij (v0.280.0): dezelfde kWh als de regels over het geld eronder
+            # en de beurt onder Sessies. Tot v0.280.0 telde het alles sinds het vorige volle vat, en alleen de klok:
+            # in een klantwoning op 16-12-2026 "13,4 kWh vanaf 19:18", met 19:18 van de dag ervoor.
             erin_tekst = (
-                t("{kwh} vanaf {klok}.", kwh=_kwh_tekst(erin), klok=f"{sessie['gestart']:%H:%M}")
+                t("{kwh} vanaf {klok}.", kwh=_kwh_tekst(sessie["kwh"]), klok=_dag_klok_terug(sessie["gestart"], now))
                 if sessie.get("gestart")
-                else f"{_kwh_tekst(erin)}."
+                else f"{_kwh_tekst(sessie['kwh'])}."
             )
             # Dezelfde regels als bij de andere apparaten (v0.101.0, v0.102.1).
             herkomst = self._herkomst_tekst(sessie)
@@ -8990,6 +9059,7 @@ class ChargerCoach:
             # wijsmaken dat het goed zit.
             nieuw.pop("vol_sinds", None)
             nieuw.pop("kwh_sinds_vol", None)
+            nieuw.pop("vat_onbekend", None)
             sessie["vergeefs"] = int(sessie.get("vergeefs") or 0) + 1
             if sessie["vergeefs"] >= BOILER_VERGEEFS and "vergeefs" not in sessie["gemeld"]:
                 sessie["gemeld"].add("vergeefs")
@@ -9141,6 +9211,7 @@ class ChargerCoach:
             "hand_uit": None,       # sinds wanneer de bewoner hem zelf uitzette
             "hand_uit_tot": None,   # de klaar-tijd van toen: een nieuwe klaar-tijd is een nieuw blok
             "niet_afmaken": False,  # de bewoner tikte Nu opwarmen uit: deze beurt niet afmaken
+            "trok": False,          # of hij in deze aanzetting stroom trok (v0.280.0)
             "nodig_sinds": None,    # wanneer er warmte bij moest: het ijkpunt
             "prijzen": [],
             "beurt_kwh": 0.0,       # wat er sinds de laatste volle beurt in ging
@@ -9172,9 +9243,10 @@ class ChargerCoach:
                     uit[sleutel] = None if waarde is None else float(waarde)
                 except (TypeError, ValueError):
                     uit[sleutel] = None
-            for sleutel in ("vol_sinds", "getrokken_op", "vol_echt", "heet_op", "heet_poging"):
+            for sleutel in ("vol_sinds", "getrokken_op", "vol_echt", "heet_op", "heet_poging", "vat_onbekend"):
                 moment = _tijdstip(rij.get(sleutel))
                 uit[sleutel] = moment.replace(tzinfo=None) if moment is not None else None
+            uit["vol_uit_beurt"] = bool(rij.get("vol_uit_beurt"))
             try:
                 uit["runs"] = int(rij.get("runs") or 0)
             except (TypeError, ValueError):
@@ -9218,6 +9290,9 @@ class ChargerCoach:
             "stil_kwh_h": samen.get("stil_kwh_h"),
             "stil_uren": samen.get("stil_uren"),
             "water_l": samen.get("water_l"),
+            # Sinds wanneer de som niet klopt, en of `vol_kwh` uit één beurt komt (v0.280.0).
+            "vat_onbekend": samen["vat_onbekend"].isoformat() if samen.get("vat_onbekend") else None,
+            "vol_uit_beurt": bool(samen.get("vol_uit_beurt")),
         }
         rows = [
             r for r in (settings.get("boiler_learned") or [])
@@ -19584,6 +19659,8 @@ class ChargerCoach:
         # Wat de coach zelf wil (v0.279.0): zo herkent hij na een herstart een stekker die de bewoner omzette.
         data["opdracht"] = sessie.get("opdracht")
         data["niet_afmaken"] = bool(sessie.get("niet_afmaken"))
+        # Of hij in deze aanzetting stroom trok (v0.280.0): na een herstart meet hij dan eerst vol, voor hij uitgaat.
+        data["trok"] = bool(sessie.get("trok"))
         data["vergeefs"] = int(sessie.get("vergeefs") or 0)
         data["gemeld"] = sorted(sessie.get("gemeld") or ())
         data["prijzen"] = self._prijzen_naar_geheugen(sessie.get("prijzen"), sessie.get("nodig_sinds"))
@@ -19615,6 +19692,7 @@ class ChargerCoach:
         if data.get("opdracht") in (True, False):
             sessie["opdracht"] = data["opdracht"]
         sessie["niet_afmaken"] = bool(data.get("niet_afmaken"))
+        sessie["trok"] = bool(data.get("trok"))
         try:
             sessie["vergeefs"] = max(0, int(data.get("vergeefs") or 0))
         except (TypeError, ValueError):

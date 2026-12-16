@@ -368,5 +368,9 @@
   "Je zette {naam} zelf aan. Hij blijft aan tot het vat vol is en volgt daarna weer het schema.": "You switched {naam} on yourself. It stays on until the tank is full, then follows the schedule again.",
   "Je zette {naam} zelf uit. Hij blijft uit tot zijn volgende geplande beurt.": "You switched {naam} off yourself. It stays off until its next planned run.",
   "Je zette hem zelf uit. Hij blijft uit tot zijn volgende geplande beurt.": "You switched it off yourself. It stays off until its next planned run.",
-  "Tik op Nu opwarmen om hem toch aan te zetten.": "Tap Heat up now to switch it on anyway."
+  "Tik op Nu opwarmen om hem toch aan te zetten.": "Tap Heat up now to switch it on anyway.",
+  "Daarna gaat hij uit.": "Then it switches off.",
+  "De boiler sloeg net af. De stroom blijft er even op, zodat de coach ziet dat het vat vol is.": "The boiler just switched off by itself. The power stays on a moment longer, so the coach can see the tank is full.",
+  "gisteren {klok}": "yesterday {klok}",
+  "{naam} vroeg bij de proef warmte, terwijl de coach dacht dat er genoeg in zat. Hij plant nu een heel vat, tot hij vol is.": "{naam} asked for heat during the check, while the coach thought there was enough in it. It now plans a full tank, until it is full."
 }
