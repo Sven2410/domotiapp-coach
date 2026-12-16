@@ -352,6 +352,8 @@ _BATTERY = _schema(
         # Boven welke accustand de batterij de auto mag helpen als de paal
         # laadt (v0.90.0); leeg is nooit. De nachtstrategie gaat voor.
         vol.Optional("car_above", default=None): _LEEG_OF(float, 0, 100),
+        # De boiler mag de accu gebruiken boven deze accustand (v0.278.0); leeg is niet.
+        vol.Optional("boiler_above", default=None): _LEEG_OF(float, 0, 100),
         # Boven welke temperatuur de coach de ventilator bij de batterij aanzet
         # (v0.108.0), met de plug in `entities.fan`; leeg is nooit.
         vol.Optional("fan_above_c", default=None): _LEEG_OF(float, 0, 100),
@@ -1179,6 +1181,7 @@ _BATTERY_VOORKEUREN = vol.Schema(
         vol.Optional("holiday"): bool,
         vol.Optional("holiday_max_percent"): vol.All(vol.Coerce(int), vol.Range(10, 90)),
         vol.Optional("car_above"): _LEEG_OF(float, 0, 100),
+        vol.Optional("boiler_above"): _LEEG_OF(float, 0, 100),
         vol.Optional("fan_above_c"): _LEEG_OF(float, 0, 100),
     }
 )

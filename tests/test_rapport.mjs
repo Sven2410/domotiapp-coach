@@ -6274,6 +6274,26 @@ proef("boiler: van het net alleen onder een grens, Reken uit, Overnemen en het s
     action: { soort: "boiler_grens" } }], dag).includes("data-overnemen"), "gelezen: geen Overnemen meer");
 });
 
+// --- De accu mag de boiler helpen (v0.278.0) ---------------------------------------
+proef("batterij: het vinkje De accu mag de boiler helpen, zoals bij de auto, alleen met een boiler (v0.278.0)", async () => {
+  const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");
+  const accu = { id: "a", type: "thuisbatterij", brand: "anker", battery: {} };
+  const met = vk.voorkeurHtml(accu, { metBoiler: true });
+  assert.ok(met.includes('data-vk-aan="boiler_above"') && met.includes('data-vk-accu="boiler_above"')
+    && met.includes("De accu mag de boiler helpen."), "met een boiler het blok, met het vinkje en de grens");
+  assert.ok(met.indexOf('data-vk-aan="car_above"') < met.indexOf('data-vk-aan="boiler_above"'), "onder De auto");
+  assert.ok(!vk.voorkeurHtml(accu, {}).includes("boiler_above"), "zonder boiler niet");
+  assert.ok(!vk.voorkeurHtml({ ...accu, brand: "growatt" }, { metBoiler: true }).includes("boiler_above"),
+    "bij een batterij met een laadschema niet, zoals De auto");
+  const veld = (value) => ({ dataset: { vkAccu: "boiler_above" }, value, closest: () => null });
+  assert.deepEqual(vk.voorkeurWijziging(veld("40")), { battery: { boiler_above: 40 } });
+  assert.deepEqual(vk.voorkeurWijziging(veld("")), { battery: { boiler_above: null } }, "leeg is uit");
+  assert.deepEqual(vk.voorkeurWijziging({ dataset: { vkAan: "boiler_above" }, checked: false }), { battery: { boiler_above: null } },
+    "het vinkje uit wist de grens");
+  const sheet = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  assert.ok(sheet.includes('const metBoiler = device.type === "thuisbatterij" && (this.settings_?.devices ?? []).some((d) => d?.type === "boiler");'));
+});
+
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------
 //
 // De eigenaar op 15-10-2026: "nee sturen niet voor growatt alleen uitlezen", en "dat ik

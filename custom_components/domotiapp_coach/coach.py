@@ -98,6 +98,7 @@ from .batterij import (
     growatt_vol,
     handelen_kan_niet,
     herreken,
+    boiler_grens,
     met_boiler,
     met_paal,
     plan_batterij,
@@ -8647,6 +8648,9 @@ class ChargerCoach:
             "approved": device_id in self._approved,
             "running": draait,
             "on": aan,
+            # Of hij nu van het net warmt (v0.278.0): hij trekt stroom, en het overschot zonder hem is kleiner dan het
+            # element. Dan geeft de batterij niets af, tenzij ze de boiler mag helpen (`met_boiler` in batterij.py).
+            "from_grid": draait and (surplus is None or surplus < float(geleerd.get("heat_w") or watts or 0.0)),
             "power_w": None if watts is None else round(watts),
             # Wat hij geleerd heeft, voor op de kaart. None is "nog niet
             # gemeten", en dat hoort de kaart ook zo te zeggen.
@@ -9855,6 +9859,8 @@ class ChargerCoach:
             min_winst=BIJLADEN_MIN_WINST if getal("grid_charge_min_gain") is None else getal("grid_charge_min_gain"),
             # Nul is de eigen ondergrens: `auto_grens` neemt de hoogste van de twee.
             auto_boven=0.0 if schema else getal("car_above"),
+            # De boiler helpen (v0.278.0): leeg is niet, en dan staat de batterij stil als hij van het net warmt.
+            boiler_boven=0.0 if schema else getal("boiler_above"),
             nacht=bool((settings.get("strategy") or {}).get("night_strategy", True)),
             power_w=self._batterij_w(device),
             net_w=self._net_nu(settings)[0],
@@ -9888,17 +9894,21 @@ class ChargerCoach:
         except (TypeError, ValueError):
             return float(HOLIDAY_MAX_DEFAULT)
 
-    def _boiler_op_drempel(self) -> bool:
-        """Of er een boiler op de zondrempel draait met de rest van het net (v0.271.0, `met_boiler`).
+    def _boiler_net(self) -> str | None:
+        """Of er een boiler (deels) van het net warmt, voor `met_boiler` in batterij.py (v0.271.0, v0.278.0).
 
-        Uit het laatste besluit van de boiler: aan, op `zon-drempel` of `zon-naloop`. Op `zon` draagt de zon het
-        hele element, en dan is er niets om tegen te houden.
+        "drempel": hij draait op de zondrempel van de bewoner (`zon-drempel`, `zon-naloop`), met de rest van het net.
+        "net": hij trekt stroom en het overschot zonder hem is kleiner dan het element (`from_grid`), om welke reden
+        ook: een gepland uur, de klaar-tijd, de thermostaat, Nu opwarmen of tegen legionella. Op `zon` draagt de zon het
+        hele element, en dan is er niets om tegen te houden. Anders None.
         """
-        return any(
-            stand.get("kind") == "boiler" and stand.get("on") and stand.get("charge")
-            and stand.get("rule") in ("zon-drempel", "zon-naloop")
-            for stand in self.state.values() if isinstance(stand, dict)
-        )
+        standen = [stand for stand in self.state.values() if isinstance(stand, dict) and stand.get("kind") == "boiler"]
+        if any(stand.get("on") and stand.get("charge") and stand.get("rule") in ("zon-drempel", "zon-naloop")
+               for stand in standen):
+            return "drempel"
+        if any(stand.get("from_grid") for stand in standen):
+            return "net"
+        return None
 
     def _paal_laadt(self, settings: dict[str, Any]) -> bool:
         """Of er op dit moment een laadpaal laadt, van wie hij ook de opdracht kreeg.
@@ -10015,9 +10025,10 @@ class ChargerCoach:
             laadruimte=self._laadruimte_plan(settings, device),
         )
         besluit = await self.hass.async_add_executor_job(partial(plan, forecast=verwachting))
-        # Draait een boiler op de zondrempel van de bewoner, dan komt de rest van het net (v0.271.0).
+        # Warmt een boiler van het net, dan staat de batterij stil, of helpt ze boven haar grens (v0.271.0, v0.278.0).
         if not self._paal_laadt(settings):
-            besluit = met_boiler(besluit, self._boiler_op_drempel(), b)
+            besluit = met_boiler(besluit, self._boiler_net(), b, balans_kwh(now, verwachting, b),
+                                 helpt=bool(sessie.get("boiler_helpt")))
         # Vóór er vandaag zon gemeten is, en alleen als het laden van het net met een voorzichtige zon wegvalt: dan
         # was de ruil met de zon de reden, en daar wacht hij op (v0.219.0). Zie `ZON_VOORZICHTIG` in batterij.py.
         voorzichtig = zon_voorzichtig(rij.get("zon_dagen") or [], komend) if gemeten_nu is None else None
@@ -10231,7 +10242,9 @@ class ChargerCoach:
                       # beslist elke paar seconden of de batterij de auto mag
                       # helpen (`auto_grens`, v0.90.0).
                       nacht_over=(nacht_over := balans_kwh(now, verwachting, b)),
-                      auto_grens=auto_grens(b, nacht_over))
+                      auto_grens=auto_grens(b, nacht_over),
+                      # En de boiler (v0.278.0), dezelfde som.
+                      boiler_grens=boiler_grens(b, nacht_over))
 
         totaal = self._opgeleverd_totaal(rij) + sum((sessie.get("opgeleverd") or {}).values())
         # Wat ze opleverde sinds de coach haar volgt, voor "Opgeleverd" op de
@@ -10512,7 +10525,7 @@ class ChargerCoach:
         if (
             wordt_vloer or net_w is None or b.soc is None or in_vak or besluit.stand not in (NUL, ONTLADEN, HANDELEN)
             or b.soc < vloer + LEVERT_NIET_BOVEN or (self._paal_laadt(settings) and not sessie.get("helpt"))
-            or self._boiler_op_drempel()
+            or (self._boiler_net() and not sessie.get("boiler_helpt"))
         ):
             sessie.pop("levert_venster", None)
             return False
@@ -10812,7 +10825,9 @@ class ChargerCoach:
             sessie["helpt"] = besluit.rule == "auto-helpen"
             if not paal_laadt:
                 besluit = met_boiler(besluit if besluit is not sessie["besluit"] else replace(besluit),
-                                     self._boiler_op_drempel(), b)
+                                     self._boiler_net(), b, sessie.get("nacht_over"),
+                                     grens=sessie.get("boiler_grens"), helpt=bool(sessie.get("boiler_helpt")))
+                sessie["boiler_helpt"] = besluit.rule == "boiler-helpen"
             hoger = self._hogere_toezeggingen(settings, device)
             ruimte_w = self._laadruimte_w(settings, device, batterij_w, hoger)
             if self._zelf_instelling(device) or sessie.get("zelf"):

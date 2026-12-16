@@ -138,7 +138,7 @@ VOORKEUREN_ACCU = frozenset({
     "reserve_enabled", "reserve_percent", "trade", "grid_charge", "grid_charge_below", "grid_charge_min_gain",
     "trade_above",
     "weekly_full", "weekly_full_day",
-    "holiday", "holiday_max_percent", "car_above", "fan_above_c",
+    "holiday", "holiday_max_percent", "car_above", "boiler_above", "fan_above_c",
     "wear_per_kwh", "wear_price", "wear_cycles",
 })
 

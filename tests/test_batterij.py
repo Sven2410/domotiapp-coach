@@ -2643,6 +2643,39 @@ controle("vol_voor geeft na de laatste dag niets meer, en op de dag ervoor wel",
          and bat.vol_voor(dt.datetime(2026, 12, 16, 1, 0), True, 6, dt.datetime(2026, 12, 1, 12, 0))
          == dt.datetime(2026, 12, 17), "")
 
+
+print("=== de accu mag de boiler helpen, of staat stil als de boiler van het net warmt (v0.278.0) ===")
+from dataclasses import replace  # noqa: E402
+BB = Batterij(soc=70.0, capacity_kwh=10.0, max_charge_w=2500.0, max_discharge_w=2500.0, soc_min=10.0, soc_max=100.0,
+              rte=0.85, zelf_nul=True, net_laden=False, vorige_stand=bat.NUL, nacht=False)
+controle("boiler_grens: zonder vinkje niets, met de grens of de eigen ondergrens",
+         bat.boiler_grens(BB, None) is None and bat.boiler_grens(replace(BB, boiler_boven=30.0), None) == 30.0
+         and bat.boiler_grens(replace(BB, boiler_boven=5.0), None) == 10.0, "")
+controle("boiler_grens met de nachtstrategie: wat de nacht nodig heeft gaat voor, zoals bij de auto",
+         bat.boiler_grens(replace(BB, boiler_boven=30.0, nacht=True), 1.7) == bat.auto_grens(replace(BB, auto_boven=30.0, nacht=True), 1.7)
+         and bat.boiler_grens(replace(BB, boiler_boven=30.0, nacht=True), None) is None, "")
+
+
+def bb(stand=bat.NUL, net="net", b=BB, **kw):
+    return bat.met_boiler(bat.Besluit(stand, power_w=500.0, reason="x", rule="y"), net, b, **kw)
+
+
+controle("zonder vinkje, de boiler van het net: nul wordt zonneladen, ontladen standby",
+         bb().stand == bat.ZONNELADEN and bb().rule == "boiler-net" and "staat stil" in bb().reason
+         and bb(bat.ONTLADEN).stand == bat.STANDBY and bb(bat.HANDELEN).stand == bat.STANDBY, f"{bb()}")
+controle("van het net laden blijft, en zonder boiler van het net ook",
+         bb(bat.NETLADEN).stand == bat.NETLADEN and bb(net=None).stand == bat.NUL, "")
+controle("op de drempel de zin van de drempel", bb(net="drempel").rule == "boiler-drempel", "")
+helpt = replace(BB, boiler_boven=60.0)
+controle("met het vinkje boven 60%: op 70% helpt hij (nul op de meter), ook op de drempel",
+         bb(b=helpt).stand == bat.NUL and bb(b=helpt).rule == "boiler-helpen"
+         and bb(net="drempel", b=helpt).rule == "boiler-helpen", f"{bb(b=helpt)}")
+controle("beginnen pas 5% boven de grens, en als hij al helpt door tot de grens",
+         bb(b=replace(helpt, soc=64.0)).rule == "boiler-net" and bb(b=replace(helpt, soc=64.0), helpt=True).rule == "boiler-helpen"
+         and bb(b=replace(helpt, soc=59.0), helpt=True).rule == "boiler-net", "")
+controle("een grens van de besluitronde gaat voor (de regelaar tikt vaker)",
+         bb(b=helpt, grens=69.5).rule == "boiler-net" and bb(b=helpt, grens=69.5, helpt=True).rule == "boiler-helpen", "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
