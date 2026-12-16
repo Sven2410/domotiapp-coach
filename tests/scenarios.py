@@ -1106,6 +1106,41 @@ boiler_twee_tijden = boiler_nacht.kopie(
     gebeurtenissen=[("12:00", "herstart", None)],
 )
 
+# --- Nu opwarmen en een keer per week helemaal heet (v0.276.0) -----------------------
+#
+# Werkbon boiler-nu-vol: om 15:00, op een duur uur, met het schema aan (klaar om 07:00), tikt de bewoner Nu opwarmen.
+# Te meten: wanneer het vat vol is, de kWh van het net, en dat de coach daarna voor 07:00 niet nog eens opwarmt. Met
+# een herstart midden in het opwarmen.
+boiler_nu_vol = boiler_nacht.kopie(
+    naam="boiler-nu-vol",
+    uitleg="dynamisch, geen zon: om 15:00 Nu opwarmen op een duur uur, herstart om 15:30; hij hoort meteen aan te gaan tot vol, en daarna voor 07:00 niet nog eens",
+    boiler=Boiler(inhoud_kwh=3.0, tappen={}),
+    boiler_geleerd={"heat_w": 2000.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.1,
+                    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T13:00:00", "vol_echt": "2026-09-07T13:00:00",
+                    "getrokken_op": "2026-09-07T13:00:00", "runs": 3},
+    begin="2026-09-07 14:00", duur_uren=18,
+    gebeurtenissen=[("15:00", "boiler_opwarmen", True), ("15:30", "herstart", None)],
+)
+# Werkbon boiler-legionella: het vat was een week niet helemaal heet, de coach denkt dat er genoeg in zit (weinig
+# verbruik geleerd), en er gaat zonder de beurt niets bij. Te meten: één beurt tot vol, op een goedkoop uur, de kWh en
+# de kosten, en een herstart midden in de beurt.
+boiler_legionella = boiler_nacht.kopie(
+    naam="boiler-legionella",
+    uitleg="dynamisch, geen zon: een week niet helemaal heet, genoeg warm water volgens de coach; een beurt tot vol op het goedkoopste uur binnen de dag, herstart erin",
+    boiler=Boiler(inhoud_kwh=4.5, tappen={}),
+    boiler_geleerd={"heat_w": 2000.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.01,
+                    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T17:00:00", "vol_echt": "2026-08-31T20:00:00",
+                    "heet_op": "2026-08-31T20:00:00", "getrokken_op": "2026-09-07T17:00:00", "runs": 3},
+    begin="2026-09-07 18:00", duur_uren=26,
+    gebeurtenissen=[("13:30", "herstart", None)],
+)
+# En dezelfde week met de beurt uit: dan gebeurt er niets.
+boiler_legionella_uit = boiler_legionella.kopie(
+    naam="boiler-legionella-uit",
+    uitleg="dezelfde week met de beurt tegen legionella uit: geen beurt, het vat blijft lauw",
+    boiler_instelling={"legionella": False}, gebeurtenissen=[],
+)
+
 # --- de boiler aan op zon vanaf een eigen drempel (v0.271.0) --------------------------
 #
 # Een bewoner van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten", met een
@@ -2635,6 +2670,7 @@ ALLE = [
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
+    boiler_nu_vol, boiler_legionella, boiler_legionella_uit,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
     boiler_zon_drempel_accu_zonder,

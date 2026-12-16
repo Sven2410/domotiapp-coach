@@ -347,5 +347,10 @@
   "Komt de zon voor die tijd terug boven je drempel, dan loopt hij gewoon door.": "If the sun comes back above your threshold before then, it simply keeps running.",
   "De boiler draait op je zondrempel. De rest komt van het net, niet uit de batterij.": "The water heater runs on your solar threshold. The rest comes from the grid, not from the battery.",
   "de boiler draait op je zondrempel": "the water heater runs on your solar threshold",
-  "{naam} wordt vandaag niet meer helemaal vol: hij staat op {pct}%. Morgen probeert de coach het opnieuw.": "{naam} will not get completely full today: it is at {pct}%. The coach will try again tomorrow."
+  "{naam} wordt vandaag niet meer helemaal vol: hij staat op {pct}%. Morgen probeert de coach het opnieuw.": "{naam} will not get completely full today: it is at {pct}%. The coach will try again tomorrow.",
+  "{naam}: het vat is vol. Hij volgt weer het schema.": "{naam}: the tank is full. It follows the schedule again.",
+  "{naam} kwam bij de wekelijkse beurt tegen legionella tot {temp} °C, niet tot {grens} °C. Zet de knop van de boiler op {grens} °C of hoger.": "{naam} reached {temp} °C in the weekly run against legionella, not {grens} °C. Set the knob of the water heater to {grens} °C or higher.",
+  "Daarna volgt hij weer het schema.": "After that it follows the schedule again.",
+  "Het vat was een week niet helemaal heet. Hij warmt nu op tot het vat vol is, tegen legionella.": "The tank has not been fully hot for a week. It now heats up until the tank is full, against legionella.",
+  "Je vroeg om nu op te warmen. Hij blijft aan tot het vat vol is.": "You asked to heat up now. It stays on until the tank is full."
 }

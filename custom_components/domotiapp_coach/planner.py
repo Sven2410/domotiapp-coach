@@ -5650,6 +5650,20 @@ BOILER_VERDACHT = 1.0
 # dezelfde dag.
 BOILER_STIL_MIN = timedelta(hours=24)
 
+# Eén keer per week helemaal heet, tegen legionella (v0.276.0, `legionella_voor`). Een bewoner van een klantwoning op
+# 15-12-2026: "Wel een functie (welke je zwaar moet aanbevelen!) om het boilervat 1x per week naar 60 graden te brengen
+# als legionella-run." Met het schema aan, de zondrempel en straks een grens voor het net staat een vat dagen lauw, en
+# daar groeit legionella. Na `LEGIONELLA_NA` zonder heet vat warmt de coach hem helemaal op, op het goedkoopste moment
+# binnen `LEGIONELLA_RUIMTE` daarna.
+LEGIONELLA_NA = timedelta(days=7)
+LEGIONELLA_RUIMTE = timedelta(days=1)
+# Vanaf welke temperatuur een vat met een temperatuursensor helemaal heet is, en onder welke hij het na een beurt
+# meldt. Zonder sensor is een vol vat heet: de thermostaat nam niets meer aan.
+LEGIONELLA_C = 60.0
+# Hoe lang een beurt tegen legionella minstens duurt in de som: anders kiest hij geen enkel blok als de som zegt dat het
+# vat al vol is, en dan meet hij nooit of het echt zo is. Een vol vat vraagt niets, dus dat kost niets.
+LEGIONELLA_MIN = timedelta(minutes=15)
+
 
 @dataclass
 class Boiler:
@@ -5704,6 +5718,16 @@ class Boiler:
     # Tot wanneer een naloop die al liep duurt; in de opslag, zodat een herstart hem afmaakt.
     zon_naloop_tot: datetime | None = None
 
+    # --- Nu opwarmen en de beurt tegen legionella (v0.276.0) ----------------
+    # De bewoner koos Nu opwarmen: stroom erop tot het vat vol is, over alles heen.
+    nu_vol: bool = False
+    # De beurt tegen legionella: vanaf wanneer hij mag en vóór wanneer het vat helemaal heet hoort te zijn, of None
+    # (uit, of nog niet aan de beurt; `legionella_voor`).
+    heet_vanaf: datetime | None = None
+    heet_voor: datetime | None = None
+    # Of er een beurt tegen legionella loopt: die gaat door tot het vat vol is.
+    heet_loopt: bool = False
+
 
 # De regels waarmee de coach een boiler op de zon aanzet (v0.271.0).
 BOILER_ZON_REGELS = ("zon", "zon-drempel", "zon-naloop")
@@ -5729,6 +5753,12 @@ def boiler_zon_instelling(device: dict) -> dict:
         "hysterese_w": getal("sun_hysteresis_w") or 0.0,
         "naloop": timedelta(minutes=naloop) if naloop else timedelta(0),
     }
+
+
+def boiler_legionella_aan(device: dict) -> bool:
+    """Of de beurt tegen legionella aan staat (v0.276.0): standaard aan, ook voor een boiler die er al stond."""
+    bron = device.get("boiler") if isinstance(device.get("boiler"), dict) else {}
+    return bron.get("legionella") is not False
 
 
 def boiler_zon(now: datetime, boiler: Boiler, surplus_w: float | None, piek: bool = False) -> Decision | None:
@@ -5801,6 +5831,53 @@ def boiler_zon(now: datetime, boiler: Boiler, surplus_w: float | None, piek: boo
         plan=t("Komt de zon voor die tijd terug boven je drempel, dan loopt hij gewoon door."),
         rule="zon-naloop",
     )
+
+
+def legionella_voor(now: datetime, aan: bool, heet_op: datetime | None) -> tuple[datetime, datetime] | None:
+    """Van wanneer tot wanneer de beurt tegen legionella loopt, of None (v0.276.0).
+
+    Aan de beurt na `LEGIONELLA_NA` sinds het vat voor het laatst helemaal heet was, en dan vóór het eind van
+    `LEGIONELLA_RUIMTE` daarna. Elke keer dat het vat tussendoor vol was telt ook, dus wie de boiler gewoon gebruikt,
+    merkt er niets van. Nooit heet gezien: nog niets, want dan zet de coach hem toch aan om te leren.
+    """
+    if not aan or heet_op is None:
+        return None
+    vanaf = echt_verder(heet_op, LEGIONELLA_NA)
+    if _echt(now) < _echt(vanaf):
+        return None
+    return vanaf, echt_verder(vanaf, LEGIONELLA_RUIMTE)
+
+
+def _boiler_legionella(
+    now: datetime, prices: list[dict], tariff: Tariff, forecast: Forecast, boiler: Boiler,
+    surplus_w: float | None,
+) -> Decision | None:
+    """De beurt tegen legionella (v0.276.0): aan op het goedkoopste moment binnen de ruimte, en dan tot vol.
+
+    Boven de zondrempel, de voorrang bij zon en de avondpiek, zoals Nu opwarmen: wat er nodig is voor de gezondheid
+    gaat voor. De avondpiek kiest hij alleen als de tijd anders te kort is, net als de klaar-tijd.
+    """
+    if boiler.heet_loopt:
+        return Decision(
+            True, 0,
+            t("Het vat was een week niet helemaal heet. Hij warmt nu op tot het vat vol is, tegen legionella."),
+            plan=t("Hij gaat uit zodra de boiler zelf afslaat."),
+            rule="legionella",
+        )
+    if boiler.heet_voor is None or not boiler.heat_w or not boiler.vol_kwh:
+        return None
+    nodig = boiler_nodig(now, boiler, boiler.heet_voor, vers_telt=False) or 0.0
+    nodig = max(nodig, boiler.heat_w / 1000.0 * LEGIONELLA_MIN.total_seconds() / 3600.0)
+    duur = timedelta(hours=nodig / (boiler.heat_w / 1000.0))
+    zin = t("Het vat was een week niet helemaal heet. Hij warmt nu op tot het vat vol is, tegen legionella.")
+    if echte_duur(now, boiler.heet_voor) <= duur + BOILER_SPELING:
+        return Decision(True, 0, zin, plan=t("Hij gaat uit zodra de boiler zelf afslaat."), rule="legionella")
+    alle = boiler_schijven(now, prices, tariff, forecast, boiler, surplus_w=surplus_w,
+                           vanaf=boiler.heet_vanaf, tot=boiler.heet_voor)
+    gekozen = goedkoopste(alle, nodig * BOILER_RUIM) if alle else []
+    if gekozen and gekozen[0][0].start <= now < gekozen[0][0].end:
+        return Decision(True, 0, zin, plan=t("Hij gaat uit zodra de boiler zelf afslaat."), rule="legionella")
+    return None
 
 
 def boiler_nodig(
@@ -5967,6 +6044,17 @@ def plan_boiler(
             rule="full",
         )
 
+    # Nu opwarmen (v0.276.0): de bewoner wil nu warm water. Stroom erop tot het vat vol is, over de prijs, de voorrang,
+    # de zondrempel en de avondpiek heen, zoals Snelladen bij de auto. De eigenaar op 15-12-2026: "Nu vol laden is
+    # gewoon direct gas erop."
+    if boiler.nu_vol:
+        return Decision(
+            True, 0,
+            t("Je vroeg om nu op te warmen. Hij blijft aan tot het vat vol is."),
+            plan=t("Daarna volgt hij weer het schema."),
+            rule="nu-opwarmen",
+        )
+
     nodig = boiler_nodig(now, boiler, einde)
 
     # Net gekeken en het vat was vol: dan hoeft er niets, ook niet als de coach
@@ -6016,6 +6104,11 @@ def plan_boiler(
             plan=t("Hij probeert het over een paar uur opnieuw."),
             rule="geen-stroom",
         )
+
+    # Een week niet helemaal heet: de beurt tegen legionella (v0.276.0), ook als er genoeg warm water in zit.
+    legionella = _boiler_legionella(now, prices, tariff, forecast, boiler, surplus_w)
+    if legionella is not None:
+        return legionella
 
     if nodig <= max(SCHIJF_MINIMUM, BOILER_KRUIMEL * boiler.vol_kwh):
         # Te weinig om voor aan te zetten: het vat is zo goed als vol en de

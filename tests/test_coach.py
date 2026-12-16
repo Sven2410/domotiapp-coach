@@ -21904,6 +21904,151 @@ gezegd306.clear()
 asyncio.run(c306._async_volle_beurt_wacht(dt.datetime(2026, 12, 16, 12, 0), DEV306, {},
                                           bat306(dt.datetime(2026, 12, 17)), False))
 controle("lukt het nog, dan niets", gezegd306 == [], f"{gezegd306}")
+print("=== 307. de boiler: Nu opwarmen tot vol, en een keer per week helemaal heet tegen legionella (v0.276.0) ===")
+# Werkbonnen boiler-nu-vol en boiler-legionella. Nu opwarmen zet de stroom erop tot het vat vol is, over het plan
+# heen, en gaat dan vanzelf uit; een herstart halverwege gaat door. De beurt tegen legionella komt na zeven dagen
+# zonder heet vat, en met een temperatuursensor pas klaar vanaf 60 °C.
+inst307 = instellingen(devices=[{**BOILER, "entities": {"switch": "switch.boiler", "temperature": "sensor.boiler_temp"}}])
+inst307["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": "07:00"}, "days": [],
+}]
+BEGIN307 = dt.datetime(2026, 12, 16, 15, 0)
+inst307["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.12, "verbruik_uren": 50.0,
+    "kwh_sinds_vol": 0.0, "kwh_sinds_echt": 0.0, "vol_sinds": (BEGIN307 - dt.timedelta(hours=1)).isoformat(),
+    "vol_echt": (BEGIN307 - dt.timedelta(hours=1)).isoformat(), "heet_op": (BEGIN307 - dt.timedelta(hours=1)).isoformat(),
+    "getrokken_op": (BEGIN307 - dt.timedelta(hours=1)).isoformat(), "runs": 5,
+}]
+hass307, store307, coach307 = bouw({**huis73, "switch.boiler": "off", "sensor.boiler_vermogen": "0",
+                                    "sensor.boiler_temp": "65"}, inst307)
+vat307 = {"leeg": 1.0}
+gezegd307 = []
+
+
+def thermostaat307(minuten):
+    aan = hass307.states.get("switch.boiler").state == "on"
+    if aan and vat307["leeg"] > 0:
+        vat307["leeg"] = max(0.0, vat307["leeg"] - 2.4 * minuten / 60.0)
+        return 2400
+    return 0
+
+
+async def ronde307(nu, watt):
+    hass307.services.verstuurd.clear()
+    hass307.states.zet("sensor.boiler_vermogen", str(watt))
+    await hass307.afmaken()
+    await coach307._round(nu)
+    await hass307.afmaken()
+    for domein, dienst, gegevens in hass307.services.verstuurd:
+        if gegevens.get("entity_id") == "switch.boiler":
+            hass307.states.zet("switch.boiler", "on" if dienst == "turn_on" else "off")
+    gezegd307.extend((d[2]["message"], d[0]) for d in hass307.services.verstuurd if d[0] == "notify")
+
+
+def stand307():
+    return (store307.instellingen.get("boiler_learned") or [{}])[0]
+
+
+def draai307(van, minuten, herstart_na=None):
+    global coach307
+    klok, watt = van, 0
+    while klok < van + dt.timedelta(minutes=minuten):
+        if herstart_na is not None and klok == van + dt.timedelta(minutes=herstart_na):
+            coach307 = coachmod.ChargerCoach(hass307)
+            coach307._sleep = lambda seconds: asyncio.sleep(0)
+            coach307._restore(store307.instellingen)
+        asyncio.run(ronde307(klok, watt))
+        klok += dt.timedelta(minutes=1)
+        watt = thermostaat307(1)
+    return klok
+
+
+# Eerst zonder knop: het vat is net vol, dus niets.
+draai307(BEGIN307, 3)
+controle("zonder knop: het vat was net vol, de stroom blijft eraf", hass307.states.get("switch.boiler").state == "off", "")
+# Om 15:03 Nu opwarmen; er is 1 kWh uit het vat (een bad), dat de coach niet weet.
+coach307.async_boost("dev-boiler", True)
+klok307 = draai307(BEGIN307 + dt.timedelta(minutes=3), 2)
+controle("Nu opwarmen: meteen aan, op een duur uur, met de regel nu-opwarmen",
+         hass307.states.get("switch.boiler").state == "on" and coach307.state["dev-boiler"]["rule"] == "nu-opwarmen"
+         and coach307.state["dev-boiler"]["boost"] is True, f"{coach307.state['dev-boiler'].get('rule')}")
+# Een herstart midden in het opwarmen: hij gaat door tot vol, niet terug naar het plan.
+asyncio.run(coach307._async_remember("dev-boiler"))
+klok307 = draai307(klok307, 10, herstart_na=2)
+controle("na een herstart midden in het opwarmen: nog steeds aan",
+         hass307.states.get("switch.boiler").state == "on" and "dev-boiler" in coach307._boost, "")
+klok307 = draai307(klok307, 30)
+controle("het vat is vol: de knop gaat vanzelf uit, en de stroom eraf",
+         "dev-boiler" not in coach307._boost and hass307.states.get("switch.boiler").state == "off"
+         and coach307.state["dev-boiler"]["boost"] is False, f"{coach307.state['dev-boiler'].get('rule')}")
+controle("een echte volle beurt: vol_echt en heet_op op dit moment",
+         stand307().get("vol_echt", "") > BEGIN307.isoformat() and stand307().get("heet_op", "") > BEGIN307.isoformat(),
+         f"{stand307()}")
+melding307 = [m for m, _ in gezegd307 if "het vat is vol" in m]
+controle("in de geschiedenis dat hij weer het schema volgt, niet op de telefoon",
+         not melding307, f"{gezegd307}")
+geschiedenis307 = [m["message"] for m in asyncio.run(hass307.data["domotiapp_coach"]["meldingen"].async_list())]
+controle("de regel staat in de geschiedenis", any("het vat is vol. Hij volgt weer het schema" in m for m in geschiedenis307),
+         f"{geschiedenis307[-5:]}")
+# Nog eens tikken zet hem uit.
+coach307.async_boost("dev-boiler", True)
+klok307 = draai307(klok307, 2)
+coach307.async_boost("dev-boiler", False)
+klok307 = draai307(klok307, 2)
+controle("nog eens tikken: uit, en weer het plan", hass307.states.get("switch.boiler").state == "off"
+         and coach307.state["dev-boiler"]["rule"] != "nu-opwarmen", f"{coach307.state['dev-boiler'].get('rule')}")
+# Met het schema uit: de knop vervalt.
+coach307.async_boost("dev-boiler", True)
+inst307b = store307.instellingen
+inst307b["strategy"]["schedules"][0]["enabled"] = False
+klok307 = draai307(klok307, 2)
+controle("met het schema uit vervalt Nu opwarmen", "dev-boiler" not in coach307._boost
+         and coach307.state["dev-boiler"]["rule"] == "schema-uit", "")
+inst307b["strategy"]["schedules"][0]["enabled"] = True
+
+# Legionella: acht dagen later, het vat zakte niet onder de kruimel (de som zegt genoeg), en het is een week niet heet.
+L307 = dt.datetime(2026, 12, 24, 3, 0)
+store307.instellingen["boiler_learned"][0].update({
+    "heet_op": (L307 - dt.timedelta(days=7, hours=2)).isoformat(),
+    "vol_sinds": (L307 - dt.timedelta(hours=2)).isoformat(), "verbruik_kwh_h": 0.01,
+})
+coach307._boiler.pop("dev-boiler", None)
+vat307["leeg"] = 0.5
+klok307 = draai307(L307 - dt.timedelta(hours=1, minutes=59), 2)
+controle("een week niet heet: aan tegen legionella, ook al zit er genoeg in",
+         hass307.states.get("switch.boiler").state == "on" and coach307.state["dev-boiler"]["rule"] == "legionella",
+         f"{coach307.state['dev-boiler'].get('rule')}: {coach307.state['dev-boiler'].get('reason')}")
+klok307 = draai307(klok307, 5, herstart_na=2)
+controle("na een herstart midden in de beurt: hij gaat door", hass307.states.get("switch.boiler").state == "on"
+         and coach307.state["dev-boiler"]["rule"] == "legionella", f"{coach307.state['dev-boiler'].get('rule')}")
+klok307 = draai307(klok307, 30)
+controle("vol op 65 °C: helemaal heet, en de stroom eraf", stand307().get("heet_op", "") > L307.isoformat()[:10]
+         and hass307.states.get("switch.boiler").state == "off", f"{stand307()}")
+controle("geen melding over de thermostaat", not [m for m, _ in gezegd307 if "°C" in m], f"{gezegd307}")
+# Een week later, met een thermostaat op 52 °C.
+L307 = L307 + dt.timedelta(days=7)
+store307.instellingen["boiler_learned"][0].update({
+    "heet_op": (L307 - dt.timedelta(days=7, hours=2)).isoformat(),
+    "vol_sinds": (L307 - dt.timedelta(hours=2)).isoformat(),
+})
+coach307._boiler.pop("dev-boiler", None)
+vat307["leeg"] = 0.5
+klok307 = draai307(L307 - dt.timedelta(hours=1, minutes=59), 2)
+# Met een thermostaat op 52 °C: vol, maar niet heet. Eén melding, en volgende week opnieuw (niet morgen).
+hass307.states.zet("sensor.boiler_temp", "52")
+controle("een week later weer aan tegen legionella", coach307.state["dev-boiler"]["rule"] == "legionella", "")
+klok307 = draai307(klok307, 30)
+controle("vol op 52 °C: geen heet_op, wel een poging", stand307().get("heet_op", "") < (L307 - dt.timedelta(days=1)).isoformat()
+         and stand307().get("heet_poging", "") > (L307 - dt.timedelta(hours=2)).isoformat(), f"{stand307()}")
+controle("één melding over de thermostaat", [m for m, _ in gezegd307 if "52 °C" in m and "60 °C" in m] != [],
+         f"{gezegd307}")
+# Een dag later, op hetzelfde uur: geen nieuwe beurt (de poging telt), maar het gewone plan.
+store307.instellingen["boiler_learned"][0]["vol_sinds"] = (klok307 + dt.timedelta(hours=22)).isoformat()
+coach307._boiler.pop("dev-boiler", None)
+klok307 = draai307(klok307 + dt.timedelta(days=1), 2)
+controle("en morgen geen nieuwe beurt", coach307.state["dev-boiler"]["rule"] != "legionella",
+         f"{coach307.state['dev-boiler'].get('rule')}")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

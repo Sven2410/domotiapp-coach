@@ -179,6 +179,8 @@ export const OVERZICHT = {
     "It exports to the grid at full power down to this level, whatever the price, and then follows the plan again.",
   "Aanpassen": "Adjust",
   "Nu vol laden": "Charge to full now",
+  "Nu opwarmen": "Heat up now",
+  "Warmt op tot vol": "Heating up to full",
   "Snel": "Fast",
   "Snelladen staat aan": "Fast charge is on",
   "Snelladen": "Fast charge",

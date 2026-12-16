@@ -200,6 +200,7 @@ export const OVERIG = {
   "Element": "Heating element",
   "Vol vat": "Full tank",
   "Eruit per uur": "Used per hour",
+  "Laatst helemaal heet": "Last fully hot",
   "Doet nu": "Currently",
   "laadt": "charging",
   "ontlaadt": "discharging",

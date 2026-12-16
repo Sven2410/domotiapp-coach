@@ -199,3 +199,48 @@ die twee scenario's meten daarom of de drempel het niet erger maakt, niet de alg
 (`over` telt hem als verbruik). Een boiler die liep kreeg zo bijna geen zon. Nu met het overschot zonder de boiler;
 `boiler-zon` komt daarmee op 3,25 van 3,27 kWh uit zon, waar het eerder 0,39 leek.
 
+
+## Nu opwarmen, en een keer per week helemaal heet tegen legionella (v0.276.0)
+
+**Nu opwarmen.** De eigenaar op 14-12-2026: "Nog een boilerfunctie trouwens: Nu vol laden. Vergelijkbaar als met de
+auto. Een handmatige override." En op 15-12: "Nu vol laden is gewoon direct gas erop." Op de boilerkaart staat sinds
+deze uitgave de knop **Nu opwarmen** op de plek van Snelladen, met dezelfde opdracht (`coach/boost`, `async_boost`).
+Aan: de stroom erop tot het vat vol is, over de prijs, de voorrang bij zon, de zondrempel en de avondpiek heen (regel
+`nu-opwarmen`, bovenaan `plan_boiler` na een gemeten vol vat). Is het vat vol (`_async_boiler_vol`), dan gaat de knop
+vanzelf uit, met in de geschiedenis "Boiler: het vat is vol. Hij volgt weer het schema." Nog een keer tikken zet hem
+uit. Met het schema uit is de knop er niet: dan staat de stroom er toch op, en een knop die nog aan stond vervalt. De
+zekering blijft wel gelden (`no-room`). Een beurt die zo eindigt is een echte volle beurt (`vol_echt`). Over een
+herstart gaat hij mee zoals Snelladen (`_remember`, `boost` in `sessions`). Voor DomotiApp Lovelace is er de
+schakelaar `nu_opwarmen` bij de boiler (switch.py, `BoilerOpwarmen`; toevoegen, het contract blijft 1).
+
+**Een keer per week helemaal heet.** Een bewoner van een klantwoning op 15-12-2026: "Wel een functie (welke je zwaar
+moet aanbevelen!) om het boilervat 1x per week naar 60 graden te brengen als legionella-run." Met het schema aan haalt
+de coach de stroom eraf tot het goedkoopste moment, de zondrempel warmt op stukjes zon, en zo staat een vat dagen lauw.
+Per boiler staat nu onder het schema **Eén keer per week helemaal heet** (`boiler.legionella`), standaard aan, ook voor
+een boiler die er al stond. Uit zetten mag, met de waarschuwing dat legionella kan groeien als het vat lang lauw blijft.
+
+- **Wanneer** (`legionella_voor`): zeven dagen (`LEGIONELLA_NA`) nadat het vat voor het laatst helemaal heet was, op
+  het goedkoopste moment binnen de dag daarna (`LEGIONELLA_RUIMTE`), met dezelfde som als de rest (`boiler_schijven`,
+  `goedkoopste`). De avondpiek kiest hij niet zolang er tijd is; vlak voor het eind van de dag gaat hij aan, op elk uur.
+  Is de beurt begonnen, dan loopt hij tot het vat vol is (regel `legionella`), ook als de som zegt dat er genoeg in zit.
+- **Helemaal heet** is een vol vat: er stond stroom op en de thermostaat nam niets meer aan (`heet_op` in
+  `boiler_learned`, elke volle meting, dus wie de boiler gewoon gebruikt merkt er niets van). Een boiler van voor deze
+  uitgave telt vanaf zijn laatste volle vat (`vol_sinds`).
+- **60 graden.** De coach zet de temperatuur niet; onder de instelling staat dat de knop van de boiler op 60 °C of hoger
+  hoort. Met een temperatuursensor bij de boiler (een nieuw veld, optioneel) telt een vol vat pas als heet vanaf 60 °C
+  (`LEGIONELLA_C`). Haalt de wekelijkse beurt dat niet, dan één melding met de temperatuur, en de volgende beurt pas
+  over een week (`heet_poging`), niet elke dag.
+- **Op de kaart**: "Laatst helemaal heet", vandaag, een weekdag of een datum (`heetTekst` in data-source.js).
+- Gaat de grens voor het net er straks bij (werkbon boiler-gasgrens), dan gaan Nu opwarmen en deze beurt eroverheen.
+
+In het virtuele huis (dynamisch, geen zon, element 2 kW):
+
+| scenario | wat | boiler |
+|---|---|---|
+| `boiler-nu-vol` | om 15:00 Nu opwarmen, herstart om 15:30 | aan 15:00 tot 16:41 (vol), daarna alleen 's nachts wat er uit ging; 4,0 kWh, € 0,90 |
+| `boiler-legionella` | een week niet heet, genoeg volgens de coach, herstart om 13:30 | één beurt van 13:00 tot 14:20, tot vol; 3,1 kWh, € 0,56 |
+| `boiler-legionella-uit` | dezelfde week, de beurt uit | geen beurt; 0,8 kWh, € 0,21, het vat blijft lauw |
+
+Proeven: 85 in test_planner.py, 307 in test_coach.py (de knop, vol, vanzelf uit, nog eens tikken, het schema uit, een
+herstart midden in het opwarmen en midden in de beurt, en een thermostaat op 52 °C), de drie scenario's in
+test_virtueel.py, en de proef "boiler: de knop Nu opwarmen" in test_rapport.mjs. Niet in het echt beproefd.

@@ -2208,7 +2208,12 @@ class DacViewOverview extends DacElement {
     // Een Growatt kent geen handmatig vol laden of leegladen (v0.156.0). De eigenaar op
     // 24-10-2026: "ik wil niet kunnen handmatig laden en ontladen bij growatt".
     const handmatig = batterij && besluit.level !== "advise" && besluit.applied && !isSchema(device);
-    boost.hidden = !(kan || handmatig);
+    // Een boiler heeft sinds v0.276.0 Nu opwarmen: de stroom erop tot het vat vol is. De eigenaar op 14-12-2026:
+    // "Nog een boilerfunctie trouwens: Nu vol laden. Vergelijkbaar als met de auto." Met het schema uit staat de
+    // stroom er toch op, en zonder sturen kan de coach niets aanzetten.
+    const boiler = besluit.kind === "boiler";
+    const opwarmen = boiler && besluit.rule !== "schema-uit" && besluit.level !== "advise" && besluit.applied;
+    boost.hidden = !(kan || handmatig || opwarmen);
     boost.setAttribute("aria-pressed", String(Boolean(besluit.boost)));
     // Zonder planning is de paal in een modus: Snel, Continu of Zon (v0.87.0).
     // Met een planning blijft alleen Snelladen, want dan rekent hij naar de
@@ -2218,7 +2223,9 @@ class DacViewOverview extends DacElement {
       knop.hidden = !modi;
       knop.setAttribute("aria-pressed", String(modi && besluit.mode === knop.dataset.modusNaam));
     }
-    this.$(`[data-boost-text="${slot}"]`).textContent = batterij
+    this.$(`[data-boost-text="${slot}"]`).textContent = boiler
+      ? (besluit.boost ? t("Warmt op tot vol") : t("Nu opwarmen"))
+      : batterij
       ? (besluit.boost
         ? (Number.isFinite(besluit.boost_to) && besluit.boost_to < besluit.ceiling
           ? t("Laadt tot {pct}%", { pct: Math.round(besluit.boost_to) })
@@ -2233,7 +2240,7 @@ class DacViewOverview extends DacElement {
     // paal houdt de bliksem. De eigenaar op 23-09-2026: het pauzeteken bij
     // "Nu leegladen" klopte niet, en dan hoort vol laden ook geen bliksem te zijn.
     const boostIcoon = this.$(`[data-boost-icon="${slot}"]`);
-    const wilIcoon = batterij ? "accuVol" : "bolt";
+    const wilIcoon = batterij ? "accuVol" : boiler ? "vlam" : "bolt";
     if (boostIcoon && boostIcoon.dataset.icon !== wilIcoon) {
       boostIcoon.dataset.icon = wilIcoon;
       boostIcoon.innerHTML = icons[wilIcoon];

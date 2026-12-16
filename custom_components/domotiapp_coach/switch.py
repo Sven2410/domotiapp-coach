@@ -34,6 +34,12 @@ async def async_setup_entry(
         lambda device: device.get("type") == "thuisbatterij",
         lambda device, stand, settings: [VakantieSwitch(device, stand)],
     )
+    # De boiler (v0.276.0): Nu opwarmen, tot het vat vol is.
+    await async_per_apparaat(
+        hass, entry, async_add_entities,
+        lambda device: device.get("type") == "boiler",
+        lambda device, stand, settings: [BoilerOpwarmen(device, stand)],
+    )
     # De airco (v0.119.0): de pauze. Waarop hij aan mag is sinds v0.119.1 een
     # select met drie keuzes (`AanOpSelect` in select.py).
     await async_per_apparaat(
@@ -136,3 +142,37 @@ class AircoSchakelaar(CoachEntiteit, SwitchEntity):
 
     async def async_turn_off(self, **_kwargs: Any) -> None:
         await async_airco_veld(self.hass, self._device_id, self._veld, False)
+
+
+class BoilerOpwarmen(CoachEntiteit, SwitchEntity):
+    """Nu opwarmen (v0.276.0): de stroom erop tot het vat vol is, over de prijs en het plan heen, zoals Snelladen.
+
+    Gaat vanzelf uit als het vat vol is. Met het schema uit stuurt de coach niet en staat de stroom er toch op: dan
+    niet beschikbaar.
+    """
+
+    _attr_icon = "mdi:water-boiler"
+
+    def __init__(self, device: dict[str, Any], stand: dict[str, Any] | None) -> None:
+        super().__init__(device, stand, "nu_opwarmen")
+
+    def _kern(self) -> Any:
+        return (self.is_on, self.available)
+
+    @property
+    def available(self) -> bool:
+        return (self._stand or {}).get("rule") != "schema-uit"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._stand.get("boost"))
+
+    async def async_turn_on(self, **_kwargs: Any) -> None:
+        from .coach import async_get_coach
+
+        async_get_coach(self.hass).async_boost(self._device_id, True)
+
+    async def async_turn_off(self, **_kwargs: Any) -> None:
+        from .coach import async_get_coach
+
+        async_get_coach(self.hass).async_boost(self._device_id, False)
