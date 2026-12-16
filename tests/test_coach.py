@@ -21850,6 +21850,61 @@ c305d._async_voorspeller = geen305
 asyncio.run(c305d._async_zonkromme(inst305, T305 + dt.timedelta(hours=2)))
 controle("zonder voorspeller de schatting, ook met een bewaarde kromme", c305d._zon_kwh == SCHATTING305, f"{c305d._zon_kwh}")
 
+print("=== 306. de volle beurt die vandaag niet lukt: op een eerdere dag van de ruimte geen pushmelding (v0.275.0) ===")
+# Werkbon volle-beurt-melding: bij een klant kwam op 15-12 om 22:54 "Volgende week probeert de coach het opnieuw" op de
+# telefoon, terwijl `vol_voor` de dag erna gewoon weer "vóór vannacht 24:00" gaf (de paal nam de aansluiting). Nu: op
+# een eerdere dag een regel in de geschiedenis met morgen, op de laatste dag van de ruimte de melding.
+from domotiapp_coach.batterij import Batterij as Batterij306, NUL as NUL306  # noqa: E402
+
+inst306 = instellingen()
+hass306, _, c306 = bouw(huis(), inst306)
+asyncio.run(c306._async_geheugen_laden())
+gezegd306 = []
+
+
+async def tell306(message, kritiek=False, telefoon=True, soort=None, **kw):
+    gezegd306.append((message, telefoon))
+
+
+c306._async_tell = tell306
+# Zondag gekozen (6), de batterij op 82%, 22:54: de tijd is te kort.
+DEV306 = {"id": "dev-anker", "name": "De Anker", "battery": {"weekly_full": True, "weekly_full_day": 6}}
+
+
+def bat306(vol_voor):
+    return Batterij306(soc=82.0, capacity_kwh=14.0, max_charge_w=2500.0, max_discharge_w=2500.0, soc_min=10.0,
+                       soc_max=100.0, rte=0.85, zelf_nul=True, net_laden=False, vol_voor=vol_voor, vorige_stand=NUL306)
+
+
+sessie306 = {}
+# Maandag 14-12 (de dag erna, sinds 1): nog twee dagen in de ruimte.
+asyncio.run(c306._async_volle_beurt_wacht(dt.datetime(2026, 12, 14, 23, 54), DEV306, sessie306,
+                                          bat306(dt.datetime(2026, 12, 15)), False))
+controle("een eerdere dag: geen telefoon, wel een regel met morgen",
+         len(gezegd306) == 1 and gezegd306[0][1] is False and "Morgen probeert" in gezegd306[0][0]
+         and "82%" in gezegd306[0][0], f"{gezegd306}")
+# Dezelfde dag nog eens: niets meer.
+asyncio.run(c306._async_volle_beurt_wacht(dt.datetime(2026, 12, 14, 23, 56), DEV306, sessie306,
+                                          bat306(dt.datetime(2026, 12, 15)), False))
+controle("één keer per dag", len(gezegd306) == 1, f"{gezegd306}")
+# Woensdag is een andere dag dan maandag: `vol_mislukt` houdt alleen dezelfde dag tegen (en gaat mee over een herstart).
+# Woensdag 16-12 (sinds 3): de laatste dag van de ruimte. Dan wel op de telefoon, met volgende week.
+gezegd306.clear()
+asyncio.run(c306._async_volle_beurt_wacht(dt.datetime(2026, 12, 16, 23, 54), DEV306, sessie306,
+                                          bat306(dt.datetime(2026, 12, 17)), False))
+controle("de laatste dag: de melding op de telefoon, met volgende week",
+         len(gezegd306) == 1 and gezegd306[0][1] is True and "Volgende week" in gezegd306[0][0], f"{gezegd306}")
+# De gekozen dag zelf (zondag 13-12) is ook een eerdere dag.
+gezegd306.clear()
+asyncio.run(c306._async_volle_beurt_wacht(dt.datetime(2026, 12, 13, 23, 54), DEV306, {},
+                                          bat306(dt.datetime(2026, 12, 14)), False))
+controle("de gekozen dag zelf: ook morgen", len(gezegd306) == 1 and gezegd306[0][1] is False, f"{gezegd306}")
+# Lukt het nog wel, dan niets.
+gezegd306.clear()
+asyncio.run(c306._async_volle_beurt_wacht(dt.datetime(2026, 12, 16, 12, 0), DEV306, {},
+                                          bat306(dt.datetime(2026, 12, 17)), False))
+controle("lukt het nog, dan niets", gezegd306 == [], f"{gezegd306}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
