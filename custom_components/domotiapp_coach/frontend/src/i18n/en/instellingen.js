@@ -335,6 +335,9 @@ export const INSTELLINGEN = {
   "Op deze tijd start hij hoe dan ook, ook als het dan een duur moment is.":
     "At this time it starts no matter what, even if it is an expensive moment.",
   "Uiterlijk klaar om": "Ready at the latest by",
+  "Mag uitlopen tot": "May run over until",
+  "Uitloop": "Overrun",
+  "Leeg: de klaar-tijd is hard. Ingevuld: hij mag later klaar zijn, tot deze tijd, als dat goedkoper is, bijvoorbeeld uit de accu.": "Empty: the ready time is firm. Filled in: it may finish later, up to this time, if that is cheaper, for example from the battery.",
   "Klaar om": "Ready by",
   "Hier rekent de coach van terug wanneer hij moet beginnen. Bij een programma gebruikt hij de duur die eronder staat.":
     "The coach counts back from this to know when to start. For a programme it uses the duration shown below.",

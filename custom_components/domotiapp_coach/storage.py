@@ -104,6 +104,9 @@ def schema_bijwerken(
         entry["window"] = dict(window)
         if "also_done_by" not in window and oud.get("also_done_by"):
             entry["window"]["also_done_by"] = list(oud["also_done_by"])
+        # Net zo de uitloop van een programma (v0.281.0): een kaart die hem niet kent, laat hem staan.
+        if "may_overrun" not in window and oud.get("may_overrun"):
+            entry["window"]["may_overrun"] = oud["may_overrun"]
     if days is not None:
         oude = {d.get("day"): d for d in (entry.get("days") or []) if isinstance(d, dict)}
         entry["days"] = []
@@ -112,6 +115,8 @@ def schema_bijwerken(
             oud = oude.get(nieuw.get("day")) or {}
             if "also_done_by" not in nieuw and oud.get("also_done_by"):
                 nieuw["also_done_by"] = list(oud["also_done_by"])
+            if "may_overrun" not in nieuw and oud.get("may_overrun"):
+                nieuw["may_overrun"] = oud["may_overrun"]
             entry["days"].append(nieuw)
 
     uit["schedules"] = schedules
@@ -125,7 +130,10 @@ def schema_bijwerken(
 # installateur, via `settings/set`.
 VOORKEUREN: dict[str, frozenset[str]] = {
     "laadpaal": frozenset({"charge_mode", "continuous_amps", "solar_start_percent", "reminder"}),
-    "vaatwasser": frozenset({"release_required"}),
+    "vaatwasser": frozenset({"release_required", "battery_source"}),
+    # Of een programma uit de thuisbatterij mag komen (v0.281.0).
+    "wasmachine": frozenset({"battery_source"}),
+    "droger": frozenset({"battery_source"}),
 }
 VOORKEUREN_AUTO = frozenset({"target_percent", "wake_mode"})
 # Een airco (v0.119.0): de temperatuur, waarop hij aan mag (v0.119.1), en de

@@ -733,3 +733,48 @@ hele nacht weg: om 05:00 één melding "sinds 00:30", over een herstart ervoor e
 `vaatwasser-offline-nacht` en `vaatwasser-offline-nacht-herstart` (van 00:30 tot 07:30 weg: om 05:00 de melding, geen
 kritiek, geen druk), met bij alle `vaatwasser-offline-*` en `vaatwasser-onbekend-midden` geen kritieke melding en niets
 van de sensorwacht op de telefoon. Niet in het echt beproefd.
+
+## De accu als derde bron, en mag uitlopen tot (v0.281.0)
+
+In een klantwoning startte de vaatwasser op 07-11-2026 om 02:59 in het goedkoopste uur van het net (€ 0,410), terwijl
+de paal laadde en de accu daarom stilstond (`paal-laadt`). Om 08:47 zat er nog 2,6 kWh in de accu toen de zon hem weer
+begon te laden. De eigenaar: "In principe zijn de planningen voor alle apparaten niet anders, behalve of de stroom wel
+of niet uit de accu moet komen. Bij de vaatwasser idealiter wel."
+
+**De accu als derde bron in de som** (`programma_kosten`): per stuk van een programma eerst eigen zon (tegen de
+terugleverprijs), dan de accu als die goedkoper is dan het net, dan het net. Wat de accu per blok kan geven komt uit
+het plan van de batterij (`_accu_uren` in coach.py, `AccuUur` in planner.py):
+
+- alleen in blokken waarin ze het huis dekt (`NUL`, `ONTLADEN`), want dan dekt een batterij die nul op de meter doet
+  het programma vanzelf;
+- niet in een blok waarin een paal volgens zijn plan laadt (`plan_ahead`), of nu laadt: een batterij als de Anker kan
+  de auto niet van het huis scheiden en staat dan stil. In het virtuele huis zei het plan van de batterij om 03:00
+  "nul", terwijl de paal tot 04:48 laadde;
+- zoveel als er aan het eind van dat blok boven haar grens zit (`hulp_grens`: de ondergrens, en met de nachtstrategie
+  wat de nacht nodig heeft, net als de auto en de boiler), na het verlies bij ontladen;
+- tegen wat een kWh in de batterij later had vervangen (`Besluit.waarde`). Raakt de accu die dag toch vol van de zon,
+  dan is dat bijna niets; raakt hij niet vol (november), dan de dure avond, en dan wint het net. Eis 1: alle manieren
+  tegen elkaar, geen vaste regel.
+
+**Mag uit de accu** (`battery_source` bij het apparaat, standaard aan, bij vaatwasser, wasmachine en droger): het
+vinkje staat in Instellen zodra er een thuisbatterij in huis is. Uit: hij plant alsof er geen accu is.
+
+**Mag uitlopen tot** (`may_overrun` bij het schema, `DayWindow.overrun`, alleen bij een programma): leeg is de
+klaar-tijd hard, zoals altijd. Ingevuld mag hij later klaar zijn, tot die tijd, en binnen de uitloop kiest de som vrij.
+De reden zegt het: "Hij is om 08:45 klaar in plaats van 07:00: zo scheelt het € 0,128", en het plan "Klaar rond
+08:45, binnen je uitloop tot 10:00". Bij een laadpaal en een boiler niet: daar blijft de klaar-tijd heilig (eis 2).
+Een kaart die de uitloop niet kent laat hem staan (`schema_bijwerken`), zoals `also_done_by`.
+
+In het virtuele huis (prijzen als in die nacht, het goedkoopste uur 03:00, een heldere dag erna, accu op 70%):
+
+| scenario | vaatwasser | |
+|---|---|---|
+| `vaatwasser-accu-zomer` (om 22:00 vrij, geen auto) | 22:01 tot 01:46 | uit de accu (€ 0,17 per kWh tegen € 0,45) |
+| `vaatwasser-accu-zomer-uit` (Mag uit de accu uit) | 02:45 tot 06:30 | van het net |
+| `vaatwasser-accu-uitloop` (om 02:30 vrij, de paal laadt tot 04:48, uitloop tot 10:00, herstart om 06:30) | 04:49 tot 08:34 | na de paal uit de accu |
+| `vaatwasser-accu-hard` (dezelfde nacht zonder uitloop) | 02:45 tot 06:30 | van het net |
+
+Proeven: 87 in test_planner.py (de som, te weinig vrij, een dure accu, met en zonder uitloop, de reden, het schema),
+311 in test_coach.py (`_accu_uren`: niet in standby, niet als de paal laadt, de hoeveelheid, het vinkje uit; de uitloop
+alleen bij een programma; een kaart zonder uitloop), test_rapport.mjs (het vinkje en het veld), en de scenario's.
+Nog niet: de boiler (stap 2) en de accu als kleur in de vooruitblik (stap 3). Niet in het echt beproefd.

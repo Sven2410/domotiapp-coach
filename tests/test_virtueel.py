@@ -155,7 +155,9 @@ for naam, vl in V.items():
     # zijn dezelfde als het huis mat, en het geld is nooit verzonnen: zonder
     # prijs staat er geen besparing.
     if vl.geladen_kwh > 1:
-        kwh_beurten = sum(b["kwh"] for b in vl.beurten)
+        # Alleen de laadbeurten: een vaatwasser die dezelfde nacht draait, staat er ook in (v0.281.0,
+        # `vaatwasser-accu-uitloop`: 17,5 kWh in de auto en 0,9 in de vaatwasser).
+        kwh_beurten = sum(b["kwh"] for b in vl.beurten if b.get("kind", "laden") == "laden")
         controle(f"{naam}: de beurten in de opslag tellen op tot wat er geladen is",
                  vl.beurten and abs(kwh_beurten - vl.geladen_kwh) <= max(0.5, 0.03 * vl.geladen_kwh),
                  f"{kwh_beurten:.1f} in {len(vl.beurten)} beurt(en) tegen {vl.geladen_kwh:.1f} geladen")
@@ -2019,6 +2021,23 @@ if (vh := v("boiler-hand-aan")):
     controle("boiler hand aan: op 07:00 warm water", (vh.boiler_bij_klaar or 0) > 5.0, f"{vh.boiler_bij_klaar}")
     controle("boiler hand aan: geen melding op de telefoon", not [m for _, m in vh.meldingen if "zelf" in m],
              f"{[m for _, m in vh.meldingen]}")
+if (az := v("vaatwasser-accu-zomer")) and (au := v("vaatwasser-accu-zomer-uit")):
+    # Werkbon accu-als-bron (v0.281.0): op een dag dat de accu toch vol raakt, draait de vaatwasser uit de accu.
+    print(f"  vaatwasser accu: zomer {az.vw_gestart:%H:%M}-{az.vw_klaar:%H:%M}, uit {au.vw_gestart:%H:%M}-{au.vw_klaar:%H:%M}")
+    controle("vaatwasser accu zomer: meteen uit de accu, niet wachten op het goedkoopste uur van het net",
+             az.vw_gestart is not None and az.vw_gestart.hour == 22 and az.vw_klaar is not None, f"{az.vw_gestart}")
+    controle("vaatwasser accu zomer: met Mag uit de accu uit het goedkoopste uur van het net, vóór 07:00",
+             au.vw_gestart is not None and au.vw_gestart > az.vw_gestart and au.vw_klaar is not None
+             and au.vw_klaar <= dt.datetime(2026, 9, 8, 7, 0), f"{au.vw_gestart} {au.vw_klaar}")
+if (ul := v("vaatwasser-accu-uitloop")) and (hd := v("vaatwasser-accu-hard")):
+    print(f"  vaatwasser uitloop: {ul.vw_gestart:%H:%M}-{ul.vw_klaar:%H:%M}, hard {hd.vw_gestart:%H:%M}-{hd.vw_klaar:%H:%M}")
+    controle("vaatwasser uitloop: na de paal uit de accu, na 07:00 klaar maar vóór 10:00, door een herstart heen",
+             ul.vw_gestart is not None and ul.vw_gestart >= dt.datetime(2026, 9, 8, 4, 30) and ul.vw_klaar is not None
+             and dt.datetime(2026, 9, 8, 7, 0) < ul.vw_klaar <= dt.datetime(2026, 9, 8, 10, 0), f"{ul.vw_gestart} {ul.vw_klaar}")
+    controle("vaatwasser hard: zonder uitloop vóór 07:00 klaar", hd.vw_klaar is not None
+             and hd.vw_klaar <= dt.datetime(2026, 9, 8, 7, 0), f"{hd.vw_klaar}")
+    controle("vaatwasser uitloop: de auto haalt zijn klaar-tijd net zo goed (eis 2)",
+             ul.geladen_kwh >= hd.geladen_kwh - 0.5, f"{ul.geladen_kwh} {hd.geladen_kwh}")
 if vg := v("boiler-vol-gemist"):
     # Werkbon boiler-vol-gemist (v0.280.0): elke ochtend minstens een half vat, en het volle vat gezien.
     om_g = {k: round(w, 2) for k, w in sorted(vg.boiler_om.items())}
@@ -2423,8 +2442,10 @@ for naam, vl in V.items():
         # boven de optimizer, met v0.254.0 € 0,84; stilstaan overal in de som toestaan gaf € 0,07, maar in
         # batterij-kwartier-zelf 18 wissels van de modus in plaats van 8 en over twee dagen niet goedkoper. De eigenaar
         # koos op 01-12-2026 om dat niet te doen; zie docs/batterij.md.
+        # En een auto die de hele nacht laadt (v0.281.0, `vaatwasser-accu-uitloop`): de batterij staat dan stil
+        # (`paal-laadt`), en dat kent de optimizer niet. Op v0.280.0 net zo (€ 6,40 tegen € 5,37).
         if (bat.wekelijks_vol_dag is None and not bat.vast_ontladen_w and not eigen and naam != "growatt-opstart-nooit"
-                and not naam.startswith("batterij-zaagtand-zelf")):
+                and not naam.startswith("batterij-zaagtand-zelf") and naam not in ("vaatwasser-accu-uitloop", "vaatwasser-accu-hard")):
             controle(f"{naam}: niet verder dan € 0,75 boven de optimizer",
                      vl.bat_kosten_met <= vl.bat_optimizer + 0.75,
                      f"coach {vl.bat_kosten_met:.2f}, optimizer {vl.bat_optimizer:.2f}")

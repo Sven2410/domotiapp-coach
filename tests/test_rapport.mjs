@@ -1488,6 +1488,23 @@ proef("moet eerst vrijgegeven worden: aan toont de vrijgavevelden, uit is klep d
   assert.equal(voorkeurHtml(dom), "", "en niet bij een domme vaatwasser");
   assert.equal(heeftVoorkeuren(dom), false);
 
+  // De accu als derde bron (v0.281.0): het vinkje Mag uit de accu alleen met een thuisbatterij in huis, ook bij een
+  // domme vaatwasser, standaard aan; en Mag uitlopen tot bij een programma, niet bij een laadpaal of boiler.
+  assert.ok(!voorkeurHtml(hc).includes("battery_source"), "zonder accu in huis geen vinkje");
+  assert.equal(heeftVoorkeuren(dom, { metAccu: true }), true, "met een accu wel, ook bij een domme vaatwasser");
+  const accuVeld = nepVelden(voorkeurHtml(dom, { metAccu: true }));
+  assert.ok(accuVeld.veld("data-vk", "battery_source"), "het vinkje Mag uit de accu");
+  vulVoorkeuren(accuVeld, dom);
+  assert.equal(accuVeld.veld("data-vk", "battery_source").checked, true, "standaard aan");
+  accuVeld.veld("data-vk", "battery_source").checked = false;
+  assert.deepEqual(voorkeurWijziging(accuVeld.veld("data-vk", "battery_source")), { battery_source: false });
+  const metBeide = voorkeurHtml(hc, { metAccu: true });
+  assert.ok(metBeide.includes("release_required") && metBeide.includes("battery_source"), "Home Connect: allebei");
+  assert.ok(timesFor({ type: "vaatwasser" }).some((tijd) => tijd.key === "may_overrun"), "uitloop bij een vaatwasser");
+  assert.ok(timesFor({ type: "wasmachine" }).some((tijd) => tijd.key === "may_overrun"), "en een wasmachine");
+  assert.ok(!timesFor({ type: "laadpaal" }).some((tijd) => tijd.key === "may_overrun"), "niet bij een laadpaal");
+  assert.ok(!timesFor({ type: "airco" }).some((tijd) => tijd.key === "may_overrun"), "en niet bij een airco");
+
   // Welke druk telt: de soorten van de knop zelf, en leeg is elke druk.
   el.hass_ = { states: { "event.knop": { state: "unknown", attributes: { event_types: ["single", "double", "long"] } } } };
   const knop = { ...hc, entities: { ...hc.entities, release_button: "event.knop" }, release_press: "double" };

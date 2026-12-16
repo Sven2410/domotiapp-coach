@@ -686,6 +686,9 @@ export const APPARATEN = {
   "Tot 100%, voor het balanceren van de cellen. De coach kiest op die dag het goedkoopste moment, ook van het net als laden uit het net uit staat, en slaat de beurt over als de batterij die week al vol was.":
     "To 100%, for balancing the cells. The coach picks the cheapest moment on that day, from the grid too if grid charging is off, and skips it if the battery was already full that week.",
   "Op": "On",
+  "De accu": "The battery",
+  "Mag uit de accu.": "May run from the battery.",
+  "Aan: de coach rekent de thuisbatterij mee als derde bron, naast je zon en het net. Is een kWh uit de accu goedkoper dan van het net, bijvoorbeeld als de accu toch vol raakt van de zon, dan kiest hij een moment waarop de accu hem draait. Uit: hij plant alsof er geen accu is.": "On: the coach counts the home battery as a third source, next to your solar and the grid. If a kWh from the battery is cheaper than from the grid, for example when the battery fills up from the sun anyway, it picks a moment when the battery runs it. Off: it plans as if there is no battery.",
   "Moet eerst vrijgegeven worden.": "Must be released first.",
   "Aan: de coach wacht tot je hem vrijgeeft met \"Ingeruimd en dicht\" op de kaart. Uit: klep dicht is genoeg, en de coach start hem zelf op het goedkoopste moment. Na een beurt wacht hij dan tot de klep open en weer dicht is geweest, zodat hij niet opnieuw start met de schone vaat erin.":
     "On: the coach waits until you release it with \"Loaded and closed\" on the card. Off: a closed door is enough, and the coach starts it itself at the cheapest moment. After a run it then waits until the door has been opened and closed again, so it does not start again with the clean dishes inside.",

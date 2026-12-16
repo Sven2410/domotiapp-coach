@@ -1153,6 +1153,46 @@ boiler_legionella_uit = boiler_legionella.kopie(
     boiler_instelling={"legionella": False}, gebeurtenissen=[],
 )
 
+# --- de accu als derde bron voor de vaatwasser (v0.281.0) ---------------------------------
+#
+# Werkbon accu-als-bron. In een klantwoning startte de vaatwasser op 07-11-2026 om 02:59 van het net, terwijl de paal
+# laadde en de accu stilstond; om 08:47 zat er nog 2,6 kWh in toen de zon hem weer begon te laden. Op een dag waarop
+# de accu toch vol raakt van de zon, is een kWh daaruit bijna niets waard.
+# Prijzen als in die nacht: het goedkoopste uur 03:00, 's avonds duur.
+ACCU_PRIJZEN = {
+    "2026-09-07": [0.43] * 16 + [0.52] * 4 + [0.48, 0.47, 0.45, 0.44],
+    "2026-09-08": [0.43, 0.425, 0.416, 0.410, 0.42, 0.42, 0.416, 0.432, 0.435, 0.40, 0.36, 0.33, 0.32, 0.32, 0.34,
+                   0.38, 0.52, 0.52, 0.52, 0.52, 0.48, 0.47, 0.45, 0.44],
+}
+vaatwasser_accu_zomer = dyn_zonnig.kopie(
+    naam="vaatwasser-accu-zomer",
+    uitleg="dynamisch, helder, accu op 70%, om 22:00 vrijgegeven, klaar om 07:00: de accu raakt morgen toch vol, dus hij draait uit de accu",
+    zon=Zon(wolken="helder"), auto=VOL, kabel_erin=None, batterij=Batterij(soc=70.0),
+    prijzen=Prijzen(per_dag=ACCU_PRIJZEN),
+    vaatwasser=Vaatwasser(), vaatwasser_klaar_om="07:00",
+    begin="2026-09-07 21:55", duur_uren=14,
+    gebeurtenissen=[("22:00", "vaatwasser_vrijgeven", None), ("01:30", "herstart", None)],
+)
+vaatwasser_accu_zomer_uit = vaatwasser_accu_zomer.kopie(
+    naam="vaatwasser-accu-zomer-uit",
+    uitleg="dezelfde nacht met Mag uit de accu uit: hij plant alsof er geen accu is",
+    vaatwasser_accu=False,
+)
+vaatwasser_accu_uitloop = dyn_zonnig.kopie(
+    naam="vaatwasser-accu-uitloop",
+    uitleg="dynamisch, helder, de auto laadt 's nachts, accu op 70%, om 02:30 vrijgegeven, klaar om 07:00, mag uitlopen tot 10:00: na de paal uit de accu",
+    zon=Zon(wolken="helder"), auto=replace(BUS, soc=20.0), batterij=Batterij(soc=70.0), kabel_erin="22:00",
+    prijzen=Prijzen(per_dag=ACCU_PRIJZEN),
+    vaatwasser=Vaatwasser(), vaatwasser_klaar_om="07:00", vaatwasser_uitloop="10:00",
+    begin="2026-09-07 21:55", duur_uren=14,
+    gebeurtenissen=[("02:30", "vaatwasser_vrijgeven", None), ("06:30", "herstart", None)],
+)
+vaatwasser_accu_hard = vaatwasser_accu_uitloop.kopie(
+    naam="vaatwasser-accu-hard",
+    uitleg="dezelfde nacht zonder uitloop: klaar om 07:00 is hard",
+    vaatwasser_uitloop=None,
+)
+
 # --- de boiler: eerst vol meten, en een proef die trekt wint van de som (v0.280.0) ----------
 #
 # Werkbon boiler-vol-gemist. Een vat van 6,8 kWh dat de coach op 5,3 schat, met een verbruik dat hij te laag kent, en
@@ -1166,7 +1206,7 @@ boiler_vol_gemist = boiler_nacht.kopie(
                     "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T12:00:00", "vol_echt": "2026-09-07T12:00:00",
                     "heet_op": "2026-09-07T12:00:00", "getrokken_op": "2026-09-07T12:00:00", "runs": 3},
     begin="2026-09-07 18:00", duur_uren=62,
-    gebeurtenissen=[("+1 01:30", "herstart", None)],
+    gebeurtenissen=[("01:30", "herstart", None)],
 )
 
 # --- de boiler: van het net alleen onder een eigen grens (v0.277.0) ------------------------
@@ -2742,6 +2782,7 @@ ALLE = [
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
+    vaatwasser_accu_zomer, vaatwasser_accu_zomer_uit, vaatwasser_accu_uitloop, vaatwasser_accu_hard,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
     boiler_gasgrens, boiler_gasgrens_nacht,
     auto_twee_tijden, auto_twee_tijden_vast,

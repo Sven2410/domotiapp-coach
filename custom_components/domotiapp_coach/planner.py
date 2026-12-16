@@ -615,6 +615,10 @@ class DayWindow:
     # een laadpaal, en dat blijft "klaar om" (eis 5): dezelfde bewoner, "moet op dinsdag om 7u én 19u
     # vol zijn". Welke typen het mogen: `MEER_KLAAR_TYPES`.
     also_done_by: tuple[time, ...] = ()
+    # Tot wanneer een programma mag uitlopen na de klaar-tijd (v0.281.0), of None: dan is de klaar-tijd hard. Binnen
+    # de uitloop kiest de som vrij, bijvoorbeeld de accu na de laadpaal. De eigenaar op 07-11-2026: "In principe zijn
+    # de planningen voor alle apparaten niet anders, behalve of de stroom wel of niet uit de accu moet komen."
+    overrun: time | None = None
 
 
 # De typen met meer klaar-tijden op een dag (`also_done_by`), zoals `meerKlaar` in schedule-sheet.js.
@@ -663,6 +667,8 @@ class Window:
     # voor snelladen, continu en zon; stel je een planning in, dan is de
     # laadlimiet van de planning leidend."
     target: float | None = None
+    # Tot wanneer hij mag uitlopen na de klaar-tijd (v0.281.0, `DayWindow.overrun`), of None.
+    overrun: datetime | None = None
 
 
 @dataclass
@@ -1651,9 +1657,14 @@ def resolve_window(now: datetime, days: dict[int, DayWindow]) -> Window:
         if uiterlijk is not None and uiterlijk >= deadline:
             uiterlijk -= timedelta(days=1)
 
+        # De uitloop hoort bij dezelfde klaar-tijd, en telt alleen als hij erna ligt (v0.281.0).
+        uitloop = _at(basis, day.overrun)
+        if uitloop is not None and uitloop <= deadline:
+            uitloop = None
+
         return Window(
             enabled=True, opens=opens, start_by=uiterlijk, deadline=deadline,
-            skipped=tuple(overgeslagen), missed=gemist, target=day.target,
+            skipped=tuple(overgeslagen), missed=gemist, target=day.target, overrun=uitloop,
         )
 
     return Window()
@@ -1783,6 +1794,26 @@ class Forecast:
     # gemeten fout van de verwachting en de prijs van een vergissing, zie `zon_marge`
     # in batterij.py. Nooit onder één; niets is de verwachting zelf.
     solar_prior: float | None = None
+    # De thuisbatterij als derde bron (v0.281.0): per blok wat ze kan geven voor een programma, en tegen welke prijs.
+    # Leeg is geen accu, of een apparaat dat er niet uit mag; zie `AccuUur`.
+    accu: tuple["AccuUur", ...] = ()
+
+
+@dataclass(frozen=True)
+class AccuUur:
+    """Wat de thuisbatterij in een blok kan geven aan een programma, en wat een kWh daaruit kost (v0.281.0).
+
+    `kwh`: wat ze in dat blok kan geven boven haar eigen grens (de ondergrens, en met de nachtstrategie wat de nacht
+    nodig heeft), aan de wisselstroomkant. Alleen in blokken waarin ze het huis dekt, en niet als de paal laadt.
+    `prijs`: wat die kWh later had vervangen (`Besluit.waarde`); met een accu die toch vol raakt van de zon bijna
+    niets. Een bewoner van een klantwoning op 07-11-2026: de vaatwasser startte om 02:59 van het net, en om 08:47
+    zat er nog 2,6 kWh in de accu toen de zon hem weer begon te laden.
+    """
+
+    start: datetime
+    end: datetime
+    kwh: float
+    prijs: float
 
 
 def zon_factor(forecast: Forecast, uur: datetime) -> float:
@@ -5153,6 +5184,8 @@ def programma_kosten(
     # om 04:30 klaar, niet om 03:30.
     einde = echt_verder(start, timedelta(minutes=programma.minutes))
     kosten = 0.0
+    # Wat de accu per blok al gaf aan een eerder stuk van dit programma (v0.281.0).
+    accu_gebruikt: dict[int, float] = {}
     for moment, volgend, kwh in _programma_stukken(start, einde, programma):
         uur = moment.replace(minute=0, second=0, microsecond=0)
         deel_uur = echte_uren(moment, volgend)
@@ -5180,8 +5213,46 @@ def programma_kosten(
             # een stuk met overschot telt als zon, een stuk zonder als net
             # (v0.124.0). Een gewicht, geen bedrag; zie `kwh_bekend`.
             zon = kwh if over > 0 else 0.0
-        kosten += (zon * terug if zon > 0 else 0.0) + (kwh - zon) * koop
+        # De accu als derde bron (v0.281.0): wat de zon niet draagt, uit de accu als dat goedkoper is dan het net.
+        # Zonder verbruik niet: dan is het een gewicht, geen bedrag.
+        uit_accu = 0.0
+        if programma.kwh_bekend and kwh > zon:
+            for i, blok in enumerate(forecast.accu):
+                if _echt(blok.start) <= _echt(moment) < _echt(blok.end) and blok.prijs < koop:
+                    uit_accu = max(0.0, min(kwh - zon, blok.kwh - accu_gebruikt.get(i, 0.0)))
+                    accu_gebruikt[i] = accu_gebruikt.get(i, 0.0) + uit_accu
+                    kosten += uit_accu * blok.prijs
+                    break
+        kosten += (zon * terug if zon > 0 else 0.0) + (kwh - zon - uit_accu) * koop
     return kosten
+
+
+def _accu_uitloop_zin(
+    start: datetime, duur: timedelta, kosten: float, kandidaten: list[tuple[float, datetime]], programma: Programma,
+    prices: list[dict], tariff: Tariff, forecast: Forecast, klaar: datetime | None, einde: datetime | None,
+    now: datetime, surplus_w: float | None,
+) -> str:
+    """Wat de accu en de uitloop aan deze keuze doen, als zin achter de reden, of niets (v0.281.0).
+
+    Na de klaar-tijd (binnen de uitloop): hoe laat hij klaar is in plaats van wanneer, en wat dat scheelt tegenover
+    het beste moment dat vóór de klaar-tijd klaar was. Anders, als de accu de kosten van deze keuze verlaagt: dat een
+    deel uit de accu komt. Zonder verbruik niets, want dan is het een gewicht.
+    """
+    if not programma.kwh_bekend:
+        return ""
+    klaar_om = echt_verder(start, duur)
+    if klaar is not None and einde is not None and _echt(klaar_om) > _echt(klaar):
+        laatste = echt_verder(klaar, -(duur + PROGRAMMA_SPELING))
+        op_tijd = [k for k, m in kandidaten if _echt(m) <= _echt(laatste)]
+        if op_tijd and min(op_tijd) - kosten >= 0.005:
+            return " " + t("Hij is om {klaar} klaar in plaats van {tijd}: zo scheelt het {euro}.",
+                           klaar=_clock(klaar_om), tijd=_clock(klaar), euro=_euro(min(op_tijd) - kosten))
+    if forecast.accu:
+        zonder = programma_kosten(start, programma, prices, tariff, replace(forecast, accu=()), now=now,
+                                  surplus_w=surplus_w)
+        if zonder is not None and zonder - kosten >= 0.005:
+            return " " + t("Een deel komt uit de accu: dat scheelt {euro}.", euro=_euro(zonder - kosten))
+    return ""
 
 
 def _programma_stukken(
@@ -5342,7 +5413,9 @@ def plan_programma(
             rule="start-now",
         )
 
-    einde = window.deadline if window.enabled else None
+    # Met een uitloop (v0.281.0) is die het laatste moment; de klaar-tijd zelf blijft voor de uitleg.
+    klaar = window.deadline if window.enabled else None
+    einde = (window.overrun or window.deadline) if window.enabled else None
     uiterlijk = window.start_by if window.enabled else None
     vanaf = window.opens if window.enabled else None
 
@@ -5559,15 +5632,19 @@ def plan_programma(
         kop=t("Zet hem aan") if hand else t("Hij start"),
         wanneer=_dag_om(start, now),
         waarom=waarom,
-    ) + verschil
+    ) + verschil + _accu_uitloop_zin(start, duur, goedkoopst, kandidaten, programma, prices, tariff, forecast,
+                                     klaar, einde, now, surplus_w)
     if gemist is not None:
         tekst = t("{klok} is vandaag voorbij, dus {rest}", klok=_clock(gemist), rest=tekst[0].lower() + tekst[1:])
     return Decision(
         False, 0,
         tekst,
         plan=(
-            t("Klaar rond {wanneer}, ruim voor {einde}.", wanneer=_dag_klok(echt_verder(start, duur), now), einde=_dag_klok(einde, now))
-            if einde is not None
+            t("Klaar rond {wanneer}, binnen je uitloop tot {einde}.", wanneer=_dag_klok(echt_verder(start, duur), now),
+              einde=_dag_klok(einde, now))
+            if klaar is not None and einde is not None and _echt(echt_verder(start, duur)) > _echt(klaar)
+            else t("Klaar rond {wanneer}, ruim voor {einde}.", wanneer=_dag_klok(echt_verder(start, duur), now), einde=_dag_klok(klaar, now))
+            if klaar is not None
             else t("Klaar rond {wanneer}.", wanneer=_dag_klok(echt_verder(start, duur), now))
         )
         + (" " + t("Liever nu? Kies dan nu starten.") if gemist is not None else ""),

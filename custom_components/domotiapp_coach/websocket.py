@@ -423,6 +423,8 @@ _DEVICE = _schema(
         # dicht is vrijgegeven en de coach start hem zelf. Zonder waarde aan,
         # zoals het tot v0.102.0 altijd was.
         vol.Optional("release_required", default=True): bool,
+        # Of een programma uit de thuisbatterij mag komen (v0.281.0, `_accu_uren`). Standaard aan.
+        vol.Optional("battery_source", default=True): bool,
         # Een Alfen mag van de coach tussen een en drie fasen wisselen (v0.104.0),
         # met de keuzelijst `phases` bij de entiteiten. Standaard uit. De eigenaar
         # op 30-09-2026: "Easee houden we zo en alfen passen we aan."
@@ -487,6 +489,8 @@ _WINDOW = {
     vol.Optional("target", default=None): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(10, 100))),
     # Meer klaar-tijden op een dag, alleen bij een boiler (v0.269.0): warm om 07:00 én om 18:00.
     vol.Optional("also_done_by"): vol.All([_TIME], vol.Length(max=3)),
+    # Tot wanneer een programma mag uitlopen na de klaar-tijd, of leeg (v0.281.0, `DayWindow.overrun`).
+    vol.Optional("may_overrun"): _TIME,
 }
 
 # One weekday of a per-day schedule. 0 is Monday, the way a week is written
@@ -1202,6 +1206,7 @@ _BATTERY_VOORKEUREN = vol.Schema(
         vol.Optional("continuous_amps"): vol.All(vol.Coerce(int), vol.Range(6, 32)),
         vol.Optional("solar_start_percent"): vol.All(vol.Coerce(int), vol.Range(10, 100)),
         vol.Optional("release_required"): bool,
+        vol.Optional("battery_source"): bool,
         vol.Optional("battery"): _BATTERY_VOORKEUREN,
         vol.Optional("airco"): _AIRCO_VOORKEUREN,
         vol.Optional("boiler"): _BOILER_VOORKEUREN,

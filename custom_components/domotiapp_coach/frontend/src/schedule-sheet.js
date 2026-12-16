@@ -97,7 +97,19 @@ export const PRIORITIES = [
 export const timesFor = (device) =>
   DEADLINE_ONLY_TYPES.includes(device?.type)
     ? TIMES.filter((time) => time.key === "done_by")
-    : TIMES;
+    : PROGRAM_TYPES.includes(device?.type) ? [...TIMES, UITLOOP] : TIMES;
+
+/**
+ * Mag uitlopen tot (v0.281.0), alleen bij een programma: `may_overrun` in de opslag, `DayWindow.overrun` in
+ * planner.py. Leeg is de klaar-tijd hard. De eigenaar op 07-11-2026, over een vaatwasser die na de laadpaal uit de
+ * accu had kunnen draaien: dan is hij niet om 07:00 klaar, en dat mag als de bewoner het zo kiest.
+ */
+export const UITLOOP = {
+  key: "may_overrun",
+  label: nt("Mag uitlopen tot"),
+  short: nt("Uitloop"),
+  hint: nt("Leeg: de klaar-tijd is hard. Ingevuld: hij mag later klaar zijn, tot deze tijd, als dat goedkoper is, bijvoorbeeld uit de accu."),
+};
 
 /**
  * Of dit apparaat een laadlimiet per planning kent (v0.96.0): alleen een laadpaal.
@@ -1004,7 +1016,9 @@ export class DacScheduleSheet extends DacElement {
     const device = this.device_;
     const blok = this.$("#vk-blok");
     // Een boiler met het schema uit stuurt de coach niet, en dan zegt een zondrempel niets (v0.271.0).
-    blok.hidden = !heeftVoorkeuren(device) || (device.type === "boiler" && !this.plan_().enabled);
+    // Een thuisbatterij in huis (v0.281.0): dan mag een programma uit de accu, met een vinkje.
+    const metAccu = (this.settings_?.devices ?? []).some((d) => d?.type === "thuisbatterij");
+    blok.hidden = !heeftVoorkeuren(device, { metAccu }) || (device.type === "boiler" && !this.plan_().enabled);
     if (blok.hidden) return;
     const vk = this.$("#vk");
     // Onbekende instellingen tellen als met zon, zoals `voorkeurHtml` zelf.
@@ -1021,9 +1035,9 @@ export class DacScheduleSheet extends DacElement {
     const vorm = JSON.stringify([device.id, device.type, (device.cars ?? []).map((c) => [c.id, c.name, c.brand, Boolean(c.wake_entity)]),
       Boolean(device.entities?.fan), Boolean(device.entities?.temperature), device.brand, zon,
       Boolean(device.goedkoop_blok), device.charge_mode === "zon", heatW, onder, device.boiler?.sun_from_w ?? null, gas,
-      device.boiler?.gas_efficiency ?? null, metBoiler]);
+      device.boiler?.gas_efficiency ?? null, metBoiler, metAccu]);
     if (vorm !== this.vkVoor_) {
-      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder, gas, metBoiler });
+      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder, gas, metBoiler, metAccu });
       this.vkVoor_ = vorm;
     }
     vulVoorkeuren(vk, device, this.shadowRoot?.activeElement ?? null, this.settings_?.contract ?? null,
