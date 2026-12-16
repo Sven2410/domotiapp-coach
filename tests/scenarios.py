@@ -1141,6 +1141,24 @@ boiler_legionella_uit = boiler_legionella.kopie(
     boiler_instelling={"legionella": False}, gebeurtenissen=[],
 )
 
+# --- de boiler: van het net alleen onder een eigen grens (v0.277.0) ------------------------
+#
+# Werkbon boiler-gasgrens: een vast gascontract van € 1,18 per m³ en een ketel achter de boiler. Met een grens van
+# € 0,14 per kWh is er op deze dag geen uur onder (all-in € 0,16 tot € 0,41): geen stroom van het net, ook niet voor
+# de klaar-tijd, en geen kritieke melding; de ketel maakt het warme water. Met € 0,24 de goedkope uren. Een herstart
+# midden in de nacht.
+boiler_gasgrens = boiler_nacht.kopie(
+    naam="boiler-gasgrens",
+    uitleg="dynamisch, geen zon, gas € 1,18: grens € 0,14 en geen uur eronder; de boiler warmt niet van het net, geen kritieke melding",
+    gas_prijs=1.18, boiler_instelling={"grid_below": 0.14, "grid_below_gas": 1.18},
+    gebeurtenissen=[("02:30", "herstart", None)],
+)
+boiler_gasgrens_nacht = boiler_gasgrens.kopie(
+    naam="boiler-gasgrens-nacht",
+    uitleg="dezelfde nacht met een grens van € 0,24: alleen de uren eronder",
+    boiler_instelling={"grid_below": 0.24, "grid_below_gas": 1.18},
+)
+
 # --- de boiler aan op zon vanaf een eigen drempel (v0.271.0) --------------------------
 #
 # Een bewoner van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten", met een
@@ -2671,6 +2689,7 @@ ALLE = [
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     boiler_nu_vol, boiler_legionella, boiler_legionella_uit,
+    boiler_gasgrens, boiler_gasgrens_nacht,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
     boiler_zon_drempel_accu_zonder,

@@ -352,5 +352,15 @@
   "{naam} kwam bij de wekelijkse beurt tegen legionella tot {temp} °C, niet tot {grens} °C. Zet de knop van de boiler op {grens} °C of hoger.": "{naam} reached {temp} °C in the weekly run against legionella, not {grens} °C. Set the knob of the water heater to {grens} °C or higher.",
   "Daarna volgt hij weer het schema.": "After that it follows the schedule again.",
   "Het vat was een week niet helemaal heet. Hij warmt nu op tot het vat vol is, tegen legionella.": "The tank has not been fully hot for a week. It now heats up until the tank is full, against legionella.",
-  "Je vroeg om nu op te warmen. Hij blijft aan tot het vat vol is.": "You asked to heat up now. It stays on until the tank is full."
+  "Je vroeg om nu op te warmen. Hij blijft aan tot het vat vol is.": "You asked to heat up now. It stays on until the tank is full.",
+  "Je gasprijs ging van {toen} naar {nu} per m³. De boiler warmt van het net alleen onder {grens} per kWh; met dezelfde ketel wordt dat {nieuw}.": "Your gas price went from {toen} to {nu} per m³. The water heater only heats from the grid below {grens} per kWh; with the same boiler that becomes {nieuw}.",
+  "Je gasprijs is anders: ook je grens voor {naam}?": "Your gas price changed: your limit for {naam} too?",
+  "Je hebt een gasmeter, maar er staat geen gasprijs bij Contract. Vul hem in, dan rekent Historie je gas in euro's en kan de boiler de prijs van de ketel gebruiken.": "You have a gas meter, but there is no gas price under Contract. Fill it in, then History shows your gas in euros and the water heater can use the price of the boiler.",
+  "Vul je gasprijs in": "Fill in your gas price",
+  "de boiler": "the water heater",
+  "Er is geen uur onder je grens van {grens}. De ketel maakt het warme water.": "There is no hour below your limit of {grens}. The boiler makes the hot water.",
+  "Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.": "It heats {wanneer}, when electricity is cheaper than your limit.",
+  "Met zon die het hele element draagt gaat hij wel aan.": "With solar that carries the whole element it does switch on.",
+  "Stroom kost nu {prijs}, boven je grens van {grens}. De ketel maakt het warme water.": "Electricity now costs {prijs}, above your limit of {grens}. The boiler makes the hot water.",
+  "Dit bericht heeft niets om over te nemen.": "This message has nothing to accept."
 }

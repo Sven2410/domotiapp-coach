@@ -4162,6 +4162,64 @@ controle("Nu opwarmen: gemeten vol gaat voor, en met het schema uit het schema",
 controle("Nu opwarmen gaat over een boiler die de coach nog niet kent heen",
          boiler85(planner.Boiler(nu_vol=True)).rule == "nu-opwarmen", "")
 
+
+print("=== 86. de boiler: van het net alleen onder een eigen grens, want daarboven is de ketel goedkoper (v0.277.0) ===")
+# Werkbon boiler-gasgrens: een klantwoning met een vast gascontract van € 1,18 per m³ en een cv-ketel achter de boiler.
+controle("gas_grens: gasprijs / (9,77 × rendement), maal het deel zonder verlies",
+         abs(planner.gas_grens(1.18, 90) - 1.18 / (9.77 * 0.9)) < 1e-9
+         and abs(planner.gas_grens(1.18, 90, 0.6) - 0.6 * 1.18 / (9.77 * 0.9)) < 1e-9, "")
+controle("gas_grens: zonder gasprijs, of een rendement buiten 1 tot 110%: niets",
+         planner.gas_grens(None, 90) is None and planner.gas_grens(1.18, 0) is None and planner.gas_grens(1.18, 111) is None
+         and planner.gas_grens(1.18, None) is None, "")
+B86 = {"type": "boiler", "boiler": {"grid_below": 0.14, "gas_efficiency": 90}}
+controle("boiler_net_grens: vast gas de ingevulde grens, zonder gascontract niets, en leeg is geen grens",
+         planner.boiler_net_grens(B86, 1.18, False) == 0.14 and planner.boiler_net_grens(B86, None, False) is None
+         and planner.boiler_net_grens({"type": "boiler"}, 1.18, False) is None
+         and planner.boiler_net_grens({"type": "boiler", "boiler": {"grid_below": 0}}, 1.18, False) is None, "")
+controle("boiler_net_grens: dynamisch gas met een rendement volgt de gasprijs van vandaag",
+         abs(planner.boiler_net_grens(B86, 1.50, True) - 1.50 / (9.77 * 0.9)) < 1e-9
+         and planner.boiler_net_grens({"type": "boiler", "boiler": {"grid_below": 0.14}}, 1.50, True) == 0.14, "")
+N86 = dt.datetime(2026, 12, 16, 15, 0)
+PRIJZEN86 = [{"start": N86 + dt.timedelta(hours=u), "end": N86 + dt.timedelta(hours=u + 1),
+              "price": 0.12 if 12 <= u < 14 else 0.33} for u in range(0, 24)]
+V86 = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 17, 7, 0))
+BOIL86 = planner.Boiler(heat_w=2400.0, vol_kwh=6.0, verbruik_kwh_h=0.15, vol_sinds=dt.datetime(2026, 12, 16, 12, 0))
+
+
+def b86(boiler, now=N86, prijzen=PRIJZEN86, surplus=None, w=V86):
+    return planner.plan_boiler(now, prijzen, planner.Tariff(), planner.Forecast(), w, boiler, surplus_w=surplus)
+
+
+zonder86 = b86(BOIL86)
+met86 = b86(dataclasses.replace(BOIL86, net_grens=0.14))
+controle("zonder grens: wachten op de goedkope nacht", zonder86.rule == "wait-for-cheap", f"{zonder86}")
+controle("met grens € 0,14 op een uur van € 0,33: de ketel, met de prijs, de grens en het goedkope uur erbij",
+         met86.rule == "gasgrens" and not met86.charge and "€ 0,33" in met86.reason and "€ 0,14" in met86.reason
+         and met86.starts_at == "2026-12-17T03:00:00", f"{met86}")
+nacht86 = b86(dataclasses.replace(BOIL86, net_grens=0.14), now=dt.datetime(2026, 12, 17, 3, 0))
+controle("in het uur onder de grens: aan", nacht86.charge and nacht86.rule == "cheapest-hour", f"{nacht86}")
+laag86 = dataclasses.replace(BOIL86, net_grens=0.10)
+controle("geen uur onder de grens: de ketel, ook vlak voor de klaar-tijd (die telt dan niet voor het net)",
+         b86(laag86).rule == "gasgrens" and not b86(laag86, now=dt.datetime(2026, 12, 17, 6, 0)).charge
+         and b86(laag86, now=dt.datetime(2026, 12, 17, 6, 0)).rule == "gasgrens", f"{b86(laag86, now=dt.datetime(2026, 12, 17, 6, 0))}")
+controle("zonder grens haalt de klaar-tijd hem wel aan", b86(BOIL86, now=dt.datetime(2026, 12, 17, 6, 0),
+                                                                     prijzen=[dict(r, price=0.33) for r in PRIJZEN86]).rule == "deadline", "")
+controle("boven de grens: zon die het hele element draagt mag, een drempelbeurt met net erbij niet",
+         b86(laag86, surplus=2500.0).rule == "zon"
+         and not b86(dataclasses.replace(laag86, zon_drempel_w=1000.0), surplus=1500.0).charge, "")
+controle("boven de grens: geen proef (die haalt stroom van het net op het dure uur)",
+         b86(dataclasses.replace(laag86, proef_nodig=True)).rule == "gasgrens"
+         and b86(dataclasses.replace(BOIL86, proef_nodig=True)).rule == "proef", "")
+controle("Nu opwarmen gaat over de grens heen", b86(dataclasses.replace(laag86, nu_vol=True)).rule == "nu-opwarmen", "")
+heet86 = dataclasses.replace(laag86, verbruik_kwh_h=0.01, vol_sinds=dt.datetime(2026, 12, 16, 14, 0),
+                             heet_vanaf=dt.datetime(2026, 12, 16, 6, 0), heet_voor=dt.datetime(2026, 12, 17, 6, 0))
+controle("de beurt tegen legionella ook: in het goedkoopste uur binnen de dag, wat de grens ook zegt",
+         b86(heet86, now=dt.datetime(2026, 12, 17, 3, 0)).rule == "legionella"
+         and b86(heet86, now=dt.datetime(2026, 12, 17, 5, 40)).rule == "legionella", "")
+sch86 = planner.boiler_schijven(N86, PRIJZEN86, planner.Tariff(), planner.Forecast(), dataclasses.replace(BOIL86, net_grens=0.14),
+                                tot=V86.deadline)
+controle("boiler_schijven: alleen de uren onder de grens", sch86 and all(s.price <= 0.14 for s in sch86), f"{sch86}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

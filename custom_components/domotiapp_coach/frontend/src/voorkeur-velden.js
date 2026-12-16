@@ -19,6 +19,8 @@ import { WAKE_MODES, WEEKDAGEN, canSkipRelease, inTaal, releaseCopy, weekdag } f
 import { terugleverBekend, vlakkePrijs } from "./geld.js";
 import { locale, nt, t } from "./i18n.js";
 import { accuKeuzes, handelenKan, klaarTijdTelt } from "./toepassing.js";
+import { contractOp } from "./vanaf.js";
+import { huisNu } from "./format.js";
 
 const esc = (s) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -262,7 +264,96 @@ export function zonDrempelZin(drempel, heatW) {
  * zoals het was: alleen als de zon het hele element draagt. `onder` is of er bij zon iets voor de boiler
  * gaat (de voorrang bij zon).
  */
-function boiler(device, { heatW = null, onder = false } = {}) {
+/** Hoeveel kWh warmte er in een m³ aardgas zit (v0.277.0); `GAS_KWH_M3` in planner.py. */
+export const GAS_KWH_M3 = 9.77;
+
+/**
+ * Het gas uit Contract op een dag (v0.277.0): de prijs per m³ en of het dynamisch is, of null zonder gascontract. Zonder
+ * gas staat er geen ketel achter de boiler, en dan is er geen grens. Hetzelfde als `_gas_nu` in coach.py; bij dynamisch
+ * gas is de prijs van vandaag pas in de coach bekend.
+ */
+export function gasInfo(contract, dag = huisNu()) {
+  const c = contractOp(contract ?? {}, dag) ?? {};
+  const gas = c.gas && typeof c.gas === "object" ? c.gas : {};
+  if (gas.type === "dynamic" && gas.entity) return { m3: null, dynamisch: true, land: c.country ?? "NL" };
+  for (const waarde of [gas.price, c.gas_price]) {
+    const n = Number(waarde);
+    if (waarde !== null && waarde !== undefined && waarde !== "" && n > 0) return { m3: n, dynamisch: false, land: c.country ?? "NL" };
+  }
+  return null;
+}
+
+/**
+ * De rekenhulp voor de grens (v0.277.0): wat een kWh warm water uit de ketel kost, en met het gemeten stilstandverlies
+ * wat dat per kWh in de boiler is. `gas_grens` in planner.py. Een rendement buiten 1 tot 110% of geen gasprijs: null.
+ */
+export function rekenGrens(gasM3, rendement, totaal = null, verlies = null) {
+  const g = Number(gasM3);
+  const r = Number(rendement);
+  if (!(g > 0) || !(r >= 1 && r <= 110)) return null;
+  const kaal = g / (GAS_KWH_M3 * r / 100);
+  const tot = Number(totaal);
+  const vl = Number(verlies);
+  const factor = tot > 0 && verlies !== null && verlies !== undefined && vl >= 0 ? Math.max(0, Math.min(1, (tot - vl) / tot)) : 1;
+  return { kaal, factor, grens: kaal * factor };
+}
+
+const euro = (n, cijfers = 2) => `€ ${Number(n).toLocaleString(locale(), { minimumFractionDigits: cijfers, maximumFractionDigits: cijfers })}`;
+const kwhGetal = (n) => Number(n).toLocaleString(locale(), { maximumFractionDigits: 2 });
+
+/** De uitkomst van de rekenhulp in woorden, met elke stap en de getallen erbij. */
+export function rekenTekst(gasM3, rendement, totaal = null, verlies = null) {
+  const r = rekenGrens(gasM3, rendement, totaal, verlies);
+  if (!r) {
+    return Number(rendement) && !(Number(rendement) >= 1 && Number(rendement) <= 110)
+      ? t("Het rendement ligt tussen 1 en 110%.")
+      : t("Vul het rendement van je ketel voor warm water in. Dat staat op het typeplaatje of in de handleiding.");
+  }
+  const stappen = [t("{gas} / ({kwh} × {pct}%) = {kaal} per kWh warm water uit gas.", {
+    gas: euro(gasM3), kwh: kwhGetal(GAS_KWH_M3), pct: kwhGetal(rendement), kaal: euro(r.kaal, 3) })];
+  if (r.factor < 1) {
+    stappen.push(t("Je boiler verliest {verlies} van de {totaal} kWh per uur. Daarom maal {factor}: {grens}.", {
+      verlies: kwhGetal(verlies), totaal: kwhGetal(totaal), factor: kwhGetal(r.factor), grens: euro(r.grens, 3) }));
+  }
+  stappen.push(t("Je grens: {grens} per kWh.", { grens: euro(r.grens) }));
+  return stappen.join(" ");
+}
+
+/** Wat er onder het veld staat: de gasprijs per kWh warmte als hulp, en wat de grens doet. */
+export function gasZin(gas) {
+  const wat = t("Boven je grens maakt de ketel het warme water: de boiler warmt dan niet van het net, ook niet voor de klaar-tijd. Zon mag altijd. Leeg: geen grens.");
+  if (gas?.dynamisch) {
+    return `${t("Je gas is dynamisch. Met het rendement uit Reken uit volgt de grens elke dag de gasprijs van die dag.")} ${wat}`;
+  }
+  return `${t("Gas kost je {gas} per m³: dat is {kwh} per kWh warmte, plus het verlies van je ketel.", {
+    gas: euro(gas?.m3 ?? 0), kwh: euro((gas?.m3 ?? 0) / GAS_KWH_M3) })} ${wat}`;
+}
+
+/** Het blok Van het net (v0.277.0): de grens, en Reken uit. Alleen met een gascontract. */
+function gasBlok(device, gas) {
+  const b = device?.boiler ?? {};
+  // De rekenhulp rekent met aardgas in Nederland; in Portugal (of met propaan) klopt 9,77 kWh per m³ niet.
+  const reken = gas.land !== "PT" ? `
+    <details class="rekenhulp" data-rekenhulp>
+      <summary>${t("Reken uit")}</summary>
+      <div class="row">
+        <label>${t("Gasprijs (€ per m³)")}</label>
+        <input type="number" class="getal" data-rk="gas" min="0" max="100" step="0.01" inputmode="decimal" value="${gas.m3 ?? ""}">
+      </div>
+      <div class="row">
+        <label>${t("Rendement van je ketel voor warm water (%)")}</label>
+        <input type="number" class="getal" data-rk="rendement" min="1" max="110" step="1" inputmode="decimal" value="${b.gas_efficiency ?? ""}">
+        <span class="sub">${t("Dat staat op het typeplaatje of in de handleiding. De coach vult het niet zelf in.")}</span>
+      </div>
+      <p class="sub" data-rk-uitkomst></p>
+      <button type="button" class="knop" data-rk-overnemen hidden>${t("Overnemen")}</button>
+    </details>` : "";
+  return blok(t("Van het net"), `
+    ${getal("data-vk-boiler", "grid_below", t("Van het net alleen onder (€ per kWh)"), 'min="0.001" max="5" step="0.01"', "", gasZin(gas))}
+    ${reken}`);
+}
+
+function boiler(device, { heatW = null, onder = false, gas = null } = {}) {
   const drempel = device?.boiler?.sun_from_w;
   return blok(t("Aan op zon"), `
     ${getal("data-vk-boiler", "sun_from_w", t("Aan vanaf zonoverschot (W)"), 'min="1" max="20000" step="50"',
@@ -275,7 +366,8 @@ function boiler(device, { heatW = null, onder = false } = {}) {
   + blok(t("Tegen legionella"), `
     ${vink("data-vk-boiler", "legionella", t("Eén keer per week helemaal heet."),
       t("Was het vat zeven dagen niet vol, dan warmt de coach het helemaal op, op het goedkoopste moment binnen een dag. Zet de knop van je boiler op 60 °C of hoger: de coach laat hem opwarmen tot die stand."))}
-    <span class="sub" data-vk-legionella-uit hidden>${t("Zonder deze beurt kan legionella groeien als het vat lang lauw blijft. Zet dit alleen uit als je boiler zelf een legionellaronde heeft.")}</span>`);
+    <span class="sub" data-vk-legionella-uit hidden>${t("Zonder deze beurt kan legionella groeien als het vat lang lauw blijft. Zet dit alleen uit als je boiler zelf een legionellaronde heeft.")}</span>`)
+  + (gas ? gasBlok(device, gas) : "");
 }
 
 /**
@@ -283,9 +375,9 @@ function boiler(device, { heatW = null, onder = false } = {}) {
  * zonnepanelen zijn (`heeftZon` in toepassing.js): zonder geen modus Zon en geen "Zon: beginnen
  * vanaf" (v0.186.0), tenzij Zon al gekozen was. Onbekend telt als wel.
  */
-export function voorkeurHtml(device, { zon = true, heatW = null, onder = false } = {}) {
+export function voorkeurHtml(device, { zon = true, heatW = null, onder = false, gas = null } = {}) {
   if (device?.type === "laadpaal") return laadpaal(device, zon);
-  if (device?.type === "boiler") return boiler(device, { heatW, onder });
+  if (device?.type === "boiler") return boiler(device, { heatW, onder, gas });
   if (device?.type === "thuisbatterij") return thuisbatterij(device);
   if (device?.type === "airco") return airco();
   if (canSkipRelease(device)) return vaatwasser(device);
@@ -514,8 +606,11 @@ export function voorkeurWijziging(el) {
     const sleutel = el.dataset.vkBoiler;
     if (el.type === "checkbox") return { boiler: { [sleutel]: el.checked } };
     const n = getalVan();
-    if (n === null || (sleutel === "sun_from_w" && n <= 0)) return { boiler: { [sleutel]: null } };
+    if (n === null || ((sleutel === "sun_from_w" || sleutel === "grid_below") && n <= 0)) return { boiler: { [sleutel]: null } };
     if (!Number.isFinite(n)) return null;
+    // De grens voor het net (v0.277.0) in euro's per kWh, met de gasprijs van nu erbij: dan kan een bericht bij een
+    // andere gasprijs zeggen wat de grens wordt.
+    if (sleutel === "grid_below") return { boiler: { grid_below: Math.min(5, Math.max(0.001, n)) } };
     const grens = { sun_from_w: [1, 20000], sun_hysteresis_w: [0, 20000], sun_overrun_min: [0, 240] }[sleutel];
     return grens ? { boiler: { [sleutel]: binnen(Math.round(n), ...grens) } } : null;
   }

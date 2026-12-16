@@ -6216,6 +6216,64 @@ proef("boiler: de knop Nu opwarmen met het schema aan, de beurt tegen legionella
     [["switch", true], ["temperature", false]], "de temperatuur is een keuze, geen eis");
 });
 
+// --- De boiler: de grens voor het net met de rekenhulp, en het stilstandverlies (v0.277.0) ----------
+proef("boiler: van het net alleen onder een grens, Reken uit, Overnemen en het stilstandverlies (v0.277.0)", async () => {
+  const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");
+  // Het gas uit Contract, met een prijs vanaf een datum; dynamisch met een sensor; zonder gas niets.
+  const dag = new Date(2026, 11, 16, 12, 0);
+  assert.deepEqual(vk.gasInfo({ gas: { type: "fixed", price: 1.18 } }, dag), { m3: 1.18, dynamisch: false, land: "NL" });
+  assert.equal(vk.gasInfo({ gas: { type: "fixed", price: 1.18, prices_from: [{ from: "2026-12-01", price: 1.25 }] } }, dag).m3, 1.25);
+  assert.deepEqual(vk.gasInfo({ gas: { type: "dynamic", entity: "sensor.gas" } }, dag), { m3: null, dynamisch: true, land: "NL" });
+  assert.equal(vk.gasInfo({}, dag), null, "zonder gascontract geen grens");
+  assert.equal(vk.gasInfo({ gas_price: 1.1 }, dag).m3, 1.1, "de oude plek van de gasprijs telt ook");
+  // De som, gelijk aan gas_grens in planner.py.
+  const r = vk.rekenGrens(1.18, 90);
+  assert.ok(Math.abs(r.grens - 1.18 / (9.77 * 0.9)) < 1e-9 && r.factor === 1);
+  assert.ok(Math.abs(vk.rekenGrens(1.18, 90, 0.3, 0.12).grens - 0.6 * 1.18 / (9.77 * 0.9)) < 1e-9);
+  assert.equal(vk.rekenGrens(1.18, 0), null);
+  assert.equal(vk.rekenGrens(1.18, 111), null);
+  assert.equal(vk.rekenTekst(1.18, 150), "Het rendement ligt tussen 1 en 110%.");
+  const tekst = vk.rekenTekst(1.18, 90, 0.3, 0.12);
+  assert.ok(tekst.includes("€ 1,18 / (9,77 × 90%) = € 0,134") && tekst.includes("verliest 0,12 van de 0,3")
+    && tekst.includes("Je grens: € 0,08 per kWh."), tekst);
+  const planner = readFileSync(new URL("../custom_components/domotiapp_coach/planner.py", import.meta.url), "utf-8");
+  assert.equal(Number(planner.match(/^GAS_KWH_M3 = ([0-9.]+)/m)[1]), vk.GAS_KWH_M3, "GAS_KWH_M3 gelijk aan planner.py");
+  // Het blok alleen met gas, Reken uit niet in Portugal.
+  const boiler = { id: "b", type: "boiler", boiler: { grid_below: 0.14 } };
+  assert.ok(!vk.voorkeurHtml(boiler, { heatW: 2400 }).includes("grid_below"), "zonder gas geen grens");
+  const met = vk.voorkeurHtml(boiler, { heatW: 2400, gas: { m3: 1.18, dynamisch: false, land: "NL" } });
+  assert.ok(met.includes('data-vk-boiler="grid_below"') && met.includes("data-rekenhulp") && met.includes("€ 0,12 per kWh warmte"));
+  assert.ok(!vk.voorkeurHtml(boiler, { gas: { m3: 0.9, dynamisch: false, land: "PT" } }).includes("data-rekenhulp"));
+  assert.ok(vk.voorkeurHtml(boiler, { gas: { m3: null, dynamisch: true, land: "NL" } }).includes("volgt de grens elke dag"));
+  const veld = (value) => ({ dataset: { vkBoiler: "grid_below" }, value });
+  assert.deepEqual(vk.voorkeurWijziging(veld("0.14")), { boiler: { grid_below: 0.14 } });
+  assert.deepEqual(vk.voorkeurWijziging(veld("")), { boiler: { grid_below: null } }, "leeg is geen grens");
+  const sheet = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  assert.ok(sheet.includes("patch.boiler.grid_below_gas = ") && sheet.includes("gas_efficiency: rend"),
+    "bij de grens de gasprijs van nu, en Overnemen bewaart het rendement");
+
+  // De kaart: Verbruik per uur, en het stilstandverlies alleen met een watermeter.
+  const instellingen = (meters) => ({ sources: { meters }, devices: [{ id: "b", type: "boiler", entity: "", entities: {} }],
+    boiler_learned: [{ device: "b", heat_w: 2400, vol_kwh: 6, verbruik_kwh_h: 0.3, stil_kwh_h: 0.12 }] });
+  const regels = (meters) => new LiveSource().sample({ get: () => undefined }, instellingen(meters)).devices[0].details;
+  const zonder = regels({});
+  assert.ok(zonder.some((r) => r.label === "Verbruik per uur" && r.text === "0,3 kWh, warm water en verlies samen"), JSON.stringify(zonder));
+  assert.ok(!zonder.some((r) => r.label === "Stilstandverlies per uur"), "zonder watermeter niet");
+  assert.ok(!zonder.some((r) => r.label === "Eruit per uur"));
+  assert.ok(regels({ water_enabled: true, water: "sensor.water" }).some((r) => r.label === "Stilstandverlies per uur" && r.text === "0,12 kWh"));
+
+  // De berichten: Overnemen bij een voorstel, en naar Contract bij een gasmeter zonder prijs.
+  const { berichtenHtml } = await import("../custom_components/domotiapp_coach/frontend/src/berichten-sheet.js");
+  const html = berichtenHtml([
+    { id: "1", at: "2026-12-16T10:00:00", kind: "boilergrens", title: "x", body: "y", read: false, action: { soort: "boiler_grens" } },
+    { id: "2", at: "2026-12-16T09:00:00", kind: "gasprijs", title: "x", body: "y", read: false },
+  ], dag);
+  assert.ok(html.includes('data-overnemen="1"') && !html.includes('data-overnemen="2"'));
+  assert.ok(html.includes("Naar Contract") && html.includes('data-naar="contract"'));
+  assert.ok(!berichtenHtml([{ id: "1", at: "2026-12-16T10:00:00", kind: "boilergrens", title: "x", body: "y", read: true,
+    action: { soort: "boiler_grens" } }], dag).includes("data-overnemen"), "gelezen: geen Overnemen meer");
+});
+
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------
 //
 // De eigenaar op 15-10-2026: "nee sturen niet voor growatt alleen uitlezen", en "dat ik

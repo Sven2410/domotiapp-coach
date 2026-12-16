@@ -391,3 +391,11 @@ De eigenaar op 02-12-2026: ja, één regel in de geschiedenis, niet op de telefo
   {wie}." als Home Assistant de naam van de gebruiker geeft. Tikken gaat naar de kaart van het apparaat.
 - Een nieuw apparaat en een opstart geven geen regel. Wat voor en na is staat op schijf, dus een herstart verandert er
   niets aan. Proef 295 in test_coach.py.
+
+## Een bericht met een knop Overnemen, en een gasmeter zonder gasprijs (v0.277.0)
+
+Een bericht kan een voorstel dragen (`actie` in berichten.py, `action` in de opslag): de knop **Overnemen** zet het, via
+`domotiapp_coach/berichten/accept`, en markeert het bericht gelezen. De server zet alleen wat de coach zelf in het
+bericht zette, niets uit het verzoek. Voor nu één soort: de grens voor het net van een boiler bij een andere gasprijs
+(`boiler_grens`, docs/boiler.md). Een gasmeter zonder gasprijs geeft één bericht "Vul je gasprijs in" met een knop naar
+Contract (`gasprijs`); zodra er een prijs staat, markeert de coach hem gelezen (`async_read_sleutel`).

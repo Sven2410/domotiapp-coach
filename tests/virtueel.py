@@ -1196,6 +1196,8 @@ class Scenario:
     naam: str
     uitleg: str = ""
     contract: str = "vast"   # vast | vast-salderen | dynamisch | dynamisch-markt | dynamisch-salderen
+    # Een vast gascontract met deze prijs per m³ (v0.277.0), of None: geen gas.
+    gas_prijs: float | None = None
     # De marktsensor is dezelfde als de all-in sensor, zoals in de eerste woning: dan
     # is de opbrengst van teruglevering onbekend (`_prices` in coach.py).
     markt_is_all_in: bool = False
@@ -1731,6 +1733,8 @@ def instellingen(s: Scenario) -> dict:
                 "netting_full": s.salderen_vol,
             },
         }
+    if s.gas_prijs is not None:
+        contract["gas"] = {"type": "fixed", "price": s.gas_prijs}
     apparaten = []
     schemas = []
     if s.vaatwasser is not None:

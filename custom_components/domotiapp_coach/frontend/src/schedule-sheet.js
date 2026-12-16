@@ -20,7 +20,7 @@
 import { DacElement, define, openSheet } from "./base.js";
 import { icons } from "./icons.js";
 import { DEADLINE_ONLY_TYPES, PROGRAM_TYPES, canHaveDeadline, needsRelease, programOf, typeMeta } from "./devices.js";
-import { heeftVoorkeuren, voorkeurHtml, voorkeurWijziging, vulVoorkeuren } from "./voorkeur-velden.js";
+import { gasInfo, heeftVoorkeuren, rekenGrens, rekenTekst, voorkeurHtml, voorkeurWijziging, vulVoorkeuren } from "./voorkeur-velden.js";
 import { priceForecast } from "./data-source.js";
 import { clock, duration, huisNu } from "./format.js";
 import { datum, nt, t } from "./i18n.js";
@@ -346,6 +346,19 @@ const css = /* css */ `
   }
   button.meer:hover { color: var(--dac-ink); border-color: var(--dac-ink-3); }
   button.meer .icon { width: 14px; height: 14px; }
+  /* Reken uit bij de grens van de boiler (v0.277.0). */
+  details.rekenhulp { display: grid; gap: 12px; }
+  details.rekenhulp > summary {
+    cursor: pointer; font-size: 13px; color: var(--dac-ink-2); width: max-content; max-width: 100%;
+  }
+  details.rekenhulp[open] > summary { margin-bottom: 10px; }
+  details.rekenhulp .row + .row, details.rekenhulp .row + .sub { margin-top: 10px; }
+  button.knop {
+    justify-self: start; min-height: 36px; padding: 6px 14px; margin-top: 10px;
+    border-radius: var(--dac-radius-sm); border: 1px solid var(--dac-border-hi);
+    background: var(--dac-surface-2, transparent); color: var(--dac-ink);
+    font: inherit; font-size: 13px; cursor: pointer;
+  }
   .plan-days { display: grid; gap: 10px; }
   .plan-day {
     padding: 12px 13px;
@@ -497,11 +510,27 @@ export class DacScheduleSheet extends DacElement {
     // per apparaat opnieuw opgebouwd.
     const vk = this.$("#vk");
     vk.addEventListener("change", (event) => {
+      if (event.target?.dataset?.rk) return;
       const patch = voorkeurWijziging(event.target);
+      // De grens voor het net met de gasprijs van nu (v0.277.0), voor het bericht bij een andere gasprijs.
+      if (patch?.boiler && "grid_below" in patch.boiler) {
+        const gas = gasInfo(this.settings_?.contract);
+        patch.boiler.grid_below_gas = patch.boiler.grid_below === null ? null : (gas?.m3 ?? null);
+      }
       if (patch) this.saveVoorkeur_(patch);
       else this.paintVoorkeur_();
     });
+    // Reken uit (v0.277.0): de uitkomst meteen, en Overnemen zet de grens, de gasprijs en het rendement.
+    vk.addEventListener("input", (event) => {
+      if (event.target?.dataset?.rk) this.rekenUit_();
+    });
+    vk.addEventListener("toggle", () => this.rekenUit_(), true);
     vk.addEventListener("click", (event) => {
+      if (event.target.closest?.("[data-rk-overnemen]")) {
+        const uit = this.rekenUit_();
+        if (uit) this.saveVoorkeur_({ boiler: uit });
+        return;
+      }
       const knop = event.target.closest?.("[data-vk-wek]");
       if (!knop) return;
       for (const ander of vk.querySelectorAll(`[data-vk-wek^="${knop.dataset.vkWek.split(":")[0]}:"]`)) {
@@ -985,15 +1014,35 @@ export class DacScheduleSheet extends DacElement {
       ? (this.settings_?.boiler_learned ?? []).find((rij) => rij?.device === device.id)?.heat_w ?? null : null;
     const regels = device.type === "boiler" ? zonRegels(this.settings_?.strategy?.solar_priority, this.settings_?.devices ?? []) : [];
     const onder = regels.some((rij) => rij.device === device.id) && regels[0]?.device !== device.id;
+    // Een gascontract (v0.277.0): dan het blok Van het net met de rekenhulp.
+    const gas = device.type === "boiler" ? gasInfo(this.settings_?.contract) : null;
     const vorm = JSON.stringify([device.id, device.type, (device.cars ?? []).map((c) => [c.id, c.name, c.brand, Boolean(c.wake_entity)]),
       Boolean(device.entities?.fan), Boolean(device.entities?.temperature), device.brand, zon,
-      Boolean(device.goedkoop_blok), device.charge_mode === "zon", heatW, onder, device.boiler?.sun_from_w ?? null]);
+      Boolean(device.goedkoop_blok), device.charge_mode === "zon", heatW, onder, device.boiler?.sun_from_w ?? null, gas,
+      device.boiler?.gas_efficiency ?? null]);
     if (vorm !== this.vkVoor_) {
-      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder });
+      vk.innerHTML = voorkeurHtml(device, { zon, heatW, onder, gas });
       this.vkVoor_ = vorm;
     }
     vulVoorkeuren(vk, device, this.shadowRoot?.activeElement ?? null, this.settings_?.contract ?? null,
       this.settings_?.car_usage ?? null);
+  }
+
+  /** De rekenhulp bij de grens (v0.277.0): de uitkomst in woorden, en wat Overnemen zou zetten, of null. */
+  rekenUit_() {
+    const vk = this.$("#vk");
+    const gasEl = vk?.querySelector?.('[data-rk="gas"]');
+    const rendEl = vk?.querySelector?.('[data-rk="rendement"]');
+    const uitkomst = vk?.querySelector?.("[data-rk-uitkomst]");
+    const knop = vk?.querySelector?.("[data-rk-overnemen]");
+    if (!gasEl || !rendEl || !uitkomst) return null;
+    const geleerd = (this.settings_?.boiler_learned ?? []).find((rij) => rij?.device === this.device_?.id) ?? {};
+    const gas = Number(gasEl.value);
+    const rend = Number(rendEl.value);
+    uitkomst.textContent = rekenTekst(gas, rendEl.value === "" ? null : rend, geleerd.verbruik_kwh_h ?? null, geleerd.stil_kwh_h ?? null);
+    const r = rekenGrens(gas, rend, geleerd.verbruik_kwh_h ?? null, geleerd.stil_kwh_h ?? null);
+    if (knop) knop.hidden = !r;
+    return r ? { grid_below: Math.round(r.grens * 1000) / 1000, grid_below_gas: gas, gas_efficiency: rend } : null;
   }
 
   async saveVoorkeur_(patch) {
