@@ -4239,5 +4239,53 @@ sch86 = planner.boiler_schijven(N86, PRIJZEN86, planner.Tariff(), planner.Foreca
 controle("boiler_schijven: alleen de uren onder de grens", sch86 and all(s.price <= 0.14 for s in sch86), f"{sch86}")
 
 print()
+print("=== 87. de accu als derde bron voor een programma, en mag uitlopen tot (v0.281.0) ===")
+# Werkbon accu-als-bron. In een klantwoning startte de vaatwasser op 07-11-2026 om 02:59 van het net (€ 0,410) terwijl
+# de paal laadde en de accu stilstond; om 08:47 zat er nog 2,6 kWh in toen de zon hem weer begon te laden.
+venster82 = planner.Window(enabled=True, deadline=dt.datetime(2026, 9, 8, 7, 0))
+vrij82 = planner.Apparaat(status="ready", released=True, program=eco)
+start82 = dt.datetime(2026, 9, 8, 2, 0)
+net82 = planner.programma_kosten(start82, eco, prijzen50(7), Tariff(), Forecast())
+accu82 = (planner.AccuUur(dt.datetime(2026, 9, 8, 2, 0), dt.datetime(2026, 9, 8, 3, 0), 5.0, 0.05),)
+met82 = planner.programma_kosten(start82, eco, prijzen50(7), Tariff(), Forecast(accu=accu82))
+controle("de accu goedkoper dan het net: het deel in dat blok tegen de accuprijs",
+         met82 is not None and net82 is not None and met82 < net82 and abs(met82 - eco.kwh * 0.05) < 0.01,
+         f"{met82} {net82}")
+duur82 = (planner.AccuUur(dt.datetime(2026, 9, 8, 2, 0), dt.datetime(2026, 9, 8, 3, 0), 5.0, 0.40),)
+controle("de accu duurder dan het net (november: hij had het 's avonds vervangen): het net",
+         planner.programma_kosten(start82, eco, prijzen50(7), Tariff(), Forecast(accu=duur82)) == net82, "")
+weinig82 = (planner.AccuUur(dt.datetime(2026, 9, 8, 2, 0), dt.datetime(2026, 9, 8, 3, 0), 0.3, 0.05),)
+deels82 = planner.programma_kosten(start82, eco, prijzen50(7), Tariff(), Forecast(accu=weinig82))
+controle("niet meer uit de accu dan er vrij is: 0,3 kWh tegen de accuprijs, de rest van het net",
+         abs(deels82 - (0.3 * 0.05 + (net82 / eco.kwh) * (eco.kwh - 0.3))) < 0.01, f"{deels82}")
+# Alleen in de uren na 07:00 is de accu vrij (de paal laadt tot dan): zonder uitloop van het net, met uitloop erna.
+na82 = tuple(planner.AccuUur(dt.datetime(2026, 9, 8, h, 0), dt.datetime(2026, 9, 8, h + 1, 0), 5.0, 0.02)
+             for h in range(5, 11))
+hard82 = planner.plan_programma(dt.datetime(2026, 9, 7, 23, 0), prijzen50(7), Tariff(), Forecast(accu=na82),
+                                venster82, vrij82)
+controle("zonder uitloop: klaar vóór 07:00", hard82.starts_at is not None
+         and dt.datetime.fromisoformat(hard82.starts_at) + dt.timedelta(minutes=eco.minutes) <= venster82.deadline,
+         f"{hard82.rule} {hard82.starts_at} {hard82.reason}")
+uitloop82 = planner.Window(enabled=True, deadline=dt.datetime(2026, 9, 8, 7, 0), overrun=dt.datetime(2026, 9, 8, 10, 0))
+los82 = planner.plan_programma(dt.datetime(2026, 9, 7, 23, 0), prijzen50(7), Tariff(), Forecast(accu=na82),
+                               uitloop82, vrij82)
+print(f"  met uitloop tot 10:00: {los82.rule} {los82.starts_at}  {los82.reason}  {los82.plan}")
+klaar82 = dt.datetime.fromisoformat(los82.starts_at) + dt.timedelta(minutes=eco.minutes) if los82.starts_at else None
+controle("met uitloop tot 10:00: na 07:00 klaar, maar vóór 10:00, uit de accu",
+         klaar82 is not None and venster82.deadline < klaar82 <= dt.datetime(2026, 9, 8, 10, 0), f"{klaar82}")
+controle("de reden zegt hoe laat hij klaar is in plaats van 07:00, en wat het scheelt",
+         "in plaats van 07:00" in los82.reason and "scheelt" in los82.reason
+         and "binnen je uitloop tot" in los82.plan, f"{los82.reason} | {los82.plan}")
+controle("zonder accu en met uitloop: gewoon het goedkoopste uur, ook dat mag", planner.plan_programma(
+    dt.datetime(2026, 9, 7, 23, 0), prijzen50(7), Tariff(), Forecast(), uitloop82, vrij82).rule == "wait-for-start", "")
+# Het schema: de uitloop hoort bij dezelfde klaar-tijd, en telt alleen erna.
+dag82 = planner.DayWindow(done_by=dt.time(7, 0), overrun=dt.time(10, 0))
+w82 = planner.resolve_window(dt.datetime(2026, 9, 7, 22, 0), dict.fromkeys(range(7), dag82))
+controle("de uitloop van 10:00 bij klaar om 07:00: dezelfde ochtend",
+         w82.overrun == dt.datetime(2026, 9, 8, 10, 0) and w82.deadline == dt.datetime(2026, 9, 8, 7, 0), f"{w82}")
+voor82 = planner.resolve_window(dt.datetime(2026, 9, 7, 22, 0),
+                                dict.fromkeys(range(7), planner.DayWindow(done_by=dt.time(7, 0), overrun=dt.time(6, 0))))
+controle("een uitloop vóór de klaar-tijd telt niet", voor82.overrun is None, f"{voor82}")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

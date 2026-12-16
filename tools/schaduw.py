@@ -42,6 +42,7 @@ sys.path.insert(0, str(HIER))
 
 import harnas  # noqa: E402  (zet het nagemaakte Home Assistant en de coach klaar)
 import ws  # noqa: E402
+import geduld  # noqa: E402
 
 coachmod = harnas.coachmod
 dtutil = sys.modules["homeassistant.util.dt"]
@@ -73,23 +74,19 @@ def schrijf(regel: str) -> None:
 
 
 def vraag(type_: str, **kw):
-    """Eén vraag over een eigen verbinding, met een paar pogingen."""
-    for poging in range(4):
+    """Eén vraag over een eigen verbinding. Zolang Home Assistant of de coach er nog niet is (een herstart bij een
+    uitgave), wacht hij; een andere fout na een paar pogingen (v0.281.0, `geduld.py`)."""
+    def doe():
+        w = ws.WS()
         try:
-            w = ws.WS()
+            return w.vraag(type_, **kw)
+        finally:
             try:
-                return w.vraag(type_, **kw)
-            finally:
-                try:
-                    w.s.close()
-                except OSError:
-                    pass
-        except Exception as e:  # noqa: BLE001 - Nabu Casa hapert wel eens
-            if poging == 3:
-                raise
-            schrijf(f"{nu_tekst()}  [vraag {type_} mislukt: {e}; opnieuw]")
-            time.sleep(3)
-    return None
+                w.s.close()
+            except OSError:
+                pass
+
+    return geduld.met_geduld(doe, type_, schrijf)
 
 
 def lees_tijd(tekst):

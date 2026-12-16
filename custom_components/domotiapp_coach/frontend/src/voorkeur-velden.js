@@ -15,7 +15,7 @@
  * van de pop-up.
  */
 
-import { WAKE_MODES, WEEKDAGEN, canSkipRelease, inTaal, releaseCopy, weekdag } from "./devices.js";
+import { PROGRAM_TYPES, WAKE_MODES, WEEKDAGEN, canSkipRelease, inTaal, releaseCopy, weekdag } from "./devices.js";
 import { terugleverBekend, vlakkePrijs } from "./geld.js";
 import { locale, nt, t } from "./i18n.js";
 import { accuKeuzes, handelenKan, klaarTijdTelt } from "./toepassing.js";
@@ -26,9 +26,9 @@ const esc = (s) =>
   String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 /** Of dit apparaat iets heeft om in te stellen, los van het schema. */
-export const heeftVoorkeuren = (device) =>
+export const heeftVoorkeuren = (device, { metAccu = false } = {}) =>
   device?.type === "laadpaal" || device?.type === "thuisbatterij" || device?.type === "airco"
-  || device?.type === "boiler" || canSkipRelease(device);
+  || device?.type === "boiler" || canSkipRelease(device) || (metAccu && PROGRAM_TYPES.includes(device?.type));
 
 const vink = (attr, sleutel, kop, uitleg) => `
   <label class="check">
@@ -379,13 +379,17 @@ function boiler(device, { heatW = null, onder = false, gas = null } = {}) {
  * zonnepanelen zijn (`heeftZon` in toepassing.js): zonder geen modus Zon en geen "Zon: beginnen
  * vanaf" (v0.186.0), tenzij Zon al gekozen was. Onbekend telt als wel.
  */
-export function voorkeurHtml(device, { zon = true, heatW = null, onder = false, gas = null, metBoiler = false } = {}) {
+export function voorkeurHtml(device, { zon = true, heatW = null, onder = false, gas = null, metBoiler = false, metAccu = false } = {}) {
   if (device?.type === "laadpaal") return laadpaal(device, zon);
   if (device?.type === "boiler") return boiler(device, { heatW, onder, gas });
   if (device?.type === "thuisbatterij") return thuisbatterij(device, { metBoiler });
   if (device?.type === "airco") return airco();
-  if (canSkipRelease(device)) return vaatwasser(device);
-  return "";
+  // Een programma met een thuisbatterij in huis (v0.281.0): mag hij uit de accu.
+  const accu = metAccu && PROGRAM_TYPES.includes(device?.type) ? blok(t("De accu"), vink("data-vk", "battery_source",
+    t("Mag uit de accu."),
+    t("Aan: de coach rekent de thuisbatterij mee als derde bron, naast je zon en het net. Is een kWh uit de accu goedkoper dan van het net, bijvoorbeeld als de accu toch vol raakt van de zon, dan kiest hij een moment waarop de accu hem draait. Uit: hij plant alsof er geen accu is."))) : "";
+  if (canSkipRelease(device)) return vaatwasser(device) + accu;
+  return accu;
 }
 
 /**
@@ -408,7 +412,8 @@ export function vulVoorkeuren(root, device, actief = null, contract = null, gebr
   for (const el of root.querySelectorAll("[data-vk]")) {
     const sleutel = el.dataset.vk;
     const standaard = { charge_mode: "goedkoopst", continuous_amps: 6, solar_start_percent: 90 }[sleutel];
-    zet(el, sleutel === "release_required" ? device?.release_required !== false : device?.[sleutel] ?? standaard);
+    zet(el, sleutel === "release_required" || sleutel === "battery_source" ? device?.[sleutel] !== false
+      : device?.[sleutel] ?? standaard);
   }
   for (const el of root.querySelectorAll("[data-vk-accu]")) {
     const sleutel = el.dataset.vkAccu;
@@ -539,6 +544,7 @@ export function voorkeurWijziging(el) {
   if (el.dataset.vk) {
     const sleutel = el.dataset.vk;
     if (sleutel === "release_required") return { release_required: el.checked };
+    if (sleutel === "battery_source") return { battery_source: el.checked };
     if (sleutel === "charge_mode") return { charge_mode: el.value };
     const n = getalVan();
     if (n === null || !Number.isFinite(n)) return null;

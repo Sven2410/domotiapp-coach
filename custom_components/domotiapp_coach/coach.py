@@ -82,6 +82,8 @@ from .batterij import (
     Voorraad,
     auto_grens,
     balans_kwh,
+    eta_uit,
+    hulp_grens,
     growatt_besluit,
     growatt_bijstelling,
     growatt_duur,
@@ -133,6 +135,7 @@ from .planner import (
     zon_grens,
     zon_rang,
     zon_regels,
+    AccuUur,
     Apparaat,
     AIRCO_AAN_OP,
     AIRCO_STAP_C,
@@ -6336,7 +6339,9 @@ class ChargerCoach:
             now, self._prices(settings), self._tarief(settings),
             Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh,
                      estimated=self._zon_geschat, solar_factor=self._zon_gemeten(now),
-                     solar_day=now.date()),
+                     solar_day=now.date(),
+                     # De accu als derde bron (v0.281.0).
+                     accu=self._accu_uren(settings, device)),
             window, apparaat,
             # Wat er werkelijk naar het net gaat: in het lopende uur wint de
             # meter van de verwachting (de eigenaar op 07-09-2026, zie
@@ -10073,6 +10078,52 @@ class ChargerCoach:
             return "net"
         return None
 
+    def _accu_uren(self, settings: dict[str, Any], device: dict[str, Any]) -> tuple[AccuUur, ...]:
+        """De thuisbatterij als derde bron voor een programma (v0.281.0), per blok van haar plan, of leeg.
+
+        Alleen in blokken waarin ze het huis dekt (`NUL`, `ONTLADEN`) en niets naar de auto gaat: een batterij die
+        nul op de meter doet, dekt een programma dan vanzelf. Niet als de paal laadt, want een batterij als de Anker
+        kan de auto niet van het huis scheiden en staat dan stil. Hoeveel: wat er aan het eind van dat blok boven haar
+        grens zit (`programma_accu`), na het verlies bij ontladen. Prijs: wat een kWh in de batterij later had
+        vervangen (`Besluit.waarde`). Niet voor een apparaat waarvan de bewoner dat uitzette (`battery_source`).
+        """
+        if device.get("battery_source") is False:
+            return ()
+        # De blokken waarin een paal volgens zijn plan laadt, en het blok van nu als er een paal laadt: dan staat een
+        # batterij als de Anker stil (`paal-laadt`), wat haar eigen plan ook zegt. In het virtuele huis
+        # (`vaatwasser-accu-uitloop`) zei het plan van de batterij om 03:00 "nul", en laadde de paal tot 04:48.
+        bezet: list[tuple[datetime, datetime]] = []
+        for paal in settings.get("devices") or []:
+            if paal.get("type") != "laadpaal":
+                continue
+            for blok in ((self.state.get(paal.get("id", "")) or {}).get("plan_ahead") or {}).get("blocks") or []:
+                if not blok.get("charging") or float(blok.get("kwh") or 0.0) <= 0:
+                    continue
+                try:
+                    van = datetime.fromisoformat(str(blok["start"])).replace(tzinfo=None)
+                    tot = datetime.fromisoformat(str(blok["end"])).replace(tzinfo=None)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                bezet.append((van, tot))
+        paal_nu = self._paal_laadt(settings)
+        uit: list[AccuUur] = []
+        for apparaat in settings.get("devices") or []:
+            if apparaat.get("type") != "thuisbatterij":
+                continue
+            sessie = self._batterij.get(apparaat.get("id", "")) or {}
+            accu = sessie.get("programma_accu")
+            if not accu or accu.get("grens") is None or accu.get("waarde") is None:
+                continue
+            for i, uur in enumerate(sessie.get("uren") or []):
+                if uur.stand not in (NUL, ONTLADEN) or uur.auto_kwh > 0 or (i == 0 and paal_nu):
+                    continue
+                if any(van < uur.end and tot > uur.start for van, tot in bezet):
+                    continue
+                vrij = max(0.0, (uur.soc - accu["grens"]) / 100.0 * accu["inhoud"]) * accu["eta"]
+                if vrij > 0:
+                    uit.append(AccuUur(uur.start, uur.end, round(vrij, 3), max(0.0, float(accu["waarde"]))))
+        return tuple(uit)
+
     def _paal_laadt(self, settings: dict[str, Any]) -> bool:
         """Of er op dit moment een laadpaal laadt, van wie hij ook de opdracht kreeg.
 
@@ -10436,6 +10487,13 @@ class ChargerCoach:
         # Het hele plan, voor de vooruitblik op het overzicht (v0.133.0): de
         # toestand neemt er 48 blokken van, met kwartierprijzen maar twaalf uur.
         sessie["uren"] = self._uren_met_besluit(besluit, b, now)
+        # Wat een programma uit de accu mag halen (v0.281.0, `_accu_uren`): tot welke accustand, met hoeveel inhoud en
+        # rendement, en wat een kWh erin waard is. Boven de eigen ondergrens, en met de nachtstrategie boven wat de
+        # nacht nodig heeft, net als de auto en de boiler (`hulp_grens`).
+        sessie["programma_accu"] = None if b.capacity_kwh is None or besluit.waarde is None else {
+            "grens": hulp_grens(b, b.bodem, balans_kwh(now, verwachting, b, besluit.auto_weg)),
+            "inhoud": b.capacity_kwh, "eta": eta_uit(b), "waarde": besluit.waarde,
+        }
         self.state[device_id] = {
             "charge": besluit.stand in (NETLADEN, MAX_LADEN),
             "amps": 0,
@@ -15703,6 +15761,10 @@ class ChargerCoach:
                 eerste, meer = meer[0], meer[1:]
             return eerste, tuple(m for m in meer if m != eerste)
 
+        def uitloop(bron: dict[str, Any]) -> time | None:
+            # Mag uitlopen tot (v0.281.0), alleen bij een programma.
+            return _time(bron.get("may_overrun")) if device.get("type") in PROGRAMMA_TYPES else None
+
         for entry in (settings.get("strategy") or {}).get("schedules") or []:
             if entry.get("device") != device.get("id") or not entry.get("enabled"):
                 continue
@@ -15717,6 +15779,7 @@ class ChargerCoach:
                     done_by=eerste,
                     target=doel(times),
                     also_done_by=meer,
+                    overrun=uitloop(times),
                 )
                 return dict.fromkeys(range(7), elke_dag)
 
@@ -15733,6 +15796,7 @@ class ChargerCoach:
                     done_by=eerste,
                     target=doel(day),
                     also_done_by=meer,
+                    overrun=uitloop(day),
                 )
             return uit
 

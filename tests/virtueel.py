@@ -1280,6 +1280,9 @@ class Scenario:
     vaatwasser_klaar_om: str | None = "07:00"
     vaatwasser_uiterlijk: str | None = None
     vaatwasser_niet_eerder: str | None = None
+    # Mag uitlopen tot (v0.281.0), of None: de klaar-tijd is hard. En of hij uit de accu mag (standaard ja).
+    vaatwasser_uitloop: str | None = None
+    vaatwasser_accu: bool = True
     # De eigen programmatabel van de klant (rijen zoals `programs` in de
     # instellingen); None is de opgave van de fabrikant.
     vaatwasser_tabel: list | None = None
@@ -1797,13 +1800,15 @@ def instellingen(s: Scenario) -> dict:
                 "programs": list(s.vaatwasser_tabel or []),
                 "program": s.vaatwasser_programma,
             })
+        # Of hij uit de accu mag (v0.281.0), voor elke vaatwasser.
+        apparaten[-1]["battery_source"] = s.vaatwasser_accu
         schemas.append({
             "device": "vaatwasser",
             "enabled": bool(s.vaatwasser_klaar_om or s.vaatwasser_uiterlijk or s.vaatwasser_niet_eerder),
             "priority": "mid",
             "per_day": False,
             "window": {"not_before": s.vaatwasser_niet_eerder or "", "start_by": s.vaatwasser_uiterlijk or "",
-                       "done_by": s.vaatwasser_klaar_om or ""},
+                       "done_by": s.vaatwasser_klaar_om or "", "may_overrun": s.vaatwasser_uitloop or ""},
             "days": [],
         })
     if s.boiler is not None:

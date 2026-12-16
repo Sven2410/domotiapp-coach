@@ -22557,6 +22557,96 @@ draai310(h310i, dt.datetime(2026, 12, 14, 23, 50), 60, tot=lambda h: stand310(h)
 controle("het verslag van een beurt van voor middernacht: 'gisteren 23:5x'",
          any("is weer warm" in m and "gisteren 23:5" in m for m in regels310(h310i)), f"{regels310(h310i)[-2:]}")
 
+print("=== 311. de accu als derde bron voor een programma, mag uitlopen tot, en de schaduw die wacht (v0.281.0) ===")
+# Werkbon accu-als-bron, stap 1. `_accu_uren` haalt uit het plan van de batterij wat een programma eruit mag halen.
+from domotiapp_coach.batterij import Uur as Uur311, NUL as NUL311, STANDBY as STANDBY311  # noqa: E402
+hass311, store311, coach311 = bouw(dict(huis73), instellingen(devices=[
+    {"id": "accu", "type": "thuisbatterij", "name": "Accu", "controllable": True},
+    {"id": "vaat", "type": "vaatwasser", "name": "Vaatwasser", "controllable": True},
+    {"id": "paal", "type": "laadpaal", "name": "Paal", "controllable": True},
+]))
+dag311 = dt.datetime(2026, 9, 8, 0, 0)
+coach311._batterij["accu"] = {
+    "uren": [Uur311(dag311 + dt.timedelta(hours=h), dag311 + dt.timedelta(hours=h + 1),
+                    STANDBY311 if h == 1 else NUL311, -0.3, 0.0, 60.0 - h, 0.4) for h in range(6)],
+    "programma_accu": {"grens": 20.0, "inhoud": 10.0, "eta": 0.9, "waarde": 0.12},
+}
+coach311.state["paal"] = {"plan_ahead": {"blocks": [
+    {"start": (dag311 + dt.timedelta(hours=3)).isoformat(), "end": (dag311 + dt.timedelta(hours=4)).isoformat(),
+     "charging": True, "kwh": 7.0},
+    {"start": (dag311 + dt.timedelta(hours=4)).isoformat(), "end": (dag311 + dt.timedelta(hours=5)).isoformat(),
+     "charging": False, "kwh": 0.0},
+]}}
+vaat311 = store311.instellingen["devices"][1]
+uren311 = coach311._accu_uren(store311.instellingen, vaat311)
+starts311 = [u.start.hour for u in uren311]
+controle("de accu in blokken waarin ze het huis dekt: niet in standby, niet als de paal volgens plan laadt",
+         starts311 == [0, 2, 4, 5], f"{starts311}")
+controle("hoeveel: wat er boven de grens zit, na het verlies (60% min 20% van 10 kWh, maal 0,9)",
+         abs(uren311[0].kwh - 3.6) < 0.01 and uren311[0].prijs == 0.12, f"{uren311[0]}")
+controle("Mag uit de accu uit: geen accu", coach311._accu_uren(store311.instellingen, {**vaat311, "battery_source": False}) == (), "")
+hass311.states.zet("sensor.paal_vermogen", "0")
+# Het schema: mag uitlopen tot, alleen bij een programma.
+store311.instellingen["strategy"]["schedules"] = [
+    {"device": "vaat", "enabled": True, "per_day": False, "priority": "mid",
+     "window": {"not_before": "", "start_by": "", "done_by": "07:00", "may_overrun": "10:00"}, "days": []},
+    {"device": "paal", "enabled": True, "per_day": False, "priority": "mid",
+     "window": {"done_by": "07:00", "may_overrun": "10:00"}, "days": []},
+]
+controle("de uitloop van een vaatwasser komt in het schema", coach311._days(store311.instellingen, vaat311)[0].overrun
+         == dt.time(10, 0), "")
+controle("bij een laadpaal niet: daar is de klaar-tijd heilig (eis 2)",
+         coach311._days(store311.instellingen, store311.instellingen["devices"][2])[0].overrun is None, "")
+# Een kaart die de uitloop niet kent (alleen done_by), laat hem staan.
+na311 = storagemod.schema_bijwerken(store311.instellingen["strategy"], "vaat", window={"done_by": "06:30"})
+controle("een kaart zonder uitloop laat hem staan", next(e for e in na311["schedules"] if e["device"] == "vaat")
+         ["window"].get("may_overrun") == "10:00", f"{na311}")
+controle("en wie hem leeg stuurt, maakt hem leeg", next(e for e in storagemod.schema_bijwerken(
+    store311.instellingen["strategy"], "vaat", window={"done_by": "06:30", "may_overrun": ""})["schedules"]
+    if e["device"] == "vaat")["window"].get("may_overrun") == "", "")
+controle("Mag uit de accu mag de bewoner zelf zetten bij een vaatwasser, wasmachine en droger",
+         all("battery_source" in storagemod.VOORKEUREN[s] for s in ("vaatwasser", "wasmachine", "droger")), "")
+
+# De schaduw wacht als Home Assistant herstart (werkbon thuis-schaduw-valt-om-bij-herstart).
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+import geduld  # noqa: E402
+antwoorden311 = [ConnectionRefusedError("[Errno 111] Connection refused")] * 2 + \
+    [RuntimeError({"code": "unknown_command", "message": "Unknown command."})] * 8 + [{"settings": {"devices": []}}]
+log311, slaap311 = [], []
+
+
+def doe311():
+    a = antwoorden311.pop(0)
+    if isinstance(a, BaseException):
+        raise a
+    return a
+
+
+uit311 = geduld.met_geduld(doe311, "settings/get", log311.append, slaap=slaap311.append, klok=lambda: 0.0,
+                           tijd=lambda: "16-12 22:22:23")
+controle("de schaduw wacht door Connection refused en unknown_command heen, en krijgt dan zijn instellingen",
+         uit311 == {"settings": {"devices": []}} and len(slaap311) == 10 and all(x == 10.0 for x in slaap311)
+         and all("nog geen coach" in r for r in log311), f"{log311[:2]} {slaap311}")
+fout311 = [RuntimeError({"code": "invalid_format", "message": "x"})] * 5
+
+
+def doe311b():
+    raise fout311.pop(0)
+
+
+try:
+    geduld.met_geduld(doe311b, "settings/get", log311.append, slaap=lambda s: None, klok=lambda: 0.0)
+    gooit311 = False
+except RuntimeError:
+    gooit311 = True
+controle("een andere fout blijft een fout: na vier pogingen", gooit311 and len(fout311) == 1, f"{fout311}")
+tik311 = iter(range(0, 10000, 100))
+log311b = []
+antwoorden311 = [ConnectionRefusedError("refused")] * 8 + [{"ok": 1}]
+geduld.met_geduld(doe311, "x", log311b.append, slaap=lambda s: None, klok=lambda: float(next(tik311)))
+controle("na tien minuten zegt hij het één keer in het log", sum("al tien minuten" in r for r in log311b) == 1,
+         f"{log311b}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
