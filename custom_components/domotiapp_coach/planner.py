@@ -5664,6 +5664,10 @@ LEGIONELLA_C = 60.0
 # vat al vol is, en dan meet hij nooit of het echt zo is. Een vol vat vraagt niets, dus dat kost niets.
 LEGIONELLA_MIN = timedelta(minutes=15)
 
+# Hoeveel kWh warmte er in een m³ aardgas zit: de verbrandingswaarde in Nederland (v0.277.0). Voor de rekenhulp bij de
+# grens voor het net: wat een kWh warm water uit de ketel kost is de gasprijs gedeeld door dit maal het rendement.
+GAS_KWH_M3 = 9.77
+
 
 @dataclass
 class Boiler:
@@ -5727,6 +5731,9 @@ class Boiler:
     heet_voor: datetime | None = None
     # Of er een beurt tegen legionella loopt: die gaat door tot het vat vol is.
     heet_loopt: bool = False
+    # Van het net alleen onder deze prijs per kWh (v0.277.0, `boiler_net_grens`), of None. Daarboven maakt de ketel het
+    # warme water goedkoper; zon mag altijd.
+    net_grens: float | None = None
 
 
 # De regels waarmee de coach een boiler op de zon aanzet (v0.271.0).
@@ -5759,6 +5766,48 @@ def boiler_legionella_aan(device: dict) -> bool:
     """Of de beurt tegen legionella aan staat (v0.276.0): standaard aan, ook voor een boiler die er al stond."""
     bron = device.get("boiler") if isinstance(device.get("boiler"), dict) else {}
     return bron.get("legionella") is not False
+
+
+def _euro2(value: float) -> str:
+    """Een prijs per kWh in twee cijfers, zoals de bewoner zijn grens invult: "€ 0,14"."""
+    return f"€ {getal(value, 2)}"
+
+
+def gas_grens(gas_m3: float | None, rendement_pct: float | None, factor: float = 1.0) -> float | None:
+    """Wat een kWh warm water uit de ketel kost, per kWh stroom in de boiler (v0.277.0), of None.
+
+    De gasprijs per m³ gedeeld door `GAS_KWH_M3` maal het rendement van de ketel. `factor` is het verbruik gedeeld
+    door verbruik plus stilstandverlies: in de boiler gaat meer dan er warm water uitkomt, en een ketel die direct
+    verwarmt verliest dat niet. Zonder gasprijs of rendement niets; de coach vult geen rendement in.
+    """
+    if not gas_m3 or gas_m3 <= 0 or not rendement_pct or not 1 <= rendement_pct <= 110:
+        return None
+    return gas_m3 / (GAS_KWH_M3 * rendement_pct / 100.0) * max(0.0, min(1.0, factor))
+
+
+def boiler_net_grens(device: dict, gas_m3: float | None, dynamisch: bool, factor: float = 1.0) -> float | None:
+    """Van het net alleen onder deze prijs per kWh, of None (v0.277.0).
+
+    Een bewoner van een klantwoning op 15-12-2026, via de eigenaar: "Bij laden van de boiler uit het net zou ik aan
+    moeten kunnen geven wat het break-even punt is (€) tussen het opladen van de boiler en warm water maken met de
+    cv-ketel." Alleen met een gascontract (`gas_m3`; zonder gas staat er geen ketel achter de boiler). Bij dynamisch
+    gas met een rendement elke dag de gasprijs van die dag (`gas_grens`), anders de grens die de bewoner invulde. De
+    coach past de grens nooit zelf aan.
+    """
+    if not gas_m3 or gas_m3 <= 0:
+        return None
+    bron = device.get("boiler") if isinstance(device.get("boiler"), dict) else {}
+
+    def getal(sleutel: str) -> float | None:
+        try:
+            waarde = float(bron.get(sleutel))
+        except (TypeError, ValueError):
+            return None
+        return waarde if waarde > 0 else None
+
+    if dynamisch and (dag := gas_grens(gas_m3, getal("gas_efficiency"), factor)) is not None:
+        return dag
+    return getal("grid_below")
 
 
 def boiler_zon(now: datetime, boiler: Boiler, surplus_w: float | None, piek: bool = False) -> Decision | None:
@@ -5872,7 +5921,8 @@ def _boiler_legionella(
     zin = t("Het vat was een week niet helemaal heet. Hij warmt nu op tot het vat vol is, tegen legionella.")
     if echte_duur(now, boiler.heet_voor) <= duur + BOILER_SPELING:
         return Decision(True, 0, zin, plan=t("Hij gaat uit zodra de boiler zelf afslaat."), rule="legionella")
-    alle = boiler_schijven(now, prices, tariff, forecast, boiler, surplus_w=surplus_w,
+    # Over de grens voor het net heen (v0.277.0): dit is voor de gezondheid, niet voor de prijs.
+    alle = boiler_schijven(now, prices, tariff, forecast, replace(boiler, net_grens=None), surplus_w=surplus_w,
                            vanaf=boiler.heet_vanaf, tot=boiler.heet_voor)
     gekozen = goedkoopste(alle, nodig * BOILER_RUIM) if alle else []
     if gekozen and gekozen[0][0].start <= now < gekozen[0][0].end:
@@ -5979,12 +6029,16 @@ def boiler_schijven(
         if terug is None:
             terug = tariff.feed_in
 
-        if piek_dicht(prices) and in_evening_peak(rij["start"]):
+        boven_grens = boiler.net_grens is not None and rij["price"] > boiler.net_grens
+        if (piek_dicht(prices) and in_evening_peak(rij["start"])) or boven_grens:
             # Alleen zon, en alleen als die het hele vermogen draagt: een
             # boiler die voor de helft van het net loopt belast de aansluiting
-            # in het uur waarin dat niet hoort.
-            if terug is None or over < past_kwh - SCHIJF_MINIMUM:
+            # in het uur waarin dat niet hoort. Boven de grens voor het net (v0.277.0) net zo: daar maakt de ketel
+            # het warme water goedkoper, en zon mag altijd.
+            if over < past_kwh - SCHIJF_MINIMUM or (terug is None and not boven_grens):
                 continue
+            if terug is None:
+                terug = 0.0
             uit.append(Schijf(rij["start"], rij["end"], terug, past_kwh, "zon", past_kwh))
             continue
 
@@ -6057,6 +6111,12 @@ def plan_boiler(
 
     nodig = boiler_nodig(now, boiler, einde)
 
+    # Boven de grens voor het net (v0.277.0): geen proef, geen klaar-tijd en geen drempelbeurt van het net; alleen zon
+    # die het hele element draagt. Daar maakt de ketel het warme water goedkoper.
+    rij_nu = price_now(prices, now)
+    prijs_nu = rij_nu["price"] if rij_nu is not None else tariff.buy
+    duur_net = boiler.net_grens is not None and prijs_nu is not None and prijs_nu > boiler.net_grens
+
     # Net gekeken en het vat was vol: dan hoeft er niets, ook niet als de coach
     # verder nog weinig van deze boiler weet. Zonder deze regel stond een
     # boiler die bij het installeren toevallig vol was elke vijf minuten aan en
@@ -6085,7 +6145,7 @@ def plan_boiler(
     # vraagt de boiler geen stroom. Dit staat boven het plannen omdat het
     # het antwoord geeft waar dat plan op rekent: met de stroom eraf weet de
     # coach niets, en dan is kijken het eerste wat je doet.
-    if boiler.proef_nodig:
+    if boiler.proef_nodig and not duur_net:
         return Decision(
             True, 0,
             t("Even kijken of er nog warm water is: met de stroom eraf kan de boiler niet zeggen dat hij warmte wil."),
@@ -6126,7 +6186,8 @@ def plan_boiler(
 
     # De klaar-tijd is heilig (eis 2), en gaat over de avondpiek en over de
     # prijs heen.
-    if einde is not None and echte_duur(now, einde) <= duur + BOILER_SPELING:
+    # Behalve boven de grens voor het net (v0.277.0): dan maakt de ketel het warme water.
+    if einde is not None and echte_duur(now, einde) <= duur + BOILER_SPELING and not duur_net:
         return Decision(
             True, 0,
             t(
@@ -6142,7 +6203,7 @@ def plan_boiler(
     # De zon van nu. De eigenaar op 19-09-2026: vullen met wat er over is, want het
     # vat is de goedkoopste plek om overschot in te stoppen en hij slaat zelf
     # af zodra hij vol is. Sinds v0.271.0 ook vanaf een eigen drempel, met hysterese en naloop.
-    zon = boiler_zon(now, boiler, surplus_w, piek=piek_dicht(prices) and in_evening_peak(now))
+    zon = boiler_zon(now, boiler, surplus_w, piek=(piek_dicht(prices) and in_evening_peak(now)) or duur_net)
     if zon is not None:
         return zon
 
@@ -6152,6 +6213,25 @@ def plan_boiler(
         vanaf=window.opens,
         tot=einde,
     )
+    if boiler.net_grens is not None and (duur_net or not alle):
+        # Geen uur onder de grens (v0.277.0), of het uur van nu erboven en niet gekozen: de ketel.
+        gekozen_grens = goedkoopste(alle, nodig * BOILER_RUIM) if alle else []
+        nu_gekozen = bool(gekozen_grens) and gekozen_grens[0][0].start <= now < gekozen_grens[0][0].end
+        if not nu_gekozen and (duur_net or boiler_schijven(
+                now, prices, tariff, forecast, replace(boiler, net_grens=None), surplus_w=surplus_w,
+                vanaf=window.opens, tot=einde)):
+            later = [s for s, _kwh in gekozen_grens if s.start > now]
+            return Decision(
+                False, 0,
+                (t("Stroom kost nu {prijs}, boven je grens van {grens}. De ketel maakt het warme water.",
+                   prijs=_euro2(prijs_nu), grens=_euro2(boiler.net_grens)) if duur_net
+                 else t("Er is geen uur onder je grens van {grens}. De ketel maakt het warme water.",
+                        grens=_euro2(boiler.net_grens))),
+                plan=(t("Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.", wanneer=_dag_om(later[0].start, now))
+                      if later else t("Met zon die het hele element draagt gaat hij wel aan.")),
+                rule="gasgrens",
+                starts_at=later[0].start.isoformat() if later else None,
+            )
     if not alle:
         return Decision(
             False, 0,

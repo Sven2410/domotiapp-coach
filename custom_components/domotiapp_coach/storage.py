@@ -132,7 +132,8 @@ VOORKEUREN_AUTO = frozenset({"target_percent", "wake_mode"})
 # pauze. Het typeplaatje is van de installateur.
 VOORKEUREN_AIRCO = frozenset({"target_c", "run_on", "paused"})
 # Een boiler (v0.271.0): aan op zonoverschot vanaf een eigen drempel, met hysterese en naloop.
-VOORKEUREN_BOILER = frozenset({"sun_from_w", "sun_hysteresis_w", "sun_overrun_min", "legionella"})
+VOORKEUREN_BOILER = frozenset({"sun_from_w", "sun_hysteresis_w", "sun_overrun_min", "legionella", "grid_below",
+                               "grid_below_gas", "gas_efficiency"})
 VOORKEUREN_ACCU = frozenset({
     "reserve_enabled", "reserve_percent", "trade", "grid_charge", "grid_charge_below", "grid_charge_min_gain",
     "trade_above",
@@ -529,10 +530,26 @@ class BerichtenStore:
             "body": bericht.get("tekst") or "",
             "read": False,
         }
+        # Een knop die iets overneemt (v0.277.0): de grens van de boiler bij een andere gasprijs.
+        if isinstance(bericht.get("actie"), dict):
+            entry["action"] = dict(bericht["actie"])
         items.append(entry)
         self._items = items[-BERICHTEN_MAX:]
         await self._store.async_save({"items": self._items})
         return entry
+
+    async def async_read_sleutel(self, sleutel: str) -> bool:
+        """Een bericht dat zich oploste als gelezen markeren (v0.277.0), op sleutel. Of er iets veranderde."""
+        items = await self.async_list()
+        veranderd = False
+        for item in items:
+            if item.get("key") == sleutel and not item.get("read"):
+                item["read"] = True
+                veranderd = True
+        if veranderd:
+            self._items = items
+            await self._store.async_save({"items": self._items})
+        return veranderd
 
     async def async_read(self, bericht_id: str | None) -> list[dict[str, Any]]:
         """Als gelezen markeren: dat ene bericht, of alles bij None."""

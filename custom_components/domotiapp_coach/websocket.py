@@ -283,6 +283,10 @@ _BOILER = _schema(
         vol.Optional("sun_overrun_min", default=None): _LEEG_OF(int, 0, 240),
         # Eén keer per week helemaal heet, tegen legionella (v0.276.0); leeg is aan.
         vol.Optional("legionella", default=None): vol.Any(None, bool),
+        # Van het net alleen onder deze prijs per kWh, de gasprijs toen, en het rendement van de ketel (v0.277.0).
+        vol.Optional("grid_below", default=None): _LEEG_OF(float, 0.001, 5),
+        vol.Optional("grid_below_gas", default=None): _LEEG_OF(float, 0, 100),
+        vol.Optional("gas_efficiency", default=None): _LEEG_OF(float, 1, 110),
     }
 )
 _BOILER_VOORKEUREN = vol.Schema(
@@ -291,6 +295,9 @@ _BOILER_VOORKEUREN = vol.Schema(
         vol.Optional("sun_hysteresis_w"): _LEEG_OF(int, 0, 20000),
         vol.Optional("sun_overrun_min"): _LEEG_OF(int, 0, 240),
         vol.Optional("legionella"): bool,
+        vol.Optional("grid_below"): _LEEG_OF(float, 0.001, 5),
+        vol.Optional("grid_below_gas"): _LEEG_OF(float, 0, 100),
+        vol.Optional("gas_efficiency"): _LEEG_OF(float, 1, 110),
     }
 )
 
@@ -1673,6 +1680,45 @@ async def async_berichten_read(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "domotiapp_coach/berichten/accept",
+        vol.Required("bericht"): str,
+    }
+)
+@websocket_api.async_response
+async def async_berichten_accept(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Overnemen wat een bericht voorstelt (v0.277.0): de grens van een boiler bij een andere gasprijs.
+
+    Alleen wat de coach zelf in het bericht zette (`action`), niets uit het verzoek, en daarna gelezen.
+    """
+    from .storage import async_get_berichten
+
+    box = async_get_berichten(hass)
+    bericht = next((b for b in await box.async_list() if b.get("id") == msg["bericht"]), None)
+    actie = (bericht or {}).get("action") or {}
+    if actie.get("soort") != "boiler_grens":
+        connection.send_error(msg["id"], "not_found", t("Dit bericht heeft niets om over te nemen."))
+        return
+    store = async_get_store(hass)
+    settings = await store.async_load()
+    try:
+        devices = voorkeuren_bijwerken(settings.get("devices"), str(actie.get("device") or ""), {"boiler": {
+            "grid_below": float(actie["grid_below"]), "grid_below_gas": float(actie["grid_below_gas"])}})
+    except (KeyError, ValueError, TypeError):
+        connection.send_error(msg["id"], "not_found", t("Dit apparaat of deze auto bestaat niet meer."))
+        return
+    await store.async_save({"devices": devices})
+    instellingen_gewijzigd(hass)
+    items = await box.async_read(msg["bericht"])
+    hass.bus.async_fire(EVENT_BERICHTEN, {"items": items})
+    connection.send_result(msg["id"], items)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "domotiapp_coach/reminders/set",
         vol.Optional("meter_date"): _DATUM,
         vol.Optional("meter_repeat"): vol.In(["once", "month", "quarter", "year"]),
@@ -2321,6 +2367,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, async_battery_recalculate)
     websocket_api.async_register_command(hass, async_savings_recalculate)
     websocket_api.async_register_command(hass, async_berichten_read)
+    websocket_api.async_register_command(hass, async_berichten_accept)
     websocket_api.async_register_command(hass, async_reminders_set)
     websocket_api.async_register_command(hass, async_notifications_list)
     websocket_api.async_register_command(hass, async_savings_list)

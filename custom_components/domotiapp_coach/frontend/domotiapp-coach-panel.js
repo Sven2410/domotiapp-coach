@@ -289,6 +289,16 @@ class DomotiAppCoachPanel extends DacElement {
     }
   }
 
+  /** Wat een bericht voorstelt overnemen (v0.277.0); de coach zet het en markeert het gelezen. */
+  async berichtOvernemen_(id) {
+    if (!id) return;
+    try {
+      this.zetBerichten_(await this.hass_.callWS({ type: "domotiapp_coach/berichten/accept", bericht: id }));
+    } catch (error) {
+      console.warn("[COACH] kon het voorstel niet overnemen", error);
+    }
+  }
+
   applySettings_(settings) {
     if (!settings) return;
     this.settings_ = settings;
@@ -365,6 +375,7 @@ class DomotiAppCoachPanel extends DacElement {
     // sends the same event, and it has to be routed the same way.
     this.addEventListener("dac-navigate", (ev) => this.navigate_(ev.detail.id));
     this.addEventListener("dac-bericht-gelezen", (ev) => this.berichtGelezen_(ev.detail?.id ?? null));
+    this.addEventListener("dac-bericht-overnemen", (ev) => this.berichtOvernemen_(ev.detail?.id ?? null));
     this.addEventListener("dac-ticket-nieuw", (ev) => this.ticket_("new", {
       soort: ev.detail.soort, tekst: ev.detail.tekst, bijlagen: ev.detail.bijlagen ?? [],
     }));

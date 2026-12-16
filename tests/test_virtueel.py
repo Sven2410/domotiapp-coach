@@ -2022,6 +2022,25 @@ if (vl := v("boiler-legionella")) and (vu := v("boiler-legionella-uit")):
     controle("boiler legionella: geen melding op de telefoon", not [m for _, m in vl.meldingen if "legionella" in m],
              f"{[m for _, m in vl.meldingen]}")
 
+# De boiler: van het net alleen onder een eigen grens (v0.277.0).
+if (vg := v("boiler-gasgrens")) and (vgn := v("boiler-gasgrens-nacht")) and (vbn := v("boiler-nacht")):
+    print(f"  boiler-gasgrens: {vg.boiler_kwh:.2f} kWh €{vg.boiler_betaald:.2f}; -nacht {vgn.boiler_kwh:.2f} kWh "
+          f"€{vgn.boiler_betaald:.2f} {[(t.strftime('%a %H:%M'), a) for t, a in vgn.boiler_schakels]}; "
+          f"zonder grens €{vbn.boiler_betaald:.2f}")
+    controle("boiler gasgrens: geen uur onder de grens, dus niets van het net, ook niet voor de klaar-tijd",
+             vg.boiler_kwh < 0.01 and not vg.boiler_schakels, f"{vg.boiler_kwh} {vg.boiler_schakels}")
+    controle("boiler gasgrens: de regel zegt het, en geen kritieke melding of melding over de stekker",
+             {r for _, r, _o in vg.boiler_regels} == {"gasgrens"}
+             and not [m for _, m in vg.meldingen if "boiler" in m.lower() or "stroom" in m.lower()],
+             f"{[m for _, m in vg.meldingen]}")
+    controle("boiler gasgrens nacht: alleen in uren onder € 0,24, en het vat is om 07:00 warm",
+             vgn.boiler_kwh > 4.0 and all(dt.time(1, 0) <= t.time() < dt.time(4, 0) for t, a in vgn.boiler_schakels)
+             and (vgn.boiler_bij_klaar or 0) > 5.0, f"{vgn.boiler_schakels}")
+    controle("boiler gasgrens nacht: niet duurder dan zonder grens, en geen proef op een duur uur",
+             vgn.boiler_betaald <= vbn.boiler_betaald + 0.005
+             and sum(1 for _, a in vgn.boiler_schakels if a) < sum(1 for _, a in vbn.boiler_schakels if a),
+             f"{vgn.boiler_betaald} {vbn.boiler_betaald}")
+
 # De boiler aan op zon vanaf een eigen drempel, met hysterese en naloop (v0.271.0).
 zd = {naam: v(naam) for naam in ("boiler-zon-drempel-zonder", "boiler-zon-drempel-kaal", "boiler-zon-drempel",
                                   "boiler-zon-drempel-accu")}

@@ -909,7 +909,15 @@ function deviceDetails(feed, device, settings) {
         : `${Number(waarde).toLocaleString(locale(), { maximumFractionDigits: cijfers })} ${eenheid}`;
     rows.push({ label: t("Element"), text: getal(geleerd.heat_w ? geleerd.heat_w / 1000 : null, "kW", 1) });
     rows.push({ label: t("Vol vat"), text: getal(geleerd.vol_kwh, "kWh", 1) });
-    rows.push({ label: t("Eruit per uur"), text: getal(geleerd.verbruik_kwh_h, "kWh", 2) });
+    // Verbruik per uur (tot v0.277.0 "Eruit per uur"): warm water en stilstandverlies samen. Een bewoner van een
+    // klantwoning op 14-12-2026: "Wat betekent 'eruit per uur'?" Met een watermeter het verlies apart, van vol tot vol
+    // over stukken zonder warm water (`_async_boiler_vol`).
+    const verbruik = getal(geleerd.verbruik_kwh_h, "kWh", 2);
+    rows.push({ label: t("Verbruik per uur"), text: geleerd.verbruik_kwh_h ? t("{kwh}, warm water en verlies samen", { kwh: verbruik }) : verbruik });
+    const meters = settings?.sources?.meters ?? {};
+    if (meters.water_enabled && meters.water) {
+      rows.push({ label: t("Stilstandverlies per uur"), text: getal(geleerd.stil_kwh_h, "kWh", 2) });
+    }
     // Laatst helemaal heet (v0.276.0), zodat de bewoner ziet dat de beurt tegen legionella gebeurt.
     if (device.boiler?.legionella !== false) {
       rows.push({ label: t("Laatst helemaal heet"), text: heetTekst(geleerd.heet_op ?? geleerd.vol_sinds) });

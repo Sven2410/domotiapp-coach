@@ -145,6 +145,7 @@ from .planner import (
     LEGIONELLA_C,
     BOILER_ZON_REGELS,
     boiler_legionella_aan,
+    boiler_net_grens,
     boiler_zon_instelling,
     MEER_KLAAR_TYPES,
     BOILER_VERDACHT,
@@ -849,6 +850,10 @@ BOILER_PROEF_ELKE = BOILER_KIJKEN
 # dan dit is een proefmoment of een thermostaat die even aantikte, en daar valt
 # niets uit te leren.
 BOILER_MIN_KWH = 0.05
+# Hoeveel liter er tussen twee volle beurten door de watermeter mag gaan om het verbruik nog stilstandverlies te noemen
+# (v0.277.0, `_boiler_stilstand`). De watermeter telt al het water, ook de wc: eens doortrekken is rond 5 L. Een kraan
+# met warm water is al snel 10 L of meer.
+BOILER_STIL_LITERS = 8.0
 
 # Hoe lang de coach wacht tot een airco laat zien wat hij hem vroeg, voor een
 # andere stand als iets van de bewoner telt (v0.119.0). Een airco in de cloud
@@ -2608,6 +2613,20 @@ class ChargerCoach:
         if meter:
             nieuw.append(meter)
         nieuw.extend(berichten.contract_berichten(vandaag, contract))
+        # De gasprijs (v0.277.0): een herinnering als er een gasmeter is zonder prijs, en per boiler een voorstel voor
+        # de grens voor het net als de gasprijs anders is dan toen hij gezet werd.
+        gas, dynamisch = self._gas_nu(settings, now)
+        meters = (settings.get("sources") or {}).get("meters") or {}
+        gasmeter = bool(meters.get("gas_enabled") and meters.get("gas")) or await self._async_gas_in_dashboard()
+        herinnering = berichten.gasprijs_bericht(gasmeter, gas, dynamisch)
+        if herinnering:
+            nieuw.append(herinnering)
+        elif (gas or dynamisch) and await async_get_berichten(self.hass).async_read_sleutel(berichten.GASPRIJS_SLEUTEL):
+            # Er staat nu een prijs: de herinnering is weg.
+            self.hass.bus.async_fire(EVENT_BERICHTEN, {"items": await async_get_berichten(self.hass).async_list()})
+        factoren = {d.get("id"): self._boiler_factor(self._boiler_rij(settings, d.get("id", "")))
+                    for d in settings.get("devices") or [] if isinstance(d, dict) and d.get("type") == "boiler"}
+        nieuw.extend(berichten.boiler_grens_berichten(settings.get("devices") or [], gas, dynamisch, factoren))
         if contract.get("type") == "dynamic" and (
             self._controle_op is None or now - self._controle_op >= CONTROLE_RONDE
         ):
@@ -8544,6 +8563,8 @@ class ChargerCoach:
             heet_vanaf=heet[0] if heet else None,
             heet_voor=heet[1] if heet else None,
             heet_loopt=aan and sessie.get("reden_aan") == "legionella",
+            # Van het net alleen onder de grens, met een gascontract (v0.277.0).
+            net_grens=self._boiler_net_grens(settings, device, geleerd, now),
         )
         # Wat er naar het net zou gaan als deze boiler níet liep. Zonder die
         # correctie zou hij zichzelf uitzetten zodra hij aangaat: hij eet zijn
@@ -8637,7 +8658,11 @@ class ChargerCoach:
                 "full_at": geleerd["vol_sinds"].isoformat() if geleerd.get("vol_sinds") else None,
                 # Laatst helemaal heet (v0.276.0), voor op de kaart.
                 "hot_at": heet_op.isoformat() if (heet_op := geleerd.get("heet_op") or geleerd.get("vol_sinds")) else None,
+                # Het stilstandverlies apart, met een watermeter (v0.277.0).
+                "standby_kwh_h": geleerd.get("stil_kwh_h"),
             },
+            # De grens voor het net die nu geldt (v0.277.0), of None.
+            "grid_below": boiler.net_grens,
             # Nu opwarmen (v0.276.0), zoals Snelladen bij de auto.
             "boost": device_id in self._boost,
             "needed_kwh": None if nodig is None else round(nodig, 2),
@@ -8704,6 +8729,54 @@ class ChargerCoach:
         sessie["reden_aan"] = decision.rule
         if decision.rule == "proef":
             sessie["proef_sinds"] = now
+
+    def _water_l(self, settings: dict[str, Any]) -> float | None:
+        """De stand van de watermeter in liters, of None (v0.277.0): de meter bij Contract, in m³ of in liters."""
+        meters = (settings.get("sources") or {}).get("meters") or {}
+        entiteit = meters.get("water") if meters.get("water_enabled") else None
+        waarde = _number(self.hass, entiteit)
+        if waarde is None:
+            return None
+        staat = self.hass.states.get(entiteit)
+        eenheid = str(((getattr(staat, "attributes", None) or {}).get("unit_of_measurement")) or "m³").strip().lower()
+        if eenheid in ("l", "liter", "liters"):
+            return waarde
+        if eenheid in ("gal", "gallon", "gallons"):
+            return waarde * 3.785
+        return waarde * 1000.0
+
+    def _gas_nu(self, settings: dict[str, Any], now: datetime) -> tuple[float | None, bool]:
+        """De gasprijs per m³ van vandaag en of het dynamisch is, of (None, False) zonder gascontract (v0.277.0).
+
+        Vast of variabel: de prijs in Contract, met een prijs vanaf een datum (`contract_op`). Dynamisch: de sensor
+        met de gasprijs van die dag.
+        """
+        contract = prijsopbouw.contract_op(settings.get("contract") or {}, now.date())
+        gas = contract.get("gas") if isinstance(contract.get("gas"), dict) else {}
+        if gas.get("type") == "dynamic" and gas.get("entity"):
+            return _number(self.hass, gas["entity"]), True
+        for waarde in (gas.get("price"), contract.get("gas_price")):
+            try:
+                prijs = float(waarde)
+            except (TypeError, ValueError):
+                continue
+            if prijs > 0:
+                return prijs, False
+        return None, False
+
+    @staticmethod
+    def _boiler_factor(geleerd: dict[str, Any]) -> float:
+        """Wat er van een kWh in de boiler als warm water uitkomt: verbruik min verlies, gedeeld door verbruik."""
+        totaal, verlies = geleerd.get("verbruik_kwh_h"), geleerd.get("stil_kwh_h")
+        if not totaal or verlies is None or totaal <= 0:
+            return 1.0
+        return max(0.0, min(1.0, (float(totaal) - float(verlies)) / float(totaal)))
+
+    def _boiler_net_grens(self, settings: dict[str, Any], device: dict[str, Any], geleerd: dict[str, Any],
+                          now: datetime) -> float | None:
+        """De grens voor het net van deze boiler, of None (v0.277.0, `boiler_net_grens`)."""
+        gas, dynamisch = self._gas_nu(settings, now)
+        return boiler_net_grens(device, gas, dynamisch, self._boiler_factor(geleerd))
 
     async def _async_boiler_zetten(self, device: dict[str, Any], aan: bool) -> None:
         """De stroom van de boiler erop of eraf."""
@@ -8775,6 +8848,21 @@ class ChargerCoach:
                         gewicht = 0.0
                     nieuw["verbruik_kwh_h"] = round((float(oud_u or 0.0) * gewicht + erin_echt) / (gewicht + uren), 3)
                     nieuw["verbruik_uren"] = round(min(BOILER_VERBRUIK_GEHEUGEN, gewicht + uren), 2)
+            # Het stilstandverlies apart (v0.277.0): dezelfde som van vol tot vol, maar alleen over stukken waarin de
+            # watermeter niet of nauwelijks liep. Een bewoner van een klantwoning op 14-12-2026: "Als deze in een
+            # bepaalde periode niet oploopt, maar je moet wel af en toe de boiler bijladen [...] dan betekent dat
+            # verbruik het stilstandverlies."
+            water = self._water_l(settings)
+            if vorig is not None and water is not None and geleerd.get("water_l") is not None:
+                uren = (now - vorig).total_seconds() / 3600.0
+                liters = water - float(geleerd["water_l"])
+                if uren >= 1.0 and 0.0 <= liters <= BOILER_STIL_LITERS:
+                    erin_echt = sessie["beurt_kwh"] + float(geleerd.get("kwh_sinds_echt") or 0.0)
+                    oud_s = geleerd.get("stil_kwh_h")
+                    gewicht = min(BOILER_VERBRUIK_GEHEUGEN, float(geleerd.get("stil_uren") or 0.0)) if oud_s else 0.0
+                    nieuw["stil_kwh_h"] = round((float(oud_s or 0.0) * gewicht + erin_echt) / (gewicht + uren), 3)
+                    nieuw["stil_uren"] = round(min(BOILER_VERBRUIK_GEHEUGEN, gewicht + uren), 2)
+            nieuw["water_l"] = None if water is None else round(water, 1)
             nieuw["vol_echt"] = now
             nieuw["kwh_sinds_echt"] = 0.0
             nieuw["runs"] = min(METING_MAX_N, n + 1)
@@ -8985,7 +9073,8 @@ class ChargerCoach:
             if not isinstance(rij, dict) or rij.get("device") != device_id:
                 continue
             uit: dict[str, Any] = {}
-            for sleutel in ("heat_w", "vol_kwh", "verbruik_kwh_h", "verbruik_uren", "kwh_sinds_vol", "kwh_sinds_echt"):
+            for sleutel in ("heat_w", "vol_kwh", "verbruik_kwh_h", "verbruik_uren", "kwh_sinds_vol", "kwh_sinds_echt",
+                            "stil_kwh_h", "stil_uren", "water_l"):
                 try:
                     waarde = rij.get(sleutel)
                     uit[sleutel] = None if waarde is None else float(waarde)
@@ -9033,6 +9122,10 @@ class ChargerCoach:
             # Laatst helemaal heet, en een beurt tegen legionella die dat niet haalde (v0.276.0).
             "heet_op": samen["heet_op"].isoformat() if samen.get("heet_op") else None,
             "heet_poging": samen["heet_poging"].isoformat() if samen.get("heet_poging") else None,
+            # Het stilstandverlies, en de stand van de watermeter bij de laatste echte volle beurt (v0.277.0).
+            "stil_kwh_h": samen.get("stil_kwh_h"),
+            "stil_uren": samen.get("stil_uren"),
+            "water_l": samen.get("water_l"),
         }
         rows = [
             r for r in (settings.get("boiler_learned") or [])
@@ -14615,6 +14708,16 @@ class ChargerCoach:
         except Exception:  # noqa: BLE001 - een voorspelling is nuttig, niet noodzakelijk
             _LOGGER.debug("geen uurkromme uit het energiedashboard", exc_info=True)
             return {}
+
+    async def _async_gas_in_dashboard(self) -> bool:
+        """Of het energiedashboard een gasmeter heeft (v0.277.0)."""
+        try:
+            from homeassistant.components.energy.data import async_get_manager
+
+            manager = await async_get_manager(self.hass)
+            return any(bron.get("type") == "gas" for bron in (manager.data or {}).get("energy_sources") or [])
+        except Exception:  # noqa: BLE001 - zonder energiedashboard geen gasmeter daar
+            return False
 
     async def _async_dashboard_voorspellers(self) -> list[str]:
         """De config entries van de zonvoorspellers in het energiedashboard."""

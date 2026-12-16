@@ -244,3 +244,65 @@ In het virtuele huis (dynamisch, geen zon, element 2 kW):
 Proeven: 85 in test_planner.py, 307 in test_coach.py (de knop, vol, vanzelf uit, nog eens tikken, het schema uit, een
 herstart midden in het opwarmen en midden in de beurt, en een thermostaat op 52 °C), de drie scenario's in
 test_virtueel.py, en de proef "boiler: de knop Nu opwarmen" in test_rapport.mjs. Niet in het echt beproefd.
+
+## Van het net alleen onder een eigen grens, want daarboven is de ketel goedkoper, en het stilstandverlies (v0.277.0)
+
+Een bewoner van een klantwoning op 15-12-2026, via de eigenaar: "Bij laden van de boiler uit het net zou ik aan moeten
+kunnen geven wat het break-even punt is (€) tussen het opladen van de boiler en warm water maken met de cv-ketel. Dat
+zou dus de drempel zijn die ik ingeef, waarboven de boiler nooit mag inkopen vanaf het net." Bij hem zit de ketel achter
+de boiler: een koud vat betekent dat de ketel het water opwarmt. Met gas van € 1,18 per m³ (9,77 kWh) kost warmte uit
+gas € 0,12 per kWh plus het verlies van de ketel; zijn stroom kostte die week € 0,27 tot € 0,37.
+
+**De instelling** staat onder het schema van de boiler, in het blok **Van het net**: "Van het net alleen onder (€ per
+kWh)" (`boiler.grid_below`). Leeg is geen grens. Eronder staat wat gas nu kost per kWh warmte, uit Contract, als hulp en
+niet als ingevuld getal. **Alleen met een gascontract** (`gasInfo` in voorkeur-velden.js, `_gas_nu` in coach.py: een
+prijs, met een prijs vanaf een datum, of dynamisch gas met een sensor): zonder gas staat er geen ketel achter de boiler.
+Een grens die er stond blijft in de opslag, maar geldt dan niet.
+
+**Wat de coach doet** (`net_grens` op de boiler, `boiler_net_grens` in planner.py):
+- Een blok van het net boven de grens bestaat niet als keuze (`boiler_schijven`, zoals de avondpiek bij een vast
+  contract): alleen zon die het hele element draagt.
+- Staat het uur van nu boven de grens, dan geen drempelbeurt (de rest zou van het net komen), geen proef (die haalt
+  stroom op het dure uur) en **geen klaar-tijd**: is er geen uur onder de grens en geen zon, dan blijft het vat koud en
+  maakt de ketel het warme water (regel `gasgrens`): "Stroom kost nu € 0,33, boven je grens van € 0,14. De ketel maakt
+  het warme water." Met het eerste uur eronder erbij als dat er is. Geen kritieke melding.
+- Nu opwarmen en de beurt tegen legionella gaan eroverheen: die kiest de bewoner, of zijn voor de gezondheid.
+
+**Reken uit** (`rekenGrens`, `rekenTekst`; `gas_grens` in planner.py, `GAS_KWH_M3`). Twee getallen: de gasprijs
+(voorgevuld uit Contract) en het rendement van de ketel voor warm water, dat de bewoner invult (1 tot 110%; de coach
+vult het niet in, het is geen meting). Gasprijs / (9,77 × rendement) is wat een kWh warm water uit gas kost. Heeft de
+coach het stilstandverlies gemeten, dan maal verbruik min verlies gedeeld door verbruik: in de boiler gaat het verlies
+mee, uit de ketel niet. Elke stap staat er met de getallen bij. **Overnemen** zet de grens, de gasprijs van toen
+(`grid_below_gas`) en het rendement (`gas_efficiency`). Niet in Portugal: daar klopt 9,77 kWh per m³ niet.
+
+**Een andere gasprijs** (vast of variabel gas): één bericht per boiler in de berichtenbox, met de nieuwe grens uit het
+rendement, of anders naar verhouding, en de knop **Overnemen** (`boiler_grens_berichten` in berichten.py, `action` op
+het bericht, `domotiapp_coach/berichten/accept`). De coach past de grens nooit zelf aan; de bewoner koos het getal.
+**Dynamisch gas** met een rendement: dan is de grens elke dag de gasprijs van die dag / (9,77 × rendement), maal het
+deel zonder verlies, en is er geen bericht nodig. De eigenaar op 16-12-2026: "De coach vult geen rendement in en past de
+grens niet vanzelf aan. Bij dynamisch gas rekent hij elke dag met de gasprijs van die dag."
+
+**Een gasmeter zonder gasprijs** (bij de coach of in het Energie-dashboard): één bericht "Vul je gasprijs in", met een
+knop naar Contract (`gasprijs_bericht`), en gelezen zodra er een prijs staat.
+
+**Het stilstandverlies.** Dezelfde bewoner op 14-12-2026: "Wat betekent 'eruit per uur'?", en "Als [het
+waterverbruik] in een bepaalde periode niet oploopt, maar je moet wel af en toe de boiler bijladen [...] dan betekent dat
+verbruik het stilstandverlies." Op de kaart heet Eruit per uur nu **Verbruik per uur**, "warm water en verlies samen".
+Met een watermeter bij de coach (Contract, `sources.meters.water`) meet de coach het verlies apart: van vol tot vol, net
+als het verbruik, maar alleen over stukken waarin de watermeter hoogstens `BOILER_STIL_LITERS` (8 L, eens de wc
+doortrekken) liep, gewogen naar de uren (`stil_kwh_h`, `stil_uren`, met de meterstand `water_l` bij elke echte volle
+beurt, in de opslag). Op de kaart **Stilstandverlies per uur**, zonder watermeter niet. `boiler_nodig` rekent nog met
+het ene getal: dat het verlies apart de som voor een klaar-tijd preciezer maakt, heeft nog geen scenario laten zien.
+
+In het virtuele huis (dynamisch, geen zon, all-in € 0,16 tot € 0,41, klaar om 07:00, herstart om 02:30):
+
+| scenario | grens | boiler |
+|---|---|---|
+| `boiler-nacht` | geen | 5,2 kWh, € 1,22, vijf keer aan (drie proeven) |
+| `boiler-gasgrens` | € 0,14 | niets van het net, geen melding; de ketel maakt het warme water |
+| `boiler-gasgrens-nacht` | € 0,24 | 5,2 kWh van 01:00 tot 03:39, € 1,19, één keer aan |
+
+Proeven: 86 in test_planner.py, 308 in test_coach.py (de gasprijs uit Contract, dynamisch, de grens bij het besluit,
+zonder gas niet, het stilstandverlies met 3 en 60 L, het bericht en Overnemen, de herinnering), de twee scenario's, en
+de proef "boiler: van het net alleen onder een grens" in test_rapport.mjs. Het blok met Reken uit headless bekeken op
+390 en 280 px. Niet in het echt beproefd.

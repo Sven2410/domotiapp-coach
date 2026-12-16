@@ -22050,6 +22050,153 @@ klok307 = draai307(klok307 + dt.timedelta(days=1), 2)
 controle("en morgen geen nieuwe beurt", coach307.state["dev-boiler"]["rule"] != "legionella",
          f"{coach307.state['dev-boiler'].get('rule')}")
 
+print("=== 308. de boiler: de grens voor het net met een gascontract, het stilstandverlies en de berichten (v0.277.0) ===")
+# Werkbonnen boiler-gasgrens (met de vier aanvullingen van 16-12) en boiler-stilstandverlies.
+inst308 = instellingen(devices=[{**BOILER, "boiler": {"grid_below": 0.14, "grid_below_gas": 1.18, "gas_efficiency": 90}}])
+inst308["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": "07:00"}, "days": [],
+}]
+inst308["sources"]["meters"] = {"water_enabled": True, "water": "sensor.water", "gas_enabled": True, "gas": "sensor.gas"}
+NU308 = dt.datetime(2026, 12, 16, 15, 0)
+inst308["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.3, "verbruik_uren": 50.0,
+    "kwh_sinds_vol": 0.0, "kwh_sinds_echt": 0.0, "vol_sinds": (NU308 - dt.timedelta(hours=1)).isoformat(),
+    "vol_echt": (NU308 - dt.timedelta(hours=1)).isoformat(), "heet_op": (NU308 - dt.timedelta(hours=1)).isoformat(),
+    "getrokken_op": (NU308 - dt.timedelta(hours=1)).isoformat(), "runs": 5,
+}]
+hass308, store308, coach308 = bouw({**huis73, "switch.boiler": "off", "sensor.boiler_vermogen": "0",
+                                    "sensor.water": {"state": "100.000", "attributes": {"unit_of_measurement": "m³"}},
+                                    "sensor.gasprijs": "1.50"}, inst308)
+
+# 1. De gasprijs uit Contract.
+controle("zonder gascontract: geen gasprijs, en dan geen grens",
+         coach308._gas_nu(store308.instellingen, NU308) == (None, False)
+         and coach308._boiler_net_grens(store308.instellingen, store308.instellingen["devices"][0], {}, NU308) is None, "")
+store308.instellingen["contract"]["gas"] = {"type": "fixed", "price": 1.18}
+controle("een vast gascontract: zijn prijs, en de grens die de bewoner invulde",
+         coach308._gas_nu(store308.instellingen, NU308) == (1.18, False)
+         and coach308._boiler_net_grens(store308.instellingen, store308.instellingen["devices"][0], {}, NU308) == 0.14, "")
+store308.instellingen["contract"]["gas"]["prices_from"] = [{"from": "2026-12-01", "price": 1.25}]
+controle("met een prijs vanaf een datum: die van vandaag", coach308._gas_nu(store308.instellingen, NU308) == (1.25, False), "")
+dyn308 = {**store308.instellingen, "contract": {**store308.instellingen["contract"],
+                                                 "gas": {"type": "dynamic", "entity": "sensor.gasprijs"}}}
+grens308 = coach308._boiler_net_grens(dyn308, store308.instellingen["devices"][0],
+                                      {"verbruik_kwh_h": 0.3, "stil_kwh_h": 0.12}, NU308)
+controle("dynamisch gas: de prijs van vandaag / (9,77 × 90%), maal het deel zonder verlies (0,18 van 0,30)",
+         grens308 is not None and abs(grens308 - 1.50 / (9.77 * 0.9) * 0.6) < 1e-9, f"{grens308}")
+store308.instellingen["contract"]["gas"] = {"type": "fixed", "price": 1.18}
+
+# 2. In de ronde: de grens staat bij het besluit, en op een duur uur de ketel.
+asyncio.run(coach308._round(NU308))
+st308 = coach308.state["dev-boiler"]
+controle("de grens bij het besluit", st308.get("grid_below") == 0.14, f"{st308.get('grid_below')}")
+store308.instellingen["contract"].pop("gas")
+asyncio.run(coach308._round(NU308 + dt.timedelta(minutes=1)))
+controle("zonder gascontract geldt hij niet, ook al staat hij in de opslag",
+         coach308.state["dev-boiler"].get("grid_below") is None
+         and store308.instellingen["devices"][0]["boiler"]["grid_below"] == 0.14, "")
+
+# 3. Het stilstandverlies: van vol tot vol, alleen als de watermeter (bijna) stil stond.
+leeg308 = {"kwh": 0.0}
+
+
+def ronde308(nu):
+    hass308.services.verstuurd.clear()
+    aan = hass308.states.get("switch.boiler").state == "on"
+    watt = 2400 if aan and leeg308["kwh"] > 0 else 0
+    if watt:
+        leeg308["kwh"] = max(0.0, leeg308["kwh"] - 2.4 / 60.0)
+    hass308.states.zet("sensor.boiler_vermogen", str(watt))
+    asyncio.run(hass308.afmaken())
+    asyncio.run(coach308._round(nu))
+    asyncio.run(hass308.afmaken())
+    for domein, dienst, gegevens in hass308.services.verstuurd:
+        if gegevens.get("entity_id") == "switch.boiler":
+            hass308.states.zet("switch.boiler", "on" if dienst == "turn_on" else "off")
+
+
+def opwarmen308(van, kwh):
+    leeg308["kwh"] = kwh
+    coach308.async_boost("dev-boiler", True)
+    klok = van
+    for _ in range(120):
+        ronde308(klok)
+        klok += dt.timedelta(minutes=1)
+        if "dev-boiler" not in coach308._boost:
+            break
+    return klok
+
+
+def stand308():
+    return store308.instellingen["boiler_learned"][0]
+
+
+klok308 = opwarmen308(NU308 + dt.timedelta(minutes=5), 0.5)
+controle("een eerste echte volle beurt zet de stand van de watermeter (100 m³ = 100000 L)",
+         stand308().get("water_l") == 100000.0 and stand308().get("stil_kwh_h") is None, f"{stand308()}")
+# Tien uur later, met alleen de wc (3 L): 1,2 kWh verlies.
+hass308.states.zet("sensor.water", {"state": "100.003", "attributes": {"unit_of_measurement": "m³"}})
+klok308 = opwarmen308(klok308 + dt.timedelta(hours=10), 1.2)
+stil308 = stand308().get("stil_kwh_h")
+controle("met 3 L ertussen: stilstandverlies gemeten, rond 0,12 kWh per uur", stil308 is not None and 0.10 < stil308 < 0.14,
+         f"{stand308()}")
+# Daarna een douche van 60 L: dat is geen stilstand, het verlies blijft staan.
+hass308.states.zet("sensor.water", {"state": "100.063", "attributes": {"unit_of_measurement": "m³"}})
+klok308 = opwarmen308(klok308 + dt.timedelta(hours=5), 2.5)
+controle("met 60 L ertussen: het verlies blijft zoals het was, het verbruik telt de douche wel",
+         stand308().get("stil_kwh_h") == stil308 and stand308().get("water_l") == 100063.0, f"{stand308()}")
+# Over een herstart: het staat in de instellingen.
+controle("en het overleeft een herstart: het staat in de opslag",
+         coachmod.ChargerCoach._boiler_rij(store308.instellingen, "dev-boiler").get("stil_kwh_h") == stil308, "")
+controle("_boiler_factor: verbruik min verlies gedeeld door verbruik",
+         abs(coachmod.ChargerCoach._boiler_factor({"verbruik_kwh_h": 0.3, "stil_kwh_h": 0.12}) - 0.6) < 1e-9
+         and coachmod.ChargerCoach._boiler_factor({"verbruik_kwh_h": 0.3}) == 1.0, "")
+
+# 4. Een andere gasprijs: één bericht met de nieuwe grens, en Overnemen zet hem.
+store308.instellingen["contract"]["gas"] = {"type": "fixed", "price": 1.50}
+coach308._berichten_op = None
+asyncio.run(coach308._async_berichten(store308.instellingen, klok308))
+items308 = asyncio.run(box170(hass308).async_list())
+grens_b308 = [b for b in items308 if b.get("kind") == "boilergrens"]
+nieuw308 = round(1.50 / (9.77 * 0.9) * coachmod.ChargerCoach._boiler_factor(stand308()), 3)
+controle("een bericht met de nieuwe grens, uit het rendement", len(grens_b308) == 1
+         and grens_b308[0]["action"]["grid_below"] == nieuw308 and "€ 1,18" in grens_b308[0]["body"]
+         and "€ 1,50" in grens_b308[0]["body"], f"{grens_b308} {nieuw308}")
+coach308._berichten_op = None
+asyncio.run(coach308._async_berichten(store308.instellingen, klok308 + dt.timedelta(minutes=20)))
+controle("niet elke ronde opnieuw", len([b for b in asyncio.run(box170(hass308).async_list()) if b.get("kind") == "boilergrens"]) == 1, "")
+v308 = _Verbinding264("u-1", "Bewoner")
+asyncio.run(ws139.async_berichten_accept(hass308, v308, {"id": 81, "type": "domotiapp_coach/berichten/accept",
+                                                         "bericht": grens_b308[0]["id"]}))
+b308 = store308.instellingen["devices"][0]["boiler"]
+controle("Overnemen: de nieuwe grens en de gasprijs van nu, en het bericht is gelezen",
+         b308["grid_below"] == nieuw308 and b308["grid_below_gas"] == 1.5
+         and v308.resultaten and all(i["read"] for i in v308.resultaten[-1][1] if i["kind"] == "boilergrens"),
+         f"{b308} {v308.resultaten[-1:]}")
+asyncio.run(ws139.async_berichten_accept(hass308, v308, {"id": 82, "type": "domotiapp_coach/berichten/accept",
+                                                         "bericht": "bestaat-niet"}))
+controle("een bericht zonder voorstel: een fout, niets gezet", v308.fouten and v308.fouten[-1][0] == 82, f"{v308.fouten}")
+# Zonder rendement: naar verhouding.
+from domotiapp_coach import berichten as bm308  # noqa: E402
+verh308 = bm308.boiler_grens_berichten([{"id": "b", "type": "boiler", "name": "Boiler",
+                                          "boiler": {"grid_below": 0.14, "grid_below_gas": 1.18}}], 1.50, False)
+controle("zonder rendement naar verhouding: 0,14 × 1,50 / 1,18", verh308 and verh308[0]["actie"]["grid_below"]
+         == round(0.14 * 1.50 / 1.18, 3), f"{verh308}")
+controle("dynamisch gas: geen bericht", bm308.boiler_grens_berichten(
+    [{"id": "b", "type": "boiler", "boiler": {"grid_below": 0.14, "grid_below_gas": 1.18}}], 1.50, True) == [], "")
+
+# 5. Een gasmeter zonder gasprijs: een herinnering, en weg zodra er een prijs staat. Een ronde zonder gascontract (in
+# stap 2 en 3) maakte hem al.
+herinner308 = [b for b in asyncio.run(box170(hass308).async_list()) if b.get("kind") == "gasprijs"]
+controle("een gasmeter zonder gasprijs: één herinnering, met de knop naar Contract",
+         len(herinner308) == 1, f"{herinner308}")
+controle("en met een prijs is hij weg (gelezen)", herinner308 and herinner308[0]["read"], f"{herinner308}")
+controle("een gasmeter zonder prijs maakt hem, en hij is nog niet gelezen",
+         (b := bm308.gasprijs_bericht(True, None, False)) is not None and b["sleutel"] == bm308.GASPRIJS_SLEUTEL, "")
+controle("zonder gasmeter en zonder prijs: niets", bm308.gasprijs_bericht(False, None, False) is None
+         and bm308.gasprijs_bericht(True, None, True) is None and bm308.gasprijs_bericht(True, 1.2, False) is None, "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

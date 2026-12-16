@@ -182,3 +182,74 @@ def controle_bericht(vandaag: date, oud: str | None, nieuw: dict) -> dict | None
             bedrag=f"€ {getal(verschil, 4)}",
         ),
     }
+
+
+def gasprijs_bericht(gasmeter: bool, gas_m3: float | None, dynamisch: bool) -> dict | None:
+    """Een herinnering als er een gasmeter is maar geen gasprijs bij Contract (v0.277.0).
+
+    Een bewoner van een klantwoning op 16-12-2026: "Indien een gebruiker geen gasprijs heeft ingevuld, kun je hem
+    hieraan herinneren." Zonder gasmeter en zonder prijs niets: dan is er geen gas. Eén keer (de sleutel), en zodra er
+    een prijs staat haalt de coach hem weg (`GASPRIJS_SLEUTEL`).
+    """
+    if not gasmeter or dynamisch or (gas_m3 or 0) > 0:
+        return None
+    return {
+        "sleutel": GASPRIJS_SLEUTEL,
+        "soort": "gasprijs",
+        "titel": t("Vul je gasprijs in"),
+        "tekst": t("Je hebt een gasmeter, maar er staat geen gasprijs bij Contract. Vul hem in, dan rekent Historie je "
+                   "gas in euro's en kan de boiler de prijs van de ketel gebruiken."),
+    }
+
+
+GASPRIJS_SLEUTEL = "gasprijs:ontbreekt"
+
+
+def boiler_grens_berichten(devices: list, gas_m3: float | None, dynamisch: bool,
+                           factoren: dict | None = None) -> list[dict]:
+    """Een bericht per boiler als de gasprijs anders is dan toen de grens voor het net gezet werd (v0.277.0).
+
+    Een bewoner van een klantwoning op 16-12-2026: "Als een gebruiker de gasprijs verandert, moet de coach wel de
+    suggestie geven om de drempelwaarde ook aan te passen." Met het rendement van de ketel precies (`gas_grens`), anders
+    naar verhouding. Met een knop Overnemen (`actie`); de coach past de grens nooit zelf aan. Bij dynamisch gas niet:
+    daar volgt de grens de gasprijs van elke dag al.
+    """
+    from .planner import gas_grens
+
+    if dynamisch or not gas_m3 or gas_m3 <= 0:
+        return []
+    uit = []
+    for device in devices or []:
+        if not isinstance(device, dict) or device.get("type") != "boiler":
+            continue
+        bron = device.get("boiler") if isinstance(device.get("boiler"), dict) else {}
+        try:
+            grens = float(bron.get("grid_below"))
+            toen = float(bron.get("grid_below_gas"))
+        except (TypeError, ValueError):
+            continue
+        if grens <= 0 or toen <= 0 or abs(gas_m3 - toen) < 0.005:
+            continue
+        try:
+            rendement = float(bron.get("gas_efficiency"))
+        except (TypeError, ValueError):
+            rendement = None
+        nieuw = gas_grens(gas_m3, rendement, (factoren or {}).get(device.get("id"), 1.0)) if rendement else None
+        if nieuw is None:
+            nieuw = grens * gas_m3 / toen
+        nieuw = round(nieuw, 3)
+        naam = device.get("name") or t("de boiler")
+        uit.append({
+            "sleutel": f"boilergrens:{device.get('id')}:{gas_m3:.4f}",
+            "soort": "boilergrens",
+            "titel": t("Je gasprijs is anders: ook je grens voor {naam}?", naam=naam),
+            "tekst": t(
+                "Je gasprijs ging van {toen} naar {nu} per m³. De boiler warmt van het net alleen onder {grens} per kWh; "
+                "met dezelfde ketel wordt dat {nieuw}.",
+                toen=f"€ {getal(toen, 2)}", nu=f"€ {getal(gas_m3, 2)}", grens=f"€ {getal(grens, 2)}",
+                nieuw=f"€ {getal(nieuw, 2)}",
+            ),
+            "actie": {"soort": "boiler_grens", "device": device.get("id"), "grid_below": nieuw,
+                      "grid_below_gas": round(gas_m3, 4)},
+        })
+    return uit

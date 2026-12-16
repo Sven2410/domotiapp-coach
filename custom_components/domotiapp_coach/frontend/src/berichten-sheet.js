@@ -37,7 +37,11 @@ export function wanneerTekst(iso, nu = huisNu()) {
 // Een bericht dat ergens heen wijst krijgt een knop erheen, in plaats van een
 // tabblad in de tekst (v0.130.1). De bewoner van de eerste woning op 19-10-2026,
 // bij "Kijk onder Voorkeuren": "voorkeuren ken ik niet".
-const NAAR = { prijs: { id: "contract", tekst: nt("Bekijk je energieprijs") } };
+const NAAR = {
+  prijs: { id: "contract", tekst: nt("Bekijk je energieprijs") },
+  // Een gasmeter zonder gasprijs (v0.277.0).
+  gasprijs: { id: "contract", tekst: nt("Naar Contract") },
+};
 
 /** De lijst als html: nieuwste bovenaan, ongelezen met een knop "Gelezen". */
 export function berichtenHtml(items, nu = huisNu()) {
@@ -50,8 +54,9 @@ export function berichtenHtml(items, nu = huisNu()) {
         <span class="b-wanneer">${esc(wanneerTekst(b.at, nu))}</span>
       </div>
       <p>${esc(b.body)}</p>
-      ${NAAR[b.kind] || !b.read ? `<div class="knoppen">
+      ${NAAR[b.kind] || !b.read || b.action ? `<div class="knoppen">
         ${NAAR[b.kind] ? `<button type="button" class="gelezen-knop naar" data-naar="${esc(NAAR[b.kind].id)}">${esc(t(NAAR[b.kind].tekst))}${icons.chevronRight}</button>` : ""}
+        ${b.action && !b.read ? `<button type="button" class="gelezen-knop naar" data-overnemen="${esc(b.id)}">${icons.check}<span>${t("Overnemen")}</span></button>` : ""}
         ${b.read ? "" : `<button type="button" class="gelezen-knop" data-gelezen="${esc(b.id)}">${icons.check}<span>${t("Gelezen")}</span></button>`}
       </div>` : ""}
     </article>`).join("");
@@ -115,6 +120,9 @@ export class DacBerichtenSheet extends DacElement {
     this.$("#lijst").addEventListener("click", (event) => {
       const knop = event.target?.closest?.("[data-gelezen]");
       if (knop) this.fire("dac-bericht-gelezen", { id: knop.dataset.gelezen });
+      // Overnemen wat het bericht voorstelt (v0.277.0): de grens van de boiler bij een andere gasprijs.
+      const over = event.target?.closest?.("[data-overnemen]");
+      if (over) this.fire("dac-bericht-overnemen", { id: over.dataset.overnemen });
       const naar = event.target?.closest?.("[data-naar]");
       if (naar) {
         dialog.close();
