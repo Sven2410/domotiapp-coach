@@ -2604,6 +2604,10 @@ class Wereld:
         if actie == "snelladen":
             coach.async_boost("paal", bool(arg))
             return "snelladen aan" if arg else "snelladen uit"
+        if actie == "boiler_hand":
+            # De bewoner zet de stekker van de boiler zelf om, met de knop of de app, buiten de coach om (v0.279.0).
+            self.boiler.aan = bool(arg)
+            return "de boiler met de hand aan" if arg else "de boiler met de hand uit"
         if actie == "boiler_opwarmen":
             # Nu opwarmen op de boilerkaart (v0.276.0).
             coach.async_boost("boiler", bool(arg))

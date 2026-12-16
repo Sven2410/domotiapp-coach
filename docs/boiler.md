@@ -312,3 +312,50 @@ de proef "boiler: van het net alleen onder een grens" in test_rapport.mjs. Het b
 Warmt de boiler van het net, dan staat een batterij standaard stil; met het vinkje "De accu mag de boiler helpen." bij
 de batterij helpt ze boven haar grens. Het besluit van de boiler zegt of hij van het net warmt (`from_grid`). Zie
 docs/batterij.md.
+
+## De bewoner wint: met de hand aan of uit, en een tweede tik op Nu opwarmen (v0.279.0)
+
+Een bewoner op 16-12-2026 zette de stekker van zijn boiler met de knop aan (17:16:52), en een seconde later zette de
+coach hem weer uit: het schema hield de stroom eraf tot een goedkoop uur, en de coach zag niet wie de stekker aanzette.
+Na de uitgave van Nu opwarmen tikte hij om 18:12:38 op "Warmt op tot vol" om te stoppen. Dat zette Nu opwarmen uit,
+maar de regel `afmaken` (v0.269.0) hield de stroom erop: "De boiler vraagt nog warmte, dus hij maakt deze beurt af."
+Om 18:19:21 zette hij de stekker met de knop uit, en om 18:19:22 zette de coach hem weer aan. De bewoner: "Hij is nu
+zelfs al niet uit te zetten." De eigenaar: "Dat de bewoner zijn eigen stekker niet uit krijgt, is het ergste wat een
+sturing kan doen."
+
+**Wie de stekker omzette.** De coach onthoudt wat hij wil (`opdracht` in de boilersessie): hij zet het vóór hij
+schakelt (`_async_boiler_zetten`), en elke ronde waarin de stekker staat zoals hij wil. Wisselt de stekker tussen twee
+rondes van aan naar uit of andersom, en is de nieuwe stand niet wat de coach wil, dan zette de bewoner hem om
+(`_boiler_hand`): met de knop, de app van de stekker, een dashboard of een automatisering. Twee dingen tellen niet:
+
+- een opdracht die niet aankwam, want dan wisselt er niets en schrijft de coach hem gewoon opnieuw;
+- een stekker die via onbereikbaar terugkomt, want die zette niemand om (een stroomstoring).
+
+Alleen als de coach de boiler stuurt, met het schema aan. Anders wint de bewoner al.
+
+**Met de hand aan is Nu opwarmen**: tot het vat vol is, zonder grens (ook de gasgrens niet), en daarna weer het schema.
+**Met de hand uit blijft uit**, ook tijdens Nu opwarmen of een beurt die hij afmaakt, tot zijn volgende geplande beurt:
+de regel `hand-uit` houdt elk besluit om aan te gaan tegen, tot de coach hem zelf niet meer aan wil, of er een nieuwe
+klaar-tijd is (`hand_uit`, `hand_uit_tot`). Een tik op Nu opwarmen wint daarvan. Allebei een regel in de geschiedenis,
+geen melding op de telefoon: "Je zette de boiler zelf aan. Hij blijft aan tot het vat vol is en volgt daarna weer het
+schema." Of: "Je zette de boiler zelf uit. Hij blijft uit tot zijn volgende geplande beurt."
+
+**Een tweede tik op Nu opwarmen zet de stroom eraf**: die beurt maakt hij niet af (`niet_afmaken`, tot de coach de
+stroom weer zelf erop zet). Valt die tik in een gepland blok, dan blijft hij aan voor dat blok.
+
+Alles overleeft een herstart: `_boost` stond al in de opslag, en `opdracht`, `hand_uit`, `hand_uit_tot` en
+`niet_afmaken` staan in het geheugen van de boilersessie. De stand van de vorige ronde (`gezien`) niet: na een
+herstart begint de vergelijking opnieuw, zodat de opstart zelf geen hand is.
+
+Op het overzicht draait de ring om de knop zolang Nu opwarmen loopt, zoals bij de batterij. De bewoner: "Deze zou ik
+ook met zo'n draaiende ring maken, zoals bij de accu."
+
+In het virtuele huis, `boiler-hand-aan` (dynamisch, geen zon, klaar om 07:00): om 17:15 op een duur uur met de hand
+aan, herstart om 17:45. Hij blijft aan als Nu opwarmen tot het vat om 18:55 vol is, en daarna komen er voor 07:00 alleen
+de gewone proeven en een kleine aanvulling op het goedkoopste uur bij: 4,0 kWh in totaal, 5,8 kWh in het vat op de
+klaar-tijd, geen melding.
+
+Proeven: 309 in test_coach.py (met de hand aan zonder opdracht van de coach, tot vol, door een herstart heen; een tweede
+tik terwijl het element trekt; met de hand uit tijdens Nu opwarmen en tijdens een geplande beurt, door een herstart
+heen; een tik op Nu opwarmen daarna; een nieuwe klaar-tijd; een stekker die de opdracht niet aanneemt; onbereikbaar en
+dan uit), en het scenario. Niet in het echt beproefd.

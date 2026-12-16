@@ -6172,7 +6172,7 @@ proef("boiler: de knop Nu opwarmen met het schema aan, de beurt tegen legionella
   const kaart = (besluit) => {
     const el = Object.create(Overzicht.prototype);
     const dom = new Map();
-    el.$ = (sel) => { if (!dom.has(sel)) dom.set(sel, { ...nepEl(), classList: { toggle() {} } }); return dom.get(sel); };
+    el.$ = (sel) => { if (!dom.has(sel)) dom.set(sel, { ...nepEl(), classList: { toggle(naam, aan) { this[naam] = aan; } } }); return dom.get(sel); };
     el.$$ = () => [];
     el.coach_ = { b: { kind: "boiler", level: "steer", applied: true, at: new Date().toISOString(), reason: "", ...besluit } };
     el.paintCoach_(0, { id: "b", type: "boiler", name: "Boiler" });
@@ -6182,6 +6182,8 @@ proef("boiler: de knop Nu opwarmen met het schema aan, de beurt tegen legionella
   assert.equal(aan.knop.hidden, false, "met het schema aan staat Nu opwarmen er");
   assert.equal(aan.tekst.textContent, "Nu opwarmen");
   assert.equal(kaart({ rule: "nu-opwarmen", boost: true }).tekst.textContent, "Warmt op tot vol");
+  // De ring om de knop, zoals bij de batterij (v0.279.0); hij draait alleen als de knop ingedrukt is (aria-pressed).
+  assert.equal(kaart({ rule: "nu-opwarmen", boost: true }).knop.classList.ring, true, "de ring bij Nu opwarmen");
   assert.equal(kaart({ rule: "schema-uit", boost: false }).knop.hidden, true, "met het schema uit niet: dan staat de stroom er toch op");
   assert.equal(kaart({ rule: "wait-for-cheap", level: "advise" }).knop.hidden, true, "zonder sturen niet");
 

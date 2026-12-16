@@ -2246,8 +2246,9 @@ class DacViewOverview extends DacElement {
       boostIcoon.innerHTML = icons[wilIcoon];
     }
 
-    // De ring om de knop zolang vol of leeg laden loopt, alleen bij de batterij.
-    boost.classList.toggle("ring", batterij);
+    // De ring om de knop zolang vol of leeg laden loopt bij de batterij, en Nu opwarmen bij de boiler (v0.279.0).
+    // Een bewoner op 16-12-2026: "Deze zou ik ook met zo'n draaiende ring maken, zoals bij de accu."
+    boost.classList.toggle("ring", batterij || boiler);
     const leeg = this.$(`[data-drain="${slot}"]`);
     const magLeeg = handmatig;
     leeg.hidden = !magLeeg;
