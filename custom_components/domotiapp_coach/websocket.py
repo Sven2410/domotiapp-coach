@@ -281,6 +281,8 @@ _BOILER = _schema(
         vol.Optional("sun_from_w", default=None): _LEEG_OF(int, 1, 20000),
         vol.Optional("sun_hysteresis_w", default=None): _LEEG_OF(int, 0, 20000),
         vol.Optional("sun_overrun_min", default=None): _LEEG_OF(int, 0, 240),
+        # Eén keer per week helemaal heet, tegen legionella (v0.276.0); leeg is aan.
+        vol.Optional("legionella", default=None): vol.Any(None, bool),
     }
 )
 _BOILER_VOORKEUREN = vol.Schema(
@@ -288,6 +290,7 @@ _BOILER_VOORKEUREN = vol.Schema(
         vol.Optional("sun_from_w"): _LEEG_OF(int, 1, 20000),
         vol.Optional("sun_hysteresis_w"): _LEEG_OF(int, 0, 20000),
         vol.Optional("sun_overrun_min"): _LEEG_OF(int, 0, 240),
+        vol.Optional("legionella"): bool,
     }
 )
 

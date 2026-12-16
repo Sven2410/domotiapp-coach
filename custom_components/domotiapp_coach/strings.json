@@ -72,6 +72,9 @@
       },
       "vakantiestand": {
         "name": "Holiday mode"
+      },
+      "nu_opwarmen": {
+        "name": "Heat up now"
       }
     },
     "time": {

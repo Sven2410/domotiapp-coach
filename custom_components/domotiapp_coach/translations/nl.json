@@ -72,6 +72,9 @@
       },
       "vakantiestand": {
         "name": "Vakantiestand"
+      },
+      "nu_opwarmen": {
+        "name": "Nu opwarmen"
       }
     },
     "time": {

@@ -648,7 +648,8 @@ proef("een boiler vraagt om twee dingen en verder niets", () => {
   const leeg = { type: "boiler", controllable: true };
   // De velden van het type, zonder dat er een merk gekozen hoeft te worden.
   assert.deepEqual(brandsFor("boiler"), []);
-  assert.deepEqual(brandFields(leeg).map((f) => f.key), ["switch"]);
+  // Sinds v0.276.0 met een temperatuur erbij, als keuze: voor de beurt tegen legionella.
+  assert.deepEqual(brandFields(leeg).map((f) => f.key), ["switch", "temperature"]);
   // En allebei zijn ze nodig zodra hij mag sturen: zonder schakelaar kan hij
   // niets, zonder vermogen ziet hij niet dat het vat vol is.
   assert.deepEqual(missingForControl(leeg), ["Vermogenssensor", "Schakelaar"]);
@@ -3330,7 +3331,7 @@ proef("de knoppen van de batterij hebben eigen iconen: een accu met een pijl eri
   const knop = bron.indexOf('data-drain="${slot}" aria-pressed');
   const leeg = bron.slice(knop, bron.indexOf('data-drain-text="${slot}"', knop));
   assert.ok(leeg.includes("icons.accuLeeg") && !leeg.includes("icons.pause"), "leegladen draagt de accu met de pijl eruit");
-  assert.ok(bron.includes('const wilIcoon = batterij ? "accuVol" : "bolt"'), "vol laden draagt de accu met de pijl erin, de paal de bliksem");
+  assert.ok(bron.includes('const wilIcoon = batterij ? "accuVol" : boiler ? "vlam" : "bolt"'), "vol laden draagt de accu met de pijl erin, de paal de bliksem, de boiler de vlam");
 });
 
 // Sinds v0.141.0 is het vak "tot 50 %" weg: "Nu vol laden" en "Nu leegladen" openen
@@ -6163,6 +6164,56 @@ proef("boiler: aan vanaf zonoverschot, hysterese en nalooptijd, onder het schema
   // Met het schema uit stuurt de coach niet: dan geen drempel (schedule-sheet.js).
   const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
   assert.ok(bron.includes('(device.type === "boiler" && !this.plan_().enabled)'));
+});
+
+// --- De boiler: Nu opwarmen, en een keer per week helemaal heet (v0.276.0) ----------------
+proef("boiler: de knop Nu opwarmen met het schema aan, de beurt tegen legionella en Laatst helemaal heet (v0.276.0)", async () => {
+  const Overzicht = geregistreerd.get("dac-view-overview");
+  const kaart = (besluit) => {
+    const el = Object.create(Overzicht.prototype);
+    const dom = new Map();
+    el.$ = (sel) => { if (!dom.has(sel)) dom.set(sel, { ...nepEl(), classList: { toggle() {} } }); return dom.get(sel); };
+    el.$$ = () => [];
+    el.coach_ = { b: { kind: "boiler", level: "steer", applied: true, at: new Date().toISOString(), reason: "", ...besluit } };
+    el.paintCoach_(0, { id: "b", type: "boiler", name: "Boiler" });
+    return { knop: dom.get('[data-boost="0"]'), tekst: dom.get('[data-boost-text="0"]') };
+  };
+  const aan = kaart({ rule: "wait-for-cheap", boost: false });
+  assert.equal(aan.knop.hidden, false, "met het schema aan staat Nu opwarmen er");
+  assert.equal(aan.tekst.textContent, "Nu opwarmen");
+  assert.equal(kaart({ rule: "nu-opwarmen", boost: true }).tekst.textContent, "Warmt op tot vol");
+  assert.equal(kaart({ rule: "schema-uit", boost: false }).knop.hidden, true, "met het schema uit niet: dan staat de stroom er toch op");
+  assert.equal(kaart({ rule: "wait-for-cheap", level: "advise" }).knop.hidden, true, "zonder sturen niet");
+
+  const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");
+  const html = vk.voorkeurHtml({ id: "b", type: "boiler" }, { heatW: 2400 });
+  assert.ok(html.includes('data-vk-boiler="legionella"') && html.includes("Eén keer per week helemaal heet."));
+  assert.ok(html.includes("60 °C"), "de uitleg over de knop van de boiler");
+  const veld = { dataset: { vkBoiler: "legionella" }, type: "checkbox", checked: false, value: "" };
+  assert.deepEqual(vk.voorkeurWijziging(veld), { boiler: { legionella: false } });
+  // Standaard aan, en de waarschuwing alleen als hij uit staat.
+  const vul = (device) => {
+    const vinkje = { dataset: { vkBoiler: "legionella" }, type: "checkbox", checked: null };
+    const waarschuwing = { hidden: null };
+    const root = {
+      querySelectorAll: (sel) => (sel === "[data-vk-boiler]" ? [vinkje] : []),
+      querySelector: (sel) => (sel === "[data-vk-legionella-uit]" ? waarschuwing : null),
+    };
+    vk.vulVoorkeuren(root, device);
+    return { aan: vinkje.checked, waarschuwing: !waarschuwing.hidden };
+  };
+  assert.deepEqual(vul({ id: "b", type: "boiler" }), { aan: true, waarschuwing: false }, "standaard aan, ook voor een boiler die er al stond");
+  assert.deepEqual(vul({ id: "b", type: "boiler", boiler: { legionella: false } }), { aan: false, waarschuwing: true });
+
+  const ds = await import("../custom_components/domotiapp_coach/frontend/src/data-source.js");
+  const nu = new Date(2026, 11, 16, 15, 0);
+  assert.equal(ds.heetTekst("2026-12-16T06:10:00", nu), "vandaag 06:10");
+  assert.match(ds.heetTekst("2026-12-14T14:10:00", nu), /^maandag 14:10$/);
+  assert.match(ds.heetTekst("2026-12-01T14:10:00", nu), /^1 december 14:10$/);
+  assert.equal(ds.heetTekst(null, nu), "nog niet gemeten");
+  const devs = await import("../custom_components/domotiapp_coach/frontend/src/devices.js");
+  assert.deepEqual(devs.typeFields({ type: "boiler" }).map((f) => [f.key, Boolean(f.needed)]),
+    [["switch", true], ["temperature", false]], "de temperatuur is een keuze, geen eis");
 });
 
 // --- Growatt: alleen uitlezen (v0.123.0) -------------------------------------------

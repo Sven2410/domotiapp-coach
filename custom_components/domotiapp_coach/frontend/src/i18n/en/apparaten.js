@@ -325,6 +325,7 @@ export const APPARATEN = {
   "Een eigen sensor in de kamer. Atlantic Cozytouch geeft de temperatuur die de airco meet niet door, dus zonder deze sensor weet de coach niet wanneer hij aan moet.":
     "A separate sensor in the room. Atlantic Cozytouch does not pass on the temperature the air conditioner measures, so without this sensor the coach does not know when to switch it on.",
   "Schakelaar": "Switch",
+  "Optioneel: de temperatuur van het water in het vat. Dan telt de wekelijkse beurt tegen legionella pas vanaf 60 °C, en krijg je een melding als de boiler daar niet komt.": "Optional: the temperature of the water in the tank. The weekly run against legionella then only counts from 60 °C, and you get a notification if the water heater does not get there.",
   "De smart plug, schakelaar of het relais waarmee de boiler stroom krijgt. Hier zet de coach hem mee aan en uit; hoe warm het water wordt blijft aan de thermostaat van de boiler zelf.":
     "The smart plug, switch or relay that powers the water heater. The coach turns it on and off with it; how hot the water gets is left to the water heater's own thermostat.",
   "Stroom staat erop": "Powered",

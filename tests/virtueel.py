@@ -2596,6 +2596,10 @@ class Wereld:
         if actie == "snelladen":
             coach.async_boost("paal", bool(arg))
             return "snelladen aan" if arg else "snelladen uit"
+        if actie == "boiler_opwarmen":
+            # Nu opwarmen op de boilerkaart (v0.276.0).
+            coach.async_boost("boiler", bool(arg))
+            return "Nu opwarmen aan" if arg else "Nu opwarmen uit"
         if actie == "melding_antwoord":
             # De bewoner tikt in de melding met de vraag op een knop of typt de stand (v0.232.0, v0.259.0). Met "echt" de
             # stand die de auto werkelijk heeft.
@@ -3140,7 +3144,7 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 if toon:
                     print(f"{nu:%a %H:%M}  >> {tekst}")
                 # Een knop of een kabel wekt de coach meteen, net als in HA.
-                if actie in ("pauze", "snelladen", "kabel_uit", "kabel_in"):
+                if actie in ("pauze", "snelladen", "kabel_uit", "kabel_in", "boiler_opwarmen"):
                     laatste_ronde = None
             wereld.meet()
             wereld.publiceer(hass)

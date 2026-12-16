@@ -910,9 +910,28 @@ function deviceDetails(feed, device, settings) {
     rows.push({ label: t("Element"), text: getal(geleerd.heat_w ? geleerd.heat_w / 1000 : null, "kW", 1) });
     rows.push({ label: t("Vol vat"), text: getal(geleerd.vol_kwh, "kWh", 1) });
     rows.push({ label: t("Eruit per uur"), text: getal(geleerd.verbruik_kwh_h, "kWh", 2) });
+    // Laatst helemaal heet (v0.276.0), zodat de bewoner ziet dat de beurt tegen legionella gebeurt.
+    if (device.boiler?.legionella !== false) {
+      rows.push({ label: t("Laatst helemaal heet"), text: heetTekst(geleerd.heet_op ?? geleerd.vol_sinds) });
+    }
   }
 
   return rows;
+}
+
+/**
+ * Wanneer de boiler voor het laatst helemaal heet was (v0.276.0): "vandaag 14:10", "maandag 14:10", of de datum als
+ * het langer dan een week geleden is. De coach schrijft de tijd van het huis zonder tijdzone.
+ */
+export function heetTekst(raw, nu = huisNu()) {
+  const d = raw ? new Date(raw) : null;
+  if (!d || Number.isNaN(d.getTime())) return t("nog niet gemeten");
+  const klok = d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  const dag = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const dagen = Math.round((dag(nu) - dag(d)) / 86400000);
+  if (dagen <= 0) return t("vandaag {klok}", { klok });
+  if (dagen < 7) return `${d.toLocaleDateString(locale(), { weekday: "long" })} ${klok}`;
+  return `${d.toLocaleDateString(locale(), { day: "numeric", month: "long" })} ${klok}`;
 }
 
 /**

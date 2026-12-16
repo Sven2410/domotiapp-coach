@@ -1393,7 +1393,19 @@ const BOILER_SWITCH_FIELD = {
  * De entiteiten die bij een type horen zonder dat er een merk aan te pas komt.
  * Een boiler is overal dezelfde boiler; een laadpaal is dat niet.
  */
-const FIELDS_BY_TYPE = new Map([["boiler", [BOILER_SWITCH_FIELD]]]);
+/**
+ * Optioneel de temperatuur van het vat (v0.276.0): dan telt de wekelijkse beurt tegen legionella pas vanaf 60 °C, en
+ * zegt de coach het als de boiler daar niet komt. Zonder sensor is een vol vat heet.
+ */
+const BOILER_TEMP_FIELD = {
+  key: "temperature",
+  label: nt("Temperatuur"),
+  hint: nt("Optioneel: de temperatuur van het water in het vat. Dan telt de wekelijkse beurt tegen legionella pas vanaf 60 °C, en krijg je een melding als de boiler daar niet komt."),
+  filter: "temperature",
+  decimals: 1,
+};
+
+const FIELDS_BY_TYPE = new Map([["boiler", [BOILER_SWITCH_FIELD, BOILER_TEMP_FIELD]]]);
 
 /** De velden van dit type, los van welk merk er gekozen is. */
 export const typeFields = (device) => FIELDS_BY_TYPE.get(device?.type) ?? [];

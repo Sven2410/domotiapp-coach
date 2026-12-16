@@ -4106,6 +4106,62 @@ b84 = planner.plan_boiler(N84, [], planner.Tariff(), planner.Forecast(), V84,
                           dataclasses.replace(VOL84, vol_sinds=dt.datetime(2026, 9, 7, 10, 55)), surplus_w=1200.0)
 controle("plan_boiler: een vat dat net vol was blijft uit", not b84.charge and b84.rule == "genoeg", f"{b84}")
 
+
+print("=== 85. de boiler: Nu opwarmen, en een keer per week helemaal heet tegen legionella (v0.276.0) ===")
+# Werkbonnen boiler-nu-vol en boiler-legionella. Nu opwarmen gaat over alles heen tot het vat vol is; de beurt tegen
+# legionella komt na zeven dagen zonder heet vat, op het goedkoopste moment binnen een dag, en loopt dan tot vol.
+N85 = dt.datetime(2026, 12, 16, 15, 0)   # een woensdag
+HEET85 = dt.datetime(2026, 12, 9, 6, 30)  # een week geleden helemaal heet
+controle("legionella_voor: zeven dagen na het laatste hete vat, een dag ruimte",
+         planner.legionella_voor(N85, True, HEET85) == (dt.datetime(2026, 12, 16, 6, 30), dt.datetime(2026, 12, 17, 6, 30))
+         and planner.legionella_voor(N85, True, dt.datetime(2026, 12, 9, 15, 1)) is None, "")
+controle("legionella_voor: uit, of nooit heet gezien: niets",
+         planner.legionella_voor(N85, False, HEET85) is None and planner.legionella_voor(N85, True, None) is None, "")
+controle("de instelling staat standaard aan, ook voor een boiler die er al stond",
+         planner.boiler_legionella_aan({}) and planner.boiler_legionella_aan({"boiler": {"sun_from_w": 1000}})
+         and planner.boiler_legionella_aan({"boiler": {"legionella": None}})
+         and not planner.boiler_legionella_aan({"boiler": {"legionella": False}}), "")
+# Een vat dat vol is volgens de som, op een duur uur. Prijzen: 15:00 tot 03:00 duur, 03:00 tot 05:00 goedkoop.
+PRIJZEN85 = [{"start": N85.replace(minute=0) + dt.timedelta(hours=u), "end": N85.replace(minute=0) + dt.timedelta(hours=u + 1),
+              "price": 0.12 if 12 <= u < 14 else 0.33} for u in range(0, 24)]
+V85 = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 17, 7, 0))
+VOL85 = planner.Boiler(heat_w=2400.0, vol_kwh=6.0, verbruik_kwh_h=0.01, vol_sinds=dt.datetime(2026, 12, 16, 12, 0))
+vanaf85, voor85 = planner.legionella_voor(N85, True, HEET85)
+heet85 = dataclasses.replace(VOL85, heet_vanaf=vanaf85, heet_voor=voor85)
+
+
+def boiler85(b, now=N85, prijzen=PRIJZEN85, surplus=None, w=V85):
+    return planner.plan_boiler(now, prijzen, planner.Tariff(), planner.Forecast(), w, b, surplus_w=surplus)
+
+
+controle("zonder beurt: genoeg warm water, niets", boiler85(VOL85).rule == "genoeg"
+         and boiler85(VOL85, now=dt.datetime(2026, 12, 17, 3, 0)).rule == "genoeg", f"{boiler85(VOL85)}")
+controle("met de beurt: op een duur uur wacht hij op het goedkoopste moment",
+         not boiler85(heet85).charge, f"{boiler85(heet85)}")
+nacht85 = boiler85(heet85, now=dt.datetime(2026, 12, 17, 3, 0))
+controle("in het goedkope uur: aan, tegen legionella, ook al zit er genoeg in",
+         nacht85.charge and nacht85.rule == "legionella" and "legionella" in nacht85.reason, f"{nacht85}")
+laat85 = boiler85(heet85, now=dt.datetime(2026, 12, 17, 6, 0))
+controle("vlak voor het eind van de ruimte: aan, ook op een duur uur", laat85.charge and laat85.rule == "legionella", f"{laat85}")
+loopt85 = boiler85(dataclasses.replace(heet85, heet_loopt=True, on=True))
+controle("een beurt die loopt gaat door tot vol, op elk uur", loopt85.charge and loopt85.rule == "legionella", f"{loopt85}")
+controle("een vol vat (gemeten) gaat voor: dan uit",
+         boiler85(dataclasses.replace(heet85, heet_loopt=True, on=True, full=True)).rule == "full", "")
+# De avondpiek van een vast contract kiest hij niet zolang er tijd is.
+piek85 = boiler85(heet85, now=dt.datetime(2026, 12, 16, 18, 0), prijzen=[])
+controle("vast contract, in de avondpiek met tijd genoeg: niet aan", not piek85.charge, f"{piek85}")
+# Nu opwarmen: aan, over alles heen, maar niet met het schema uit of een vol vat.
+nu85 = dataclasses.replace(VOL85, nu_vol=True)
+controle("Nu opwarmen: aan op een duur uur met een vol vat volgens de som", boiler85(nu85).charge
+         and boiler85(nu85).rule == "nu-opwarmen", f"{boiler85(nu85)}")
+controle("Nu opwarmen: ook in de avondpiek van een vast contract", boiler85(nu85, now=dt.datetime(2026, 12, 16, 18, 30), prijzen=[]).rule
+         == "nu-opwarmen", "")
+controle("Nu opwarmen: gemeten vol gaat voor, en met het schema uit het schema",
+         boiler85(dataclasses.replace(nu85, full=True, on=True)).rule == "full"
+         and boiler85(nu85, w=planner.Window(enabled=False)).rule == "schema-uit", "")
+controle("Nu opwarmen gaat over een boiler die de coach nog niet kent heen",
+         boiler85(planner.Boiler(nu_vol=True)).rule == "nu-opwarmen", "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

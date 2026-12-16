@@ -142,7 +142,9 @@ from .planner import (
     Boiler,
     BOILER_KIJKEN,
     BOILER_STIL_MIN,
+    LEGIONELLA_C,
     BOILER_ZON_REGELS,
+    boiler_legionella_aan,
     boiler_zon_instelling,
     MEER_KLAAR_TYPES,
     BOILER_VERDACHT,
@@ -150,6 +152,7 @@ from .planner import (
     DRAAIT,
     KLAAR,
     boiler_nodig,
+    legionella_voor,
     plan_boiler,
     plan_programma,
     price_now,
@@ -960,7 +963,8 @@ BRON_WACHT_PAAL = ("cheap-hour", "easy-pace")
 BRON_WACHT_BOILER = ("cheapest-hour",)
 # Waarvoor de coach een boiler aanzette als hij een beurt afmaakt (v0.269.0, `_one_boiler`): om te
 # verwarmen, niet om even te kijken (`proef`).
-BOILER_AFMAKEN = ("deadline", "cheapest-hour", "zon", "zon-drempel", "zon-naloop", "leren", "afmaken")
+BOILER_AFMAKEN = ("deadline", "cheapest-hour", "zon", "zon-drempel", "zon-naloop", "leren", "afmaken", "nu-opwarmen",
+                  "legionella")
 BRON_WACHT_PROGRAMMA = ("cheapest-start",)
 # Hoeveel uur vooruit de zon uit de eigen opwek gaat (v0.151.0): tot morgenavond.
 ZON_VOORUIT_UREN = 40
@@ -8496,6 +8500,16 @@ class ChargerCoach:
             sessie = self._boiler[device_id]
 
         zon_instelling = boiler_zon_instelling(device)
+        # Met het schema uit stuurt de coach niet, en dan is er niets om over heen te gaan (v0.276.0).
+        if not window.enabled and device_id in self._boost:
+            self._boost.discard(device_id)
+            self._remember(device_id)
+        # Eén keer per week helemaal heet (v0.276.0), standaard aan. Het laatste hete vat, of een poging die het niet
+        # haalde (een thermostaat onder 60 °C), zodat hij niet elke dag opnieuw begint. Een boiler van voor deze
+        # uitgave telt vanaf het laatste volle vat.
+        heet_op = max((m for m in (geleerd.get("heet_op") or geleerd.get("vol_sinds"), geleerd.get("heet_poging"))
+                       if m is not None), default=None)
+        heet = legionella_voor(now, window.enabled and boiler_legionella_aan(device), heet_op)
         boiler = Boiler(
             on=aan,
             power_w=watts,
@@ -8525,6 +8539,11 @@ class ChargerCoach:
             zon_naloop=zon_instelling["naloop"],
             zon_draait=aan and sessie.get("reden_aan") in BOILER_ZON_REGELS,
             zon_naloop_tot=sessie.get("zon_naloop_tot"),
+            # Nu opwarmen en de beurt tegen legionella (v0.276.0). Met het schema uit staat de stroom er toch op.
+            nu_vol=window.enabled and device_id in self._boost,
+            heet_vanaf=heet[0] if heet else None,
+            heet_voor=heet[1] if heet else None,
+            heet_loopt=aan and sessie.get("reden_aan") == "legionella",
         )
         # Wat er naar het net zou gaan als deze boiler níet liep. Zonder die
         # correctie zou hij zichzelf uitzetten zodra hij aangaat: hij eet zijn
@@ -8580,7 +8599,8 @@ class ChargerCoach:
 
         # Sinds wanneer er warmte bij moest: het ijkpunt voor Bespaard, net als
         # het inpluggen bij een auto en het vrijgeven bij een vaatwasser.
-        if decision.rule in ("deadline", "cheapest-hour", "wait-for-cheap", "leren", *BOILER_ZON_REGELS):
+        if decision.rule in ("deadline", "cheapest-hour", "wait-for-cheap", "leren", "nu-opwarmen", "legionella",
+                             *BOILER_ZON_REGELS):
             if sessie.get("nodig_sinds") is None:
                 sessie["nodig_sinds"] = now
                 sessie["prijzen"] = list(self._prices(settings))
@@ -8615,7 +8635,11 @@ class ChargerCoach:
                 "use_kwh_h": geleerd.get("verbruik_kwh_h"),
                 "runs": geleerd.get("runs") or 0,
                 "full_at": geleerd["vol_sinds"].isoformat() if geleerd.get("vol_sinds") else None,
+                # Laatst helemaal heet (v0.276.0), voor op de kaart.
+                "hot_at": heet_op.isoformat() if (heet_op := geleerd.get("heet_op") or geleerd.get("vol_sinds")) else None,
             },
+            # Nu opwarmen (v0.276.0), zoals Snelladen bij de auto.
+            "boost": device_id in self._boost,
             "needed_kwh": None if nodig is None else round(nodig, 2),
             "tip": "",
         }
@@ -8820,6 +8844,26 @@ class ChargerCoach:
                     )
                 await self._async_tell(tekst, kritiek=True, plek=self._plek(device))
 
+        if "vol_sinds" in nieuw:
+            # Helemaal heet (v0.276.0): de thermostaat nam niets meer aan. Met een temperatuursensor pas vanaf
+            # `LEGIONELLA_C`; haalt een beurt tegen legionella dat niet, dan één melding, en volgende week opnieuw.
+            temp = _number(self.hass, (device.get("entities") or {}).get("temperature"))
+            if temp is None or temp >= LEGIONELLA_C:
+                nieuw["heet_op"] = now
+            elif sessie.get("reden_aan") == "legionella":
+                nieuw["heet_poging"] = now
+                await self._async_tell(
+                    t("{naam} kwam bij de wekelijkse beurt tegen legionella tot {temp} °C, niet tot {grens} °C. "
+                      "Zet de knop van de boiler op {grens} °C of hoger.",
+                      naam=naam, temp=f"{temp:.0f}", grens=f"{LEGIONELLA_C:.0f}"),
+                    plek=self._plek(device),
+                )
+        if device_id in self._boost:
+            # Nu opwarmen is klaar: het vat is vol (v0.276.0). Alleen in de geschiedenis.
+            self._boost.discard(device_id)
+            self._remember(device_id)
+            await self._async_tell(t("{naam}: het vat is vol. Hij volgt weer het schema.", naam=naam), telefoon=False,
+                                   plek=self._plek(device))
         samen = await self._async_boiler_bewaren(settings, device_id, geleerd, nieuw)
         self._boiler[device_id] = {
             **self._lege_boiler_sessie(now),
@@ -8947,7 +8991,7 @@ class ChargerCoach:
                     uit[sleutel] = None if waarde is None else float(waarde)
                 except (TypeError, ValueError):
                     uit[sleutel] = None
-            for sleutel in ("vol_sinds", "getrokken_op", "vol_echt"):
+            for sleutel in ("vol_sinds", "getrokken_op", "vol_echt", "heet_op", "heet_poging"):
                 moment = _tijdstip(rij.get(sleutel))
                 uit[sleutel] = moment.replace(tzinfo=None) if moment is not None else None
             try:
@@ -8986,6 +9030,9 @@ class ChargerCoach:
             "vol_sinds": samen["vol_sinds"].isoformat() if samen.get("vol_sinds") else None,
             "getrokken_op": samen["getrokken_op"].isoformat() if samen.get("getrokken_op") else None,
             "runs": int(samen.get("runs") or 0),
+            # Laatst helemaal heet, en een beurt tegen legionella die dat niet haalde (v0.276.0).
+            "heet_op": samen["heet_op"].isoformat() if samen.get("heet_op") else None,
+            "heet_poging": samen["heet_poging"].isoformat() if samen.get("heet_poging") else None,
         }
         rows = [
             r for r in (settings.get("boiler_learned") or [])

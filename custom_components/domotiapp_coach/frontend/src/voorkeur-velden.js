@@ -271,7 +271,11 @@ function boiler(device, { heatW = null, onder = false } = {}) {
       t("Hij gaat pas weer uit als het overschot zoveel onder je drempel zakt. Zo springt hij niet aan en uit."))}
     ${getal("data-vk-boiler", "sun_overrun_min", t("Nalooptijd (minuten)"), 'min="0" max="240" step="1"', "0",
       t("Zakt het overschot eronder, bijvoorbeeld door een wolk, dan loopt hij nog zo lang door."))}
-    ${onder ? `<span class="sub">${t("Bij zon staat de boiler niet bovenaan. Wat hoger staat neemt de zon eerst; pas wat daarna over is telt voor de boiler.")}</span>` : ""}`);
+    ${onder ? `<span class="sub">${t("Bij zon staat de boiler niet bovenaan. Wat hoger staat neemt de zon eerst; pas wat daarna over is telt voor de boiler.")}</span>` : ""}`)
+  + blok(t("Tegen legionella"), `
+    ${vink("data-vk-boiler", "legionella", t("Eén keer per week helemaal heet."),
+      t("Was het vat zeven dagen niet vol, dan warmt de coach het helemaal op, op het goedkoopste moment binnen een dag. Zet de knop van je boiler op 60 °C of hoger: de coach laat hem opwarmen tot die stand."))}
+    <span class="sub" data-vk-legionella-uit hidden>${t("Zonder deze beurt kan legionella groeien als het vat lang lauw blijft. Zet dit alleen uit als je boiler zelf een legionellaronde heeft.")}</span>`);
 }
 
 /**
@@ -320,8 +324,12 @@ export function vulVoorkeuren(root, device, actief = null, contract = null, gebr
     zet(el, (device?.airco ?? {})[sleutel] ?? (sleutel === "run_on" ? "zon" : undefined));
   }
   for (const el of root.querySelectorAll("[data-vk-boiler]")) {
-    zet(el, (device?.boiler ?? {})[el.dataset.vkBoiler]);
+    // De beurt tegen legionella staat standaard aan (v0.276.0).
+    const sleutel = el.dataset.vkBoiler;
+    zet(el, sleutel === "legionella" ? device?.boiler?.legionella !== false : (device?.boiler ?? {})[sleutel]);
   }
+  const legionellaUit = root.querySelector?.("[data-vk-legionella-uit]");
+  if (legionellaUit) legionellaUit.hidden = device?.boiler?.legionella !== false;
   for (const el of root.querySelectorAll("[data-vk-auto]")) {
     const [id, sleutel] = el.dataset.vkAuto.split(":");
     const auto = (device?.cars ?? []).find((c) => c.id === id);
@@ -504,6 +512,7 @@ export function voorkeurWijziging(el) {
   if (el.dataset.vkBoiler) {
     // Leeg is zoals het was; nul of minder bij de drempel ook (de server weigert 0).
     const sleutel = el.dataset.vkBoiler;
+    if (el.type === "checkbox") return { boiler: { [sleutel]: el.checked } };
     const n = getalVan();
     if (n === null || (sleutel === "sun_from_w" && n <= 0)) return { boiler: { [sleutel]: null } };
     if (!Number.isFinite(n)) return null;

@@ -1988,6 +1988,40 @@ if (vl := v("auto-twee-tijden-vast")):
              laadt_piek and all(r.regel.startswith("deadline") for r in laadt_piek),
              f"{sorted({r.regel for r in laadt_piek})}")
 
+# Nu opwarmen en een keer per week helemaal heet (v0.276.0).
+if (vn := v("boiler-nu-vol")):
+    aan_n = [(t.replace(second=0, microsecond=0), a) for t, a in vn.boiler_schakels]
+    print(f"  boiler-nu-vol: {vn.boiler_kwh:.2f} kWh, €{vn.boiler_betaald:.2f}, schakels "
+          f"{[(t.strftime('%a %H:%M'), a) for t, a in aan_n]}")
+    controle("boiler nu vol: om 15:00 meteen aan, op een duur uur", aan_n and aan_n[0] == (dt.datetime(2026, 9, 7, 15, 0), True),
+             f"{aan_n[:2]}")
+    uit_n = next((t for t, a in aan_n if not a), None)
+    controle("boiler nu vol: door de herstart van 15:30 heen tot het vat vol is, dan uit",
+             uit_n is not None and uit_n > dt.datetime(2026, 9, 7, 16, 0)
+             and [r for t, r, _o in vn.boiler_regels if dt.datetime(2026, 9, 7, 15, 0) <= t < uit_n] == ["nu-opwarmen"],
+             f"{uit_n} {[(t, r) for t, r, _o in vn.boiler_regels][:6]}")
+    controle("boiler nu vol: daarna voor 07:00 alleen wat er weer uit ging, niet nog een heel vat",
+             vn.boiler_kwh < 3.0 + 1.5, f"{vn.boiler_kwh}")
+    controle("boiler nu vol: op 07:00 warm water", (vn.boiler_bij_klaar or 0) > 5.0, f"{vn.boiler_bij_klaar}")
+if (vl := v("boiler-legionella")) and (vu := v("boiler-legionella-uit")):
+    # De regels staan er alleen bij een wissel in; de schakelaar zegt hoe lang de beurt liep.
+    leg = [t.replace(second=0, microsecond=0) for t, r, _o in vl.boiler_regels if r == "legionella"]
+    schakel_l = [(t.replace(second=0, microsecond=0), a) for t, a in vl.boiler_schakels]
+    leg_uit = next((t for t, a in schakel_l if not a and leg and t > leg[0]), None)
+    print(f"  boiler-legionella: {vl.boiler_kwh:.2f} kWh €{vl.boiler_betaald:.2f}, beurt van {leg[0] if leg else None} "
+          f"tot {leg_uit}; uit: {vu.boiler_kwh:.2f} kWh €{vu.boiler_betaald:.2f}")
+    controle("boiler legionella: één beurt tegen legionella, door de herstart van 13:30 heen",
+             len(leg) == 1 and leg_uit is not None and leg[0] < dt.datetime(2026, 9, 8, 13, 30) < leg_uit
+             and (leg[0], True) in schakel_l, f"{leg} {leg_uit}")
+    controle("boiler legionella: binnen de dag na zeven dagen, en tot het vat vol was",
+             leg and dt.datetime(2026, 9, 7, 20, 0) <= leg[0] < dt.datetime(2026, 9, 8, 20, 0)
+             and any(r == "full" and t.replace(second=0, microsecond=0) >= leg_uit for t, r, _o in vl.boiler_regels), "")
+    controle("boiler legionella: met de beurt uit geen beurt, en dan blijft het vat lauw",
+             not any(r == "legionella" for _, r, _o in vu.boiler_regels) and vl.boiler_kwh > vu.boiler_kwh + 1.0,
+             f"{vu.boiler_kwh}")
+    controle("boiler legionella: geen melding op de telefoon", not [m for _, m in vl.meldingen if "legionella" in m],
+             f"{[m for _, m in vl.meldingen]}")
+
 # De boiler aan op zon vanaf een eigen drempel, met hysterese en naloop (v0.271.0).
 zd = {naam: v(naam) for naam in ("boiler-zon-drempel-zonder", "boiler-zon-drempel-kaal", "boiler-zon-drempel",
                                   "boiler-zon-drempel-accu")}

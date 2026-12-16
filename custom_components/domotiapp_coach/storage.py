@@ -132,7 +132,7 @@ VOORKEUREN_AUTO = frozenset({"target_percent", "wake_mode"})
 # pauze. Het typeplaatje is van de installateur.
 VOORKEUREN_AIRCO = frozenset({"target_c", "run_on", "paused"})
 # Een boiler (v0.271.0): aan op zonoverschot vanaf een eigen drempel, met hysterese en naloop.
-VOORKEUREN_BOILER = frozenset({"sun_from_w", "sun_hysteresis_w", "sun_overrun_min"})
+VOORKEUREN_BOILER = frozenset({"sun_from_w", "sun_hysteresis_w", "sun_overrun_min", "legionella"})
 VOORKEUREN_ACCU = frozenset({
     "reserve_enabled", "reserve_percent", "trade", "grid_charge", "grid_charge_below", "grid_charge_min_gain",
     "trade_above",
