@@ -2630,6 +2630,19 @@ controle("handelen op 1 kW bij een huis van 550 W: de meter staat op -1 kW, de b
          f"{[round(w) for w in eind73[:4]]} {op73[-1:]}")
 controle("en met een handvol opdrachten", len(op73) <= 4, f"{len(op73)}")
 
+
+print("=== vol_morgen_nog: na een mislukte dag nog een dag in de ruimte, of pas volgende week (v0.275.0) ===")
+# Zondag 13-12-2026 gekozen (6). vol_voor is middernacht na de dag waarop het moest.
+controle("zondag, maandag en dinsdag: morgen nog",
+         all(bat.vol_morgen_nog(dt.datetime(2026, 12, d), 6) for d in (14, 15, 16)), "")
+controle("woensdag (de derde dag erna): de laatste", not bat.vol_morgen_nog(dt.datetime(2026, 12, 17), 6), "")
+controle("zonder gekozen dag: niets", not bat.vol_morgen_nog(dt.datetime(2026, 12, 14), None), "")
+# En dat klopt met vol_voor zelf: de dag na de laatste geeft hij niets meer.
+controle("vol_voor geeft na de laatste dag niets meer, en op de dag ervoor wel",
+         bat.vol_voor(dt.datetime(2026, 12, 17, 1, 0), True, 6, dt.datetime(2026, 12, 1, 12, 0)) is None
+         and bat.vol_voor(dt.datetime(2026, 12, 16, 1, 0), True, 6, dt.datetime(2026, 12, 1, 12, 0))
+         == dt.datetime(2026, 12, 17), "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

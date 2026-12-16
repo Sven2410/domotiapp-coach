@@ -105,6 +105,7 @@ from .batterij import (
     rendement_uit_tellers,
     verdiend,
     vol_lukt_nog,
+    vol_morgen_nog,
     vol_voor,
     zon_in_accu,
     ZON_DAGEN_BEWAAR,
@@ -10435,6 +10436,9 @@ class ChargerCoach:
                                        b: Batterij, dicht: bool) -> None:
         """Eén melding als de wekelijkse volle beurt vandaag niet meer lukt (v0.246.0, `vol_lukt_nog`).
 
+        Sinds v0.275.0 alleen op de laatste dag van `VOL_RUIMTE` op de telefoon; op een eerdere dag een regel in de
+        geschiedenis dat het morgen opnieuw gaat (`vol_morgen_nog`).
+
         Sinds v0.246.0 mag de beurt van het net, ook met laden uit het net uit; lukt hij dan toch niet (een
         batterij die niet opneemt, een krappe groep, hij was weg), dan hoort de bewoner het één keer, op de dag
         zelf. Wat er gemeld is gaat mee over een herstart (`vol_mislukt` in het geheugen).
@@ -10445,10 +10449,20 @@ class ChargerCoach:
         if sessie.get("vol_mislukt") == dag:
             return
         sessie["vol_mislukt"] = dag
+        naam = device.get("name") or t("De batterij")
+        if vol_morgen_nog(b.vol_voor, (device.get("battery") or {}).get("weekly_full_day")):
+            # Er komt nog een dag in de ruimte (v0.275.0): geen melding op de telefoon die "volgende week" zegt
+            # terwijl de coach het morgen gewoon opnieuw probeert. Alleen een regel in de geschiedenis.
+            await self._async_tell(
+                t("{naam} wordt vandaag niet meer helemaal vol: hij staat op {pct}%. Morgen probeert de coach het "
+                  "opnieuw.", naam=naam, pct=f"{b.soc:.0f}"),
+                telefoon=False, plek=self._plek(device),
+            )
+            return
         await self._async_tell(
             t("{naam} wordt vandaag niet meer helemaal vol voor de wekelijkse volle beurt: hij staat op {pct}% en "
               "de tijd is te kort. Volgende week probeert de coach het opnieuw.",
-              naam=device.get("name") or t("De batterij"), pct=f"{b.soc:.0f}"),
+              naam=naam, pct=f"{b.soc:.0f}"),
             plek=self._plek(device),
         )
 

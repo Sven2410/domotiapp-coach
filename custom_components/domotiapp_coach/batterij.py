@@ -440,6 +440,19 @@ def vol_voor(
     return eind
 
 
+def vol_morgen_nog(eind: datetime, dag: int | None) -> bool:
+    """Of de wekelijkse volle beurt na `eind` (wat `vol_voor` gaf) nog een dag krijgt (v0.275.0).
+
+    `vol_voor` geeft binnen `VOL_RUIMTE` na de gekozen dag elke dag "vóór vannacht 24:00", ook als het eind van de
+    vorige volle keer al voorbij is. Lukt het vandaag niet, dan probeert de coach het morgen dus gewoon opnieuw, tot de
+    laatste dag van de ruimte; pas daarna is het volgende week.
+    """
+    if dag is None:
+        return False
+    vandaag = (eind - timedelta(days=1)).date()
+    return (vandaag.weekday() - dag) % 7 < VOL_RUIMTE.days
+
+
 def vol_lukt_nog(now: datetime, b: Batterij, dicht: bool) -> bool:
     """Of de wekelijkse volle beurt vóór `vol_voor` nog kan, op vol laadvermogen (v0.246.0).
 

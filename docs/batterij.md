@@ -3103,6 +3103,22 @@ scenario's van v0.158.0 en v0.246.0 kregen een gekozen dag drie dagen eerder, zo
 is. Proef 8 en 70 in test_batterij.py, en een proef in test_rapport.mjs. Niet in het echt beproefd.
 
 
+## Lukt de volle beurt vandaag niet, dan alleen op de laatste dag een melding (v0.275.0)
+
+Bij een klant kwam op 15-12-2026 om 22:54 op de telefoon: "... wordt vandaag niet meer helemaal vol voor de wekelijkse
+volle beurt: hij staat op 82% en de tijd is te kort. Volgende week probeert de coach het opnieuw." Om 22:30 was de auto
+ingeplugd, met een klaar-tijd die voorgaat (eis 2), en de paal nam de aansluiting. Om 00:00 begon de coach de volle beurt
+gewoon opnieuw: het was de eerste dag na de gekozen zondag, en `vol_voor` geeft binnen `VOL_RUIMTE` elke dag "vóór
+vannacht 24:00". De melding klopte dus niet. De eigenaar op 16-12-2026: "Ja. Alleen een pushmelding op de laatste dag van
+de ruimte, en op een eerdere dag een regel in de geschiedenis met 'morgen opnieuw'."
+
+- **Op een eerdere dag** (de gekozen dag tot en met de tweede dag erna): alleen in de geschiedenis, "... wordt vandaag
+  niet meer helemaal vol: hij staat op 82%. Morgen probeert de coach het opnieuw." (`vol_morgen_nog` in batterij.py).
+- **Op de laatste dag van de ruimte**: de melding op de telefoon, met "volgende week", zoals sinds v0.246.0.
+- Eén keer per dag, ook over een herstart (`vol_mislukt`).
+
+Proef 306 in test_coach.py en een proef in test_batterij.py. Niet in het echt beproefd.
+
 ## Zon opladen is geen laadbeurt van het net (v0.263.0)
 
 In het virtuele huis (`batterij-volle-beurt-vast`) wisselde de batterij op een heldere ochtend elke minuut tussen nul op
