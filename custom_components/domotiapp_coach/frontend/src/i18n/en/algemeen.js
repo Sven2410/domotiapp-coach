@@ -7,4 +7,5 @@ export const ALGEMEEN = {
   "nog {duur}": "{duur} left",
   "nog {duur} (klaar om {klok})": "{duur} left (done at {klok})",
   "vandaag {klok}": "today {klok}",
+  "{n} dagen geleden ({wanneer})": "{n} days ago ({wanneer})",
 };

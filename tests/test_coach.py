@@ -22647,6 +22647,65 @@ geduld.met_geduld(doe311, "x", log311b.append, slaap=lambda s: None, klok=lambda
 controle("na tien minuten zegt hij het één keer in het log", sum("al tien minuten" in r for r in log311b) == 1,
          f"{log311b}")
 
+# --- Proef 312: de boiler, Laatst vol voor een kaart, ook na een herstart (v0.282.0) ----------------------
+# Een bewoner van een klantwoning op 20-12-2026: "aantal dagen sinds laatste keer vol." Het paneel zegt het; een kaart
+# of een automatisering leest de sensor Laatst vol (een tijdstip) met `laatst_vol` en `laatst_heet` erbij.
+print("\nProef 312: de boiler, Laatst vol voor een kaart, ook na een herstart (v0.282.0)")
+VOL312 = BEGIN310 - dt.timedelta(days=4, hours=3)
+HEET312 = BEGIN310 - dt.timedelta(days=5)
+h312 = bouw310({**oud310, "vol_sinds": VOL312, "vol_echt": VOL312, "heet_op": HEET312})
+h312["hass"].data["domotiapp_coach"]["coach"] = h312["coach"]
+
+
+def sensor312(h):
+    sensoren = []
+    asyncio.run(sensormod.async_setup_entry(h["hass"], Invoer110(), lambda nieuw: sensoren.extend(nieuw)))
+    s = next(s for s in sensoren if s.unique_id == "dev-boiler_laatst_vol")
+    s.hass = h["hass"]
+    return s
+
+
+s312 = sensor312(h312)
+a312 = s312.extra_state_attributes
+print(f"  vóór de eerste ronde: {s312.native_value} {a312}")
+controle("vóór de eerste ronde (zoals na een herstart): uit het geleerde in de opslag, met de zone van het huis",
+         s312.native_value == VOL312.replace(tzinfo=dt.timezone(dt.timedelta(hours=2)))
+         and a312["laatst_vol"] == VOL312.replace(tzinfo=dt.timezone(dt.timedelta(hours=2))).isoformat()
+         and a312["laatst_heet"].startswith(HEET312.isoformat())
+         and a312["contract"] == 1 and a312["type"] == "boiler"
+         and s312._attr_device_class == "timestamp" and s312._attr_translation_key == "laatst_vol", f"{a312}")
+h312["hass"].states.zet("switch.boiler", "on")
+h312["coach"]._boiler["dev-boiler"] = {**h312["coach"]._lege_boiler_sessie(BEGIN310), "reden_aan": "cheapest-hour",
+                                       "opdracht": True, "aan_sinds": BEGIN310 - dt.timedelta(minutes=30)}
+h312["vat"] = 0.2
+klok312 = draai310(h312, BEGIN310, 1)
+s312.bijwerken(h312["coach"].state["dev-boiler"])
+controle("na een ronde: hetzelfde, nu uit het besluit", s312.extra_state_attributes == a312,
+         f"{s312.extra_state_attributes}")
+klok312 = draai310(h312, klok312, 14, tot=lambda h: stand310(h) == "off")
+s312.bijwerken(h312["coach"].state["dev-boiler"])
+nieuw312 = dt.datetime.fromisoformat(geleerd310(h312)["vol_sinds"])
+print(f"  vol gemeten om {nieuw312}: {s312.native_value} {s312.extra_state_attributes}")
+controle("het vat is vol: Laatst vol is nu, en Laatst helemaal heet ook (geen temperatuursensor)",
+         nieuw312 > BEGIN310 and s312.native_value.replace(tzinfo=None) == nieuw312
+         and s312.extra_state_attributes["laatst_heet"] == s312.extra_state_attributes["laatst_vol"],
+         f"{s312.extra_state_attributes}")
+asyncio.run(h312["coach"]._async_remember("dev-boiler"))
+h312["coach"] = herstart213(h312["hass"])
+h312["coach"]._restore(h312["store"].instellingen)
+h312["hass"].data["domotiapp_coach"]["coach"] = h312["coach"]
+s312b = sensor312(h312)
+print(f"  na een herstart, vóór de eerste ronde: {s312b.native_value}")
+controle("na een herstart, vóór de eerste ronde: dezelfde tijd uit de opslag",
+         s312b.native_value is not None and s312b.native_value.replace(tzinfo=None) == nieuw312
+         and s312b.extra_state_attributes["laatst_vol"] == s312.extra_state_attributes["laatst_vol"],
+         f"{s312b.extra_state_attributes}")
+h0312 = bouw310({"vol_kwh": 6.0})
+h0312["hass"].data["domotiapp_coach"]["coach"] = h0312["coach"]
+s0312 = sensor312(h0312)
+controle("nog nooit vol gemeten: geen tijdstip", s0312.native_value is None
+         and s0312.extra_state_attributes["laatst_vol"] is None, f"{s0312.extra_state_attributes}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

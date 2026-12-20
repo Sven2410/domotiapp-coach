@@ -6227,12 +6227,45 @@ proef("boiler: de knop Nu opwarmen met het schema aan, de beurt tegen legionella
   const ds = await import("../custom_components/domotiapp_coach/frontend/src/data-source.js");
   const nu = new Date(2026, 11, 16, 15, 0);
   assert.equal(ds.heetTekst("2026-12-16T06:10:00", nu), "vandaag 06:10");
-  assert.match(ds.heetTekst("2026-12-14T14:10:00", nu), /^maandag 14:10$/);
-  assert.match(ds.heetTekst("2026-12-01T14:10:00", nu), /^1 december 14:10$/);
+  assert.equal(ds.heetTekst("2026-12-14T14:10:00", nu), "2 dagen geleden (maandag 14:10)");
+  assert.equal(ds.heetTekst("2026-12-01T14:10:00", nu), "15 dagen geleden (1 december)");
   assert.equal(ds.heetTekst(null, nu), "nog niet gemeten");
   const devs = await import("../custom_components/domotiapp_coach/frontend/src/devices.js");
   assert.deepEqual(devs.typeFields({ type: "boiler" }).map((f) => [f.key, Boolean(f.needed)]),
     [["switch", true], ["temperature", false]], "de temperatuur is een keuze, geen eis");
+});
+
+// --- De boiler: Laatst vol met het aantal dagen, ook zonder legionella (v0.282.0) ----------------------
+proef("boiler: Laatst vol met het aantal dagen erbij, ook met de beurt tegen legionella uit (v0.282.0)", async () => {
+  const ds = await import("../custom_components/domotiapp_coach/frontend/src/data-source.js");
+  const nu = new Date(2026, 11, 20, 15, 0);
+  assert.equal(ds.heetTekst("2026-12-20T06:10:00", nu), "vandaag 06:10");
+  assert.equal(ds.heetTekst("2026-12-19T20:53:00", nu), "gisteren 20:53");
+  assert.equal(ds.heetTekst("2026-12-16T20:53:00", nu), "4 dagen geleden (woensdag 20:53)");
+  assert.equal(ds.heetTekst("2026-12-08T20:53:00", nu), "12 dagen geleden (8 december)");
+  assert.equal(ds.heetTekst("2026-12-13T23:59:00", nu), "7 dagen geleden (13 december)", "een week is een datum");
+  // Kalenderdagen: de nacht naar de zomertijd (23 uur) en die naar de wintertijd (25 uur) tellen elk als één dag.
+  assert.equal(ds.heetTekst("2026-03-28T12:00:00", new Date(2026, 2, 29, 12, 0)), "gisteren 12:00");
+  assert.equal(ds.heetTekst("2026-03-28T23:30:00", new Date(2026, 2, 29, 0, 30)), "gisteren 23:30");
+  assert.equal(ds.heetTekst("2026-10-24T23:30:00", new Date(2026, 9, 25, 23, 0)), "gisteren 23:30");
+  assert.equal(ds.heetTekst("2026-03-25T12:00:00", new Date(2026, 2, 30, 11, 0)), "5 dagen geleden (woensdag 12:00)");
+
+  const { LiveSource } = await import("../custom_components/domotiapp_coach/frontend/src/data-source.js");
+  const regels = (boiler, geleerd) => new LiveSource().sample({ get: () => undefined }, {
+    sources: { meters: {} }, devices: [{ id: "b", type: "boiler", entity: "", entities: {}, boiler }],
+    boiler_learned: [{ device: "b", heat_w: 2400, vol_kwh: 6, ...geleerd }],
+  }).devices[0].details;
+  const vol = "2026-12-16T20:53:00";
+  const label = (rijen) => rijen.map((r) => r.label);
+  assert.ok(regels({ legionella: false }, { vol_sinds: vol, heet_op: vol }).some((r) => r.label === "Laatst vol" && /dagen geleden|vandaag|gisteren/.test(r.text)),
+    "met de beurt tegen legionella uit staat Laatst vol er toch");
+  assert.ok(!label(regels({ legionella: false }, { vol_sinds: vol, heet_op: "2026-12-10T20:00:00" })).includes("Laatst helemaal heet"),
+    "zonder legionella geen Laatst helemaal heet");
+  assert.ok(!label(regels({}, { vol_sinds: vol, heet_op: vol })).includes("Laatst helemaal heet"), "hetzelfde moment: één regel");
+  const beide = regels({}, { vol_sinds: vol, heet_op: "2026-12-10T20:00:00" });
+  assert.deepEqual(label(beide).filter((l) => l.startsWith("Laatst")), ["Laatst vol", "Laatst helemaal heet"],
+    "vol op 52 °C met een temperatuursensor: helemaal heet was eerder");
+  assert.ok(regels({}, {}).some((r) => r.label === "Laatst vol" && r.text === "nog niet gemeten"));
 });
 
 // --- De boiler: de grens voor het net met de rekenhulp, en het stilstandverlies (v0.277.0) ----------
