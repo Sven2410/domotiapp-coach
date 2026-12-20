@@ -375,5 +375,6 @@
   "{naam} vroeg bij de proef warmte, terwijl de coach dacht dat er genoeg in zat. Hij plant nu een heel vat, tot hij vol is.": "{naam} asked for heat during the check, while the coach thought there was enough in it. It now plans a full tank, until it is full.",
   "Een deel komt uit de accu: dat scheelt {euro}.": "Part of it comes from the battery: that saves {euro}.",
   "Hij is om {klaar} klaar in plaats van {tijd}: zo scheelt het {euro}.": "It is ready at {klaar} instead of {tijd}: that saves {euro}.",
-  "Klaar rond {wanneer}, binnen je uitloop tot {einde}.": "Ready around {wanneer}, within your overrun until {einde}."
+  "Klaar rond {wanneer}, binnen je uitloop tot {einde}.": "Ready around {wanneer}, within your overrun until {einde}.",
+  "Voorzichtiger: van het net hoogstens tot {soc}% in plaats van {vrij}%. De afgelopen {dagen} dagen laadde hij van het net meer dan achteraf nodig was, samen {euro} te veel.": "More careful: from the grid up to {soc}% at most instead of {vrij}%. Over the last {dagen} days it charged more from the grid than was needed in hindsight, {euro} too much in total."
 }

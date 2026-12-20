@@ -81,9 +81,14 @@ from .batterij import (
     Uur,
     Voorraad,
     auto_grens,
+    NAKIJK_BEWAAR,
     balans_kwh,
+    eta_in,
     eta_uit,
     hulp_grens,
+    nakijken,
+    net_begin_tot,
+    net_schaal,
     growatt_besluit,
     growatt_bijstelling,
     growatt_duur,
@@ -417,6 +422,10 @@ ZON_DAG_GAT_MIN = 30.0
 # dan elk uur opnieuw (v0.196.1): de dag van de installatie telt pas als de zon onder is.
 ZON_TERUG_OPNIEUW = timedelta(minutes=15)
 ZON_TERUG_NOG_EENS = timedelta(hours=1)
+# Elke nacht na dit uur kijkt hij de dag van gisteren na (v0.283.0): dan staan het laatste kwartier en het laatste
+# uur van de statistiek erin. Lukt het lezen niet, dan na `NAKIJK_OPNIEUW` nog eens.
+NAKIJK_UUR = 1
+NAKIJK_OPNIEUW = timedelta(minutes=30)
 ZON_MIN_VOORSPELD = 0.5
 ZON_MIN_BESTE_UUR = 0.5
 
@@ -1733,6 +1742,17 @@ def _kwh(hass: HomeAssistant, entity_id: str | None) -> float | None:
     return to_kwh(_number(hass, entity_id), _unit(hass, entity_id))
 
 
+def _naief(waarde: Any) -> datetime | None:
+    """Een tijd die de coach zelf bewaarde (ISO, in de tijd van het huis), of None (v0.283.0)."""
+    try:
+        moment = datetime.fromisoformat(str(waarde)) if waarde else None
+    except ValueError:
+        return None
+    if moment is not None and moment.tzinfo is not None:
+        moment = dt_util.as_local(moment).replace(tzinfo=None)
+    return moment
+
+
 def _tijdstip(waarde: Any) -> datetime | None:
     """Een tijdstip uit een attribuut, of het nu tekst is of al een datetime.
 
@@ -2104,6 +2124,8 @@ class ChargerCoach:
         self._zon_dag: dict[str, Any] | None = None
         # Wanneer hij de dagen van voor de coach weer probeert na te rekenen (v0.196.0).
         self._zon_terug_om: datetime | None = None
+        # Wanneer hij gisteren weer probeert na te kijken (v0.283.0, `_async_nakijken`).
+        self._nakijk_om: datetime | None = None
         # Per laadpaal sinds wanneer een opdracht niet aankomt, en welke al gemeld zijn (v0.163.3).
         self._paal_weg: dict[str, datetime] = {}
         # Wat elke paal deze ronde in totaal trekt of gaat trekken, per fase (v0.164.1): voor een
@@ -4713,6 +4735,77 @@ class ChargerCoach:
             await self._async_batterij_bewaren(settings, device_id, {
                 "zon_dagen": [*dagen, klaar][-ZON_DAGEN_BEWAAR:],
             })
+
+    async def _async_net_begin(
+        self, settings: dict[str, Any], device_id: str, rij: dict[str, Any], b: Batterij, besluit: Besluit,
+        now: datetime,
+    ) -> bool:
+        """Het begin van het laden van het net van deze nacht bewaren (v0.283.0), voor `net_schaal`.
+
+        De inhoud toen het begon, tot de middag (`net_begin_tot`). In de opslag, zodat het deel ook over een herstart
+        over de hele nacht gaat. Eén keer per nacht; geeft True als er iets bewaard is.
+        """
+        if besluit.stand != NETLADEN or besluit.rule != "netladen" or b.soc is None or not b.capacity_kwh:
+            return False
+        anker_tot = _naief((rij.get("net_begin") or {}).get("tot"))
+        if anker_tot is not None and anker_tot > now:
+            return False
+        await self._async_batterij_bewaren(settings, device_id, {"net_begin": {
+            "kwh": round(b.soc / 100.0 * b.capacity_kwh, 3), "tot": net_begin_tot(now).isoformat(),
+        }})
+        return True
+
+    async def _async_nakijken(self, settings: dict[str, Any], now: datetime) -> bool:
+        """Elke nacht de dag van gisteren nakijken, per thuisbatterij (v0.283.0, netladen-marge c).
+
+        Wat de dag kostte, wat de batterij in haar eigen stand (nul op de meter, zonder van het net te laden) had
+        gekost, en hoeveel er achteraf het best van het net in was gegaan (`nakijken` in batterij.py), uit de eigen
+        kwartieren en de prijzen van toen (`_async_batterij_stappen`). In de opslag (`nagekeken` in battery_state, de
+        laatste `NAKIJK_BEWAAR`), dus over een herstart. Daaruit rekent `net_schaal` hoe voorzichtig hij de komende
+        nacht van het net laadt. Een dag met te weinig kwartieren telt niet; zonder accustand in de statistiek nog
+        niet (de recorder is er na een start misschien nog niet), dan na `NAKIJK_OPNIEUW` opnieuw.
+        """
+        if now.hour < NAKIJK_UUR or (self._nakijk_om is not None and now < self._nakijk_om):
+            return False
+        gisteren = now.date() - timedelta(days=1)
+        begin = datetime.combine(gisteren, datetime.min.time())
+        tot = datetime.combine(now.date(), datetime.min.time())
+        self._nakijk_om = now + NAKIJK_OPNIEUW
+        bewaard = False
+        for device in settings.get("devices") or []:
+            if device.get("type") != "thuisbatterij" or not (device.get("entities") or {}).get("soc"):
+                continue
+            device_id = device.get("id", "")
+            rij = self._batterij_rij(settings, device_id)
+            if rij.get("nagekeken_op") == gisteren.isoformat():
+                continue
+            b = self._batterij_van(now, settings, device, rij)
+            if b.rte is None or not b.capacity_kwh:
+                continue
+            try:
+                stappen, prijs, _zonder, _markt = await self._async_batterij_stappen(settings, device, begin, tot)
+            except Exception:  # noqa: BLE001 - dan straks opnieuw
+                _LOGGER.debug("gisteren nakijken lukte niet", exc_info=True)
+                continue
+            if not any(stap[4] is not None for stap in stappen):
+                continue
+            uit = nakijken(
+                stappen, prijs, bodem=b.bodem, soc_max=b.soc_max, capacity_kwh=b.capacity_kwh,
+                eta_laden=eta_in(b), eta_ontladen=eta_uit(b), max_charge_w=b.max_charge_w,
+                max_discharge_w=b.max_discharge_w, verwacht=round(echte_uren(begin, tot) * 4),
+            )
+            lijst = [d for d in rij.get("nagekeken") or [] if isinstance(d, dict) and d.get("dag") != gisteren.isoformat()]
+            if uit is None:
+                _LOGGER.info("%s: %s telt niet bij het nakijken (te weinig kwartieren)", device_id, gisteren.isoformat())
+            else:
+                _LOGGER.info("%s: %s nagekeken: %s", device_id, gisteren.isoformat(), uit)
+                lijst.append({"dag": gisteren.isoformat(), **uit})
+            await self._async_batterij_bewaren(settings, device_id, {
+                "nagekeken": sorted(lijst, key=lambda d: d["dag"])[-NAKIJK_BEWAAR:],
+                "nagekeken_op": gisteren.isoformat(),
+            })
+            bewaard = True
+        return bewaard
 
     async def _async_zon_dagen_terug(self, settings: dict[str, Any], now: datetime) -> bool:
         """De dagen van voor de coach ze zelf mat, één keer nagerekend (v0.196.0).
@@ -10040,7 +10133,26 @@ class ChargerCoach:
             zelf_nul=self._zelf_instelling(device),
             # Vol blijven kan alleen als de coach hem kan overnemen en op 0 W zetten (v0.158.0).
             vol_vasthouden=self._zelf_instelling(device) and bool((device.get("entities") or {}).get("setpoint")),
+            **self._net_voorzichtig(rij, now),
         )
+
+    @staticmethod
+    def _net_voorzichtig(rij: dict[str, Any], now: datetime) -> dict[str, Any]:
+        """Hoe voorzichtig hij de komende nacht van het net laadt (v0.283.0), uit de nagekeken dagen in de opslag.
+
+        `net_schaal` in batterij.py; met het begin van het laden van deze nacht (`net_begin`) als dat nog geldt.
+        """
+        uit: dict[str, Any] = {"net_schaal": None, "net_begin_kwh": None, "net_schaal_dagen": 0,
+                               "net_schaal_verlies": 0.0}
+        schaal = net_schaal(rij.get("nagekeken") or [])
+        if schaal is None:
+            return uit
+        uit.update(net_schaal=schaal[0], net_schaal_dagen=schaal[1], net_schaal_verlies=schaal[2])
+        anker = rij.get("net_begin") or {}
+        tot = _naief(anker.get("tot"))
+        if tot is not None and tot > now and anker.get("kwh") is not None:
+            uit["net_begin_kwh"] = float(anker["kwh"])
+        return uit
 
     @staticmethod
     def _vakantie(device: dict[str, Any]) -> float | None:
@@ -10220,6 +10332,9 @@ class ChargerCoach:
             rij = self._batterij_rij(settings, device_id)
         if await self._async_zon_dagen_terug(settings, now):
             rij = self._batterij_rij(settings, device_id)
+        if await self._async_nakijken(settings, now):
+            rij = self._batterij_rij(settings, device_id)
+            b = replace(b, **self._net_voorzichtig(rij, now))
         gemeten_nu = self._zon_gemeten(now)
         vergissing = zon_vergissing(now, prijzen, tarief, Forecast(solar_kwh=self._zon_kwh), b)
         # De dagen met een verwachting als die van de komende dag (v0.260.0, `ZON_SOORT_DEEL`).
@@ -10265,6 +10380,8 @@ class ChargerCoach:
             if ander.stand != NETLADEN:
                 ander.reason = f"{ander.reason} {self._bron_wacht_zin(wacht)}"
                 besluit = ander
+        if await self._async_net_begin(settings, device_id, rij, b, besluit, now):
+            rij = self._batterij_rij(settings, device_id)
 
         # Zolang hij vandaag nog niets van het dak gemeten heeft, zegt de kaart dat hij met meer
         # zon rekent dan voorspeld, en waarom (v0.193.0).
@@ -10527,6 +10644,12 @@ class ChargerCoach:
             "ceiling": b.soc_max,
             "full_before": b.vol_voor.isoformat() if b.vol_voor else None,
             "earned": opgeleverd,
+            # De laatst nagekeken dag (v0.283.0, `_async_nakijken`), en hoe voorzichtig hij daardoor van het net laadt.
+            "reviewed": next(iter(sorted((d for d in rij.get("nagekeken") or [] if isinstance(d, dict) and d.get("dag")),
+                                         key=lambda d: d["dag"], reverse=True)), None),
+            "careful": None if b.net_schaal is None else {
+                "scale": b.net_schaal, "days": b.net_schaal_dagen, "loss": b.net_schaal_verlies,
+            },
             "boost": device_id in self._boost,
             # Tot waar "Nu vol laden" gaat, als de bewoner een doel koos (v0.141.0).
             "boost_to": self._vol_tot.get(device_id) if device_id in self._boost else None,
@@ -17348,6 +17471,84 @@ class ChargerCoach:
                 uit.setdefault(entity_id, {})[uur] = float(rij["mean"])
         return uit
 
+    async def _async_batterij_stappen(
+        self, settings: dict[str, Any], device: dict[str, Any], begin: datetime, tot: datetime
+    ) -> tuple[list[tuple[datetime, float, float | None, float | None, float | None]], Any, list[int], dict]:
+        """Per kwartier van `begin` tot `tot`: het net, de batterij en de accustand, met de prijs van toen.
+
+        Uit de kwartieropslag (het net en de batterij), de statistieken van Home Assistant (de accustand en een
+        dynamische prijs per uur) en Nord Pool. Voor `async_herreken_batterij` (v0.130.1) en het nakijken van een
+        dag (v0.283.0, `_async_nakijken`). Geeft de stappen, `prijs(moment)`, een lijst met hoe vaak `prijs` geen prijs had (telt
+        door terwijl er gerekend wordt), en de kwartierprijzen van de markt.
+        """
+        bronnen = settings.get("sources") or {}
+        eigen = device.get("entities") or {}
+        getekend = bronnen.get("grid_mode") == "signed"
+        net_ids = [bronnen.get("grid_signed")] if getekend else [bronnen.get("grid_import"), bronnen.get("grid_export")]
+        bat_ids = [device.get("entity"), eigen.get("charge_power"), eigen.get("discharge_power")]
+        ids = sorted({e for e in net_ids + bat_ids if e})
+        kwartieren = await self._async_kwartieren(ids, begin, tot)
+        per = {e: {int(r["start"]): r for r in kwartieren.get(e, [])} for e in ids}
+
+        def gemiddeld(entity_id: str | None, moment: int) -> float | None:
+            r = per.get(entity_id, {}).get(moment) if entity_id else None
+            return None if r is None or r.get("gemiddeld") is None else float(r["gemiddeld"])
+
+        contract = settings.get("contract") or {}
+        d = contract.get("dynamic") or {}
+        dynamisch = contract.get("type") == "dynamic"
+        all_in_id = d.get("all_in_entity") if dynamisch and d.get("source") == "all_in" else ""
+        markt_id = d.get("market_entity") if dynamisch and d.get("market_entity") != d.get("all_in_entity") else ""
+        uur = await self._async_uurgemiddelden([eigen.get("soc"), all_in_id, markt_id], begin, tot)
+        kwartier_markt = await self._async_marktprijzen(markt_id, begin.date(), (tot - timedelta(seconds=1)).date()) if markt_id else {}
+        lat = getattr(self.hass.config, "latitude", None)
+        lon = getattr(self.hass.config, "longitude", None)
+        zone = dt_util.get_default_time_zone()
+        zonder = [0]
+
+        def prijs(moment: datetime) -> tuple[float | None, float | None]:
+            # Een vast contract, of een eerder vast contract van die dag: de
+            # prijs van toen (v0.136.0). Tot dan het tarief van nu, voor elk
+            # kwartier, ook van voor een contractwissel.
+            koop, terug = self._vast_op(contract, moment)
+            if koop is not None or not dynamisch:
+                if koop is None:
+                    zonder[0] += 1
+                return koop, terug
+            u = moment.replace(minute=0, second=0, microsecond=0)
+            markt = kwartier_markt.get(moment.replace(second=0, microsecond=0))
+            if markt is None and markt_id:
+                markt = uur.get(markt_id, {}).get(u)
+            all_in = uur.get(all_in_id, {}).get(u) if all_in_id else None
+            d_dag = prijsopbouw.op_dag(d, "dynamic", moment)
+            if all_in is None and markt is not None:
+                all_in = prijsopbouw.inkoop(markt, d_dag)["totaal"]
+            if all_in is None:
+                zonder[0] += 1
+                return None, None
+            dag = prijsopbouw.overdag(u.replace(tzinfo=zone), (u + timedelta(hours=1)).replace(tzinfo=zone), lat, lon)
+            return all_in, prijsopbouw.terug(markt, all_in, d_dag, self._saldeert(contract, moment), dag)["bedrag"]
+
+        stappen = []
+        for moment in sorted({t for e in ids for t in per.get(e, {})}):
+            start = dt_util.as_local(datetime.fromtimestamp(moment, tz=timezone.utc)).replace(tzinfo=None)
+            if getekend:
+                g = gemiddeld(bronnen.get("grid_signed"), moment)
+                net_w = None if g is None else (-g if bronnen.get("grid_signed_invert") else g)
+            else:
+                invoer, export = gemiddeld(bronnen.get("grid_import"), moment), gemiddeld(bronnen.get("grid_export"), moment)
+                net_w = None if invoer is None and export is None else (invoer or 0.0) - (export or 0.0)
+            getal = gemiddeld(device.get("entity"), moment)
+            if getal is not None:
+                bat_w = -getal if (device.get("battery") or {}).get("power_invert") else getal
+            else:
+                laden, ontladen = gemiddeld(eigen.get("charge_power"), moment), gemiddeld(eigen.get("discharge_power"), moment)
+                bat_w = None if laden is None and ontladen is None else (laden or 0.0) - (ontladen or 0.0)
+            soc = uur.get(eigen.get("soc"), {}).get(start.replace(minute=0, second=0, microsecond=0)) if eigen.get("soc") else None
+            stappen.append((start, 900.0, net_w, bat_w, soc))
+
+        return stappen, prijs, zonder, kwartier_markt
+
     async def async_herreken_batterij(
         self, settings: dict[str, Any], device_id: str, van: date, toepassen: bool = False
     ) -> dict[str, Any]:
@@ -17377,72 +17578,7 @@ class ChargerCoach:
             return {"fout": t("Kies een dag in het verleden.")}
         rij = self._batterij_rij(settings, device_id)
         b = self._batterij_van(nu, settings, device, rij)
-        bronnen = settings.get("sources") or {}
-        eigen = device.get("entities") or {}
-        getekend = bronnen.get("grid_mode") == "signed"
-        net_ids = [bronnen.get("grid_signed")] if getekend else [bronnen.get("grid_import"), bronnen.get("grid_export")]
-        bat_ids = [device.get("entity"), eigen.get("charge_power"), eigen.get("discharge_power")]
-        ids = sorted({e for e in net_ids + bat_ids if e})
-        kwartieren = await self._async_kwartieren(ids, begin, tot)
-        per = {e: {int(r["start"]): r for r in kwartieren.get(e, [])} for e in ids}
-
-        def gemiddeld(entity_id: str | None, moment: int) -> float | None:
-            r = per.get(entity_id, {}).get(moment) if entity_id else None
-            return None if r is None or r.get("gemiddeld") is None else float(r["gemiddeld"])
-
-        contract = settings.get("contract") or {}
-        d = contract.get("dynamic") or {}
-        dynamisch = contract.get("type") == "dynamic"
-        all_in_id = d.get("all_in_entity") if dynamisch and d.get("source") == "all_in" else ""
-        markt_id = d.get("market_entity") if dynamisch and d.get("market_entity") != d.get("all_in_entity") else ""
-        uur = await self._async_uurgemiddelden([eigen.get("soc"), all_in_id, markt_id], begin, tot)
-        kwartier_markt = await self._async_marktprijzen(markt_id, begin.date(), (tot - timedelta(seconds=1)).date()) if markt_id else {}
-        lat = getattr(self.hass.config, "latitude", None)
-        lon = getattr(self.hass.config, "longitude", None)
-        zone = dt_util.get_default_time_zone()
-        zonder_prijs = 0
-
-        def prijs(moment: datetime) -> tuple[float | None, float | None]:
-            nonlocal zonder_prijs
-            # Een vast contract, of een eerder vast contract van die dag: de
-            # prijs van toen (v0.136.0). Tot dan het tarief van nu, voor elk
-            # kwartier, ook van voor een contractwissel.
-            koop, terug = self._vast_op(contract, moment)
-            if koop is not None or not dynamisch:
-                if koop is None:
-                    zonder_prijs += 1
-                return koop, terug
-            u = moment.replace(minute=0, second=0, microsecond=0)
-            markt = kwartier_markt.get(moment.replace(second=0, microsecond=0))
-            if markt is None and markt_id:
-                markt = uur.get(markt_id, {}).get(u)
-            all_in = uur.get(all_in_id, {}).get(u) if all_in_id else None
-            d_dag = prijsopbouw.op_dag(d, "dynamic", moment)
-            if all_in is None and markt is not None:
-                all_in = prijsopbouw.inkoop(markt, d_dag)["totaal"]
-            if all_in is None:
-                zonder_prijs += 1
-                return None, None
-            dag = prijsopbouw.overdag(u.replace(tzinfo=zone), (u + timedelta(hours=1)).replace(tzinfo=zone), lat, lon)
-            return all_in, prijsopbouw.terug(markt, all_in, d_dag, self._saldeert(contract, moment), dag)["bedrag"]
-
-        stappen = []
-        for moment in sorted({t for e in ids for t in per.get(e, {})}):
-            start = dt_util.as_local(datetime.fromtimestamp(moment, tz=timezone.utc)).replace(tzinfo=None)
-            if getekend:
-                g = gemiddeld(bronnen.get("grid_signed"), moment)
-                net_w = None if g is None else (-g if bronnen.get("grid_signed_invert") else g)
-            else:
-                invoer, export = gemiddeld(bronnen.get("grid_import"), moment), gemiddeld(bronnen.get("grid_export"), moment)
-                net_w = None if invoer is None and export is None else (invoer or 0.0) - (export or 0.0)
-            getal = gemiddeld(device.get("entity"), moment)
-            if getal is not None:
-                bat_w = -getal if (device.get("battery") or {}).get("power_invert") else getal
-            else:
-                laden, ontladen = gemiddeld(eigen.get("charge_power"), moment), gemiddeld(eigen.get("discharge_power"), moment)
-                bat_w = None if laden is None and ontladen is None else (laden or 0.0) - (ontladen or 0.0)
-            soc = uur.get(eigen.get("soc"), {}).get(start.replace(minute=0, second=0, microsecond=0)) if eigen.get("soc") else None
-            stappen.append((start, 900.0, net_w, bat_w, soc))
+        stappen, prijs, zonder, kwartier_markt = await self._async_batterij_stappen(settings, device, begin, tot)
 
         dagen, voorraad = herreken(
             stappen, prijs, bodem=b.bodem, capacity_kwh=b.capacity_kwh, rte=b.rte,
@@ -17454,7 +17590,7 @@ class ChargerCoach:
         voor = sum(oud_echt.get(k, oud_kasboek.get(k, 0.0)) for k in oud_kasboek if k >= vanaf)
         na = sum(w["realized"] for w in dagen.values())
         uit = {
-            "van": vanaf, "dagen": len(dagen), "kwartieren": len(stappen), "zonder_prijs": zonder_prijs,
+            "van": vanaf, "dagen": len(dagen), "kwartieren": len(stappen), "zonder_prijs": zonder[0],
             "voor": round(voor, 2), "na": round(na, 2), "toegepast": False,
             # Waar de marktprijs van toen vandaan kwam, voor de uitleg op het paneel.
             "nordpool": bool(kwartier_markt),

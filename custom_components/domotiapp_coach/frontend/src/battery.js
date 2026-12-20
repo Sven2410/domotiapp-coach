@@ -394,7 +394,34 @@ export function batteryRows(besluit, { aanschaf = null } = {}) {
     });
   }
 
-  return [...rijen, ...opgeleverdTekst(besluit.earned), ...terugverdiendRegel(besluit.earned, aanschaf)];
+  return [...rijen, ...opgeleverdTekst(besluit.earned), ...nagekekenRegel(besluit.reviewed),
+    ...terugverdiendRegel(besluit.earned, aanschaf)];
+}
+
+/**
+ * De laatst nagekeken dag (v0.283.0): wat die dag kostte tegenover de batterij in haar eigen stand (nul op de meter,
+ * zonder van het net te laden), en wat er van het net te veel in ging. De coach kijkt elke nacht gisteren na uit de
+ * eigen kwartieren (`nakijken` in batterij.py). Uit het voorstel van 12-11-2026, met het ja van de eigenaar: het
+ * cijfer hoort op de kaart, "vandaag € 0,89 beter dan de batterij uit zichzelf".
+ */
+export function nagekekenRegel(dag, nu = huisNu()) {
+  if (!dag?.dag || !Number.isFinite(Number(dag.echt)) || !Number.isFinite(Number(dag.eigen))) return [];
+  const gisteren = new Date(nu.getFullYear(), nu.getMonth(), nu.getDate() - 1);
+  const [j, m, d] = String(dag.dag).split("-").map(Number);
+  const wanneer = j === gisteren.getFullYear() && m === gisteren.getMonth() + 1 && d === gisteren.getDate()
+    ? t("gisteren")
+    : new Date(j, m - 1, d).toLocaleDateString(locale(), { day: "numeric", month: "long" });
+  const verschil = Number(dag.eigen) - Number(dag.echt);
+  const bedrag = euro(Math.abs(verschil));
+  let tekst = Math.abs(verschil) < 0.005
+    ? t("{dag}: even duur als de batterij uit zichzelf", { dag: wanneer })
+    : verschil > 0
+      ? t("{dag}: {bedrag} goedkoper dan de batterij uit zichzelf", { dag: wanneer, bedrag })
+      : t("{dag}: {bedrag} duurder dan de batterij uit zichzelf", { dag: wanneer, bedrag });
+  if (Number(dag.verlies) >= 0.005) {
+    tekst += "; " + t("van het net laden kostte {bedrag} meer dan achteraf nodig", { bedrag: euro(Number(dag.verlies)) });
+  }
+  return [{ label: t("Nagekeken"), text: tekst }];
 }
 
 /**
