@@ -17,6 +17,9 @@
       },
       "coach": {
         "name": "Coach"
+      },
+      "laatst_vol": {
+        "name": "Last full"
       }
     },
     "binary_sensor": {

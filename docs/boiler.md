@@ -407,3 +407,23 @@ Proeven: 310 in test_coach.py (de thermostaat slaat af in een beurt die hij afma
 heen; niet na een tweede tik; niet als hij nog trekt; een proef die trekt bij "genoeg": een heel vat, één regel, door een
 herstart heen tot vol; twee beurten tussen twee volle vaten; een grotere beurt; een vat van vóór v0.280.0; het verslag
 met "gisteren"), boiler_nodig in test_planner.py, en het scenario. Niet in het echt beproefd.
+
+## Laatst vol, met het aantal dagen erbij (v0.282.0)
+
+Een bewoner van een klantwoning op 20-12-2026: "aantal dagen sinds laatste keer vol. Op die manier weet je ook meteen
+wat de laatste keer +60 graden was." Tot nu toe stond er alleen **Laatst helemaal heet**, alleen met de beurt tegen
+legionella aan, en na een week alleen een datum.
+
+- **Op de kaart staat altijd Laatst vol** (`vol_sinds`), ook met de beurt tegen legionella uit: "vandaag 06:10",
+  "gisteren 20:53", "4 dagen geleden (woensdag 20:53)", en na een week "12 dagen geleden (8 december)" (`heetTekst` in
+  data-source.js). De dagen zijn kalenderdagen in de tijd van het huis, dus de nacht van 23 of 25 uur telt als één.
+- **Vol** is voor de coach: de thermostaat slaat af terwijl de stroom erop staat. Hoe heet het water dan is, hangt af
+  van de knop op de boiler. Laatst vol is dus "+60 graden" als die knop op 60 °C of hoger staat.
+- **Laatst helemaal heet** staat er alleen nog als dat een ander moment was dan Laatst vol: met een temperatuursensor
+  telt een vol vat onder `LEGIONELLA_C` niet als heet, en dan is het verschil de moeite van het zeggen waard. Met de
+  beurt tegen legionella uit staat hij er niet.
+- **Voor een kaart of een automatisering** is er per boiler de sensor **Laatst vol** (sensor.py,
+  `BoilerLaatstVolSensor`, `translation_key` `laatst_vol`, een tijdstip), met de attributen `contract`, `type`
+  (`boiler`), `laatst_vol` en `laatst_heet`, met de zone van het huis. Het komt uit het besluit van elke ronde
+  (`learned.full_at` en `hot_at`), en na een herstart, vóór de eerste ronde, uit het geleerde in de opslag. Toevoegen:
+  het contract blijft 1. Proef 312 in test_coach.py, en de proef "Laatst vol" in test_rapport.mjs.

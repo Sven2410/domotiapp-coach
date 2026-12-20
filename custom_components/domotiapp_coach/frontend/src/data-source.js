@@ -918,9 +918,14 @@ function deviceDetails(feed, device, settings) {
     if (meters.water_enabled && meters.water) {
       rows.push({ label: t("Stilstandverlies per uur"), text: getal(geleerd.stil_kwh_h, "kWh", 2) });
     }
-    // Laatst helemaal heet (v0.276.0), zodat de bewoner ziet dat de beurt tegen legionella gebeurt.
-    if (device.boiler?.legionella !== false) {
-      rows.push({ label: t("Laatst helemaal heet"), text: heetTekst(geleerd.heet_op ?? geleerd.vol_sinds) });
+    // Laatst vol, met het aantal dagen erbij (v0.282.0), ook met de beurt tegen legionella uit. Een bewoner van een
+    // klantwoning op 20-12-2026: "aantal dagen sinds laatste keer vol". Vol is: de thermostaat slaat af terwijl de
+    // stroom erop staat, dus zo heet als de knop op de boiler staat.
+    rows.push({ label: t("Laatst vol"), text: heetTekst(geleerd.vol_sinds) });
+    // Laatst helemaal heet (v0.276.0), zodat de bewoner ziet dat de beurt tegen legionella gebeurt. Alleen als dat
+    // een ander moment was dan Laatst vol: met een temperatuursensor telt een vol vat onder 60 °C niet als heet.
+    if (device.boiler?.legionella !== false && geleerd.heet_op && geleerd.heet_op !== geleerd.vol_sinds) {
+      rows.push({ label: t("Laatst helemaal heet"), text: heetTekst(geleerd.heet_op) });
     }
   }
 
@@ -928,8 +933,10 @@ function deviceDetails(feed, device, settings) {
 }
 
 /**
- * Wanneer de boiler voor het laatst helemaal heet was (v0.276.0): "vandaag 14:10", "maandag 14:10", of de datum als
- * het langer dan een week geleden is. De coach schrijft de tijd van het huis zonder tijdzone.
+ * Wanneer de boiler voor het laatst vol of helemaal heet was (v0.276.0), met het aantal dagen erbij (v0.282.0):
+ * "vandaag 14:10", "gisteren 20:53", "4 dagen geleden (woensdag 20:53)", en na een week "12 dagen geleden
+ * (8 december)". De dagen zijn kalenderdagen in de tijd van het huis, dus een dag van 23 of 25 uur telt als één.
+ * De coach schrijft de tijd van het huis zonder tijdzone.
  */
 export function heetTekst(raw, nu = huisNu()) {
   const d = raw ? new Date(raw) : null;
@@ -938,8 +945,11 @@ export function heetTekst(raw, nu = huisNu()) {
   const dag = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const dagen = Math.round((dag(nu) - dag(d)) / 86400000);
   if (dagen <= 0) return t("vandaag {klok}", { klok });
-  if (dagen < 7) return `${d.toLocaleDateString(locale(), { weekday: "long" })} ${klok}`;
-  return `${d.toLocaleDateString(locale(), { day: "numeric", month: "long" })} ${klok}`;
+  if (dagen === 1) return t("gisteren {klok}", { klok });
+  const wanneer = dagen < 7
+    ? `${d.toLocaleDateString(locale(), { weekday: "long" })} ${klok}`
+    : d.toLocaleDateString(locale(), { day: "numeric", month: "long" });
+  return t("{n} dagen geleden ({wanneer})", { n: dagen, wanneer });
 }
 
 /**

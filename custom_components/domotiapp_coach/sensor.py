@@ -30,7 +30,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -174,6 +174,13 @@ async def async_setup_entry(
         hass, entry, async_add_entities,
         lambda device: device.get("type") == "airco",
         lambda device, stand, settings: [AircoCoachSensor(device, stand, settings)],
+    )
+
+    # De boiler (v0.282.0): wanneer het vat voor het laatst vol was, voor een kaart of een automatisering.
+    await async_per_apparaat(
+        hass, entry, async_add_entities,
+        lambda device: device.get("type") == "boiler",
+        lambda device, stand, settings: [BoilerLaatstVolSensor(device, stand, settings)],
     )
 
 
@@ -495,4 +502,47 @@ class AircoCoachSensor(CoachEntiteit, SensorEntity):
             "kwh_per_graad_verwarmen": _per_graad((st.get("learned") or {}).get("heat_c_per_kwh")),
             "kwh_per_graad_koelen": _per_graad((st.get("learned") or {}).get("cool_c_per_kwh")),
             "buiten": (st.get("learned") or {}).get("outdoor_c"),
+        }
+
+
+class BoilerLaatstVolSensor(CoachEntiteit, SensorEntity):
+    """Wanneer het vat van deze boiler voor het laatst vol was (v0.282.0).
+
+    Vol is voor de coach: de thermostaat slaat af terwijl de stroom erop staat. Hoe heet het water dan is, hangt af
+    van de knop op de boiler. De toestand is een tijdstip; `laatst_vol` en `laatst_heet` (helemaal heet, tegen
+    legionella) staan als attribuut, met de zone van het huis. Na een herstart, vóór de eerste ronde, uit het
+    geleerde in de opslag. Zie entiteit.py en docs/boiler.md.
+    """
+
+    _attr_icon = "mdi:water-boiler"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, device: dict[str, Any], stand: dict[str, Any] | None, settings: dict[str, Any]) -> None:
+        super().__init__(device, stand, "laatst_vol", settings)
+
+    def _kern(self) -> Any:
+        return (self.native_value, repr(self.extra_state_attributes))
+
+    def _tijden(self) -> tuple[Any, Any]:
+        geleerd = (self._stand or {}).get("learned")
+        if isinstance(geleerd, dict):
+            return geleerd.get("full_at"), geleerd.get("hot_at")
+        rij = next((r for r in self._settings.get("boiler_learned") or []
+                    if isinstance(r, dict) and r.get("device") == self._device_id), {})
+        return rij.get("vol_sinds"), rij.get("heet_op") or rij.get("vol_sinds")
+
+    @property
+    def native_value(self) -> datetime | None:
+        vol = met_zone(self._tijden()[0])
+        return datetime.fromisoformat(vol) if vol else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        vol, heet = self._tijden()
+        return {
+            "contract": CONTRACT,
+            "taal": taal(),
+            "type": "boiler",
+            "laatst_vol": met_zone(vol),
+            "laatst_heet": met_zone(heet),
         }
