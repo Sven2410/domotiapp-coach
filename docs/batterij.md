@@ -3284,3 +3284,46 @@ de slijtage.
 
 Proeven: in test_batterij.py (`boiler_grens`, `met_boiler`), 303 en 307 in test_coach.py (`_boiler_net`,
 `from_grid`), de drie scenario's in test_virtueel.py, en een proef in test_rapport.mjs. Niet in het echt beproefd.
+
+
+## Elke nacht gisteren nakijken, en voorzichtiger van het net laden na verlies (v0.283.0)
+
+In een klantwoning laadde de coach in het najaar 's nachts van het net voor dagen waarop de zon het ook had gedaan
+(verslag van 10-11-2026: 78,9 kWh van het net in dertien dagen, achteraf was 47,9 genoeg). De marge per soort dag
+(v0.260.0) dekt de voorspelling; dit kijkt achteraf naar wat het echt opleverde. De eigenaar op 16-12-2026, op het
+voorstel: "Advies volgen".
+
+- **Nakijken** (`_async_nakijken` in coach.py, `nakijken` in batterij.py): elke nacht na 01:00 (`NAKIJK_UUR`) de dag
+  van gisteren, per thuisbatterij, uit de eigen kwartieren van het net en de batterij, de accustand en de prijzen van
+  toen (`_async_batterij_stappen`, dezelfde als Opgeleverd opnieuw uitrekenen). Drie getallen:
+  - **echt**: wat het net die dag kostte;
+  - **eigen**: wat het had gekost met de batterij in haar eigen stand, nul op de meter vanaf dezelfde accustand,
+    zonder van het net te laden (het huis is net min batterij);
+  - **beste**: hoeveel er achteraf het best van het net in was gegaan, tussen nul en wat er werkelijk van het net in
+    ging (**geladen**), in dezelfde som en tegen dezelfde prijs, met die kWh erbij op het moment dat het laden begon.
+    **Verlies** is wat geladen kostte boven het beste.
+  Een dag met minder dan 90% van de kwartieren (`NAKIJK_DEKKING`) telt niet. In de opslag: `nagekeken` (de laatste
+  30) en `nagekeken_op` in battery_state, dus over een herstart. Zonder accustand in de statistiek (de recorder na
+  een start) probeert hij het na een half uur opnieuw.
+- **Voorzichtiger** (`net_schaal`): over de laatste zeven nagekeken dagen het verlies samen. Boven € 0,50 laadt hij de
+  komende nacht van het net naar beste/geladen van die dagen, hoogstens tot de helft (`NAKIJK_SCHAAL_MIN`), nooit
+  meer dan de som zelf wil. Zonder verlies verandert er niets; met salderen of een hoge teruglevering is er bijna
+  nooit verlies.
+- **Hoe** (`_voorzichtig_netladen`): eerst de som zoals altijd. Laadt die vóór de middag (`net_begin_tot`, 12:00) van
+  het net tot een accustand L, dan mag het net hem tot begin + schaal × (L − begin), met begin de inhoud toen het
+  laden deze nacht begon (`net_begin` in de opslag, `_async_net_begin`), anders die van nu. Het plafond zit in de
+  som zelf (`_mogelijk`): zon mag erboven. Zo gaat het deel over de hele nacht, ook over een herstart, en niet over
+  wat er elke ronde nog over is. Tot de middag en niet tot morgenvroeg: anders schoof de som het laden naar het blok
+  van 07:00 tot 08:00.
+- **Eis 7 gaat voor**: met de wekelijkse volle beurt, of een auto die deze nacht laadt, verandert er niets.
+- **Op de kaart**: "Nagekeken: gisteren: € 0,89 goedkoper dan de batterij uit zichzelf", met als er verlies was "van
+  het net laden kostte € 0,65 meer dan achteraf nodig" (`nagekekenRegel` in battery.js, `reviewed` in de stand). En
+  bij het besluit, zolang hij voorzichtiger is: "Voorzichtiger: van het net hoogstens tot 28% in plaats van 40%. De
+  afgelopen 7 dagen laadde hij van het net meer dan achteraf nodig was, samen € 2,10 te veel." (`careful`).
+
+Niet in deze uitgave: het huis in dezelfde som als de zon (deel b van de werkbon).
+
+Proef 74 in test_batterij.py (een zonnige en een bewolkte dag met 6 kWh van het net, salderen, te weinig kwartieren,
+de schaal over zeven dagen, het plafond in de nacht van proef 63: 3,93 kWh gewoon en 1,96 met schaal 0,5, halverwege
+de nacht de andere helft, en eis 7), proef 313 in test_coach.py (na 01:00 in de opslag, de schaal, het begin van de
+nacht één keer en tot de middag, alles over een herstart), en de proef Nagekeken in test_rapport.mjs.

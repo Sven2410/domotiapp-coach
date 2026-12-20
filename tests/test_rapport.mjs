@@ -6268,6 +6268,21 @@ proef("boiler: Laatst vol met het aantal dagen erbij, ook met de beurt tegen leg
   assert.ok(regels({}, {}).some((r) => r.label === "Laatst vol" && r.text === "nog niet gemeten"));
 });
 
+// --- De batterij: de laatst nagekeken dag op de kaart (v0.283.0) ---------------------------------------
+proef("batterij: Nagekeken, gisteren tegenover de batterij uit zichzelf (v0.283.0)", async () => {
+  const bat = await import("../custom_components/domotiapp_coach/frontend/src/battery.js");
+  const nu = new Date(2026, 10, 10, 9, 0);
+  const regel = (dag) => bat.nagekekenRegel(dag, nu);
+  assert.deepEqual(regel({ dag: "2026-11-09", echt: 1.18, eigen: 2.07, verlies: 0 }),
+    [{ label: "Nagekeken", text: "gisteren: € 0,89 goedkoper dan de batterij uit zichzelf" }]);
+  assert.equal(regel({ dag: "2026-11-09", echt: 1.18, eigen: -0.19, verlies: 0.65 })[0].text,
+    "gisteren: € 1,37 duurder dan de batterij uit zichzelf; van het net laden kostte € 0,65 meer dan achteraf nodig");
+  assert.equal(regel({ dag: "2026-11-07", echt: 1, eigen: 1, verlies: 0 })[0].text,
+    "7 november: even duur als de batterij uit zichzelf", "een oudere dag met de datum");
+  assert.deepEqual(regel(null), []);
+  assert.deepEqual(regel({ dag: "2026-11-09" }), [], "zonder getallen niets");
+});
+
 // --- De boiler: de grens voor het net met de rekenhulp, en het stilstandverlies (v0.277.0) ----------
 proef("boiler: van het net alleen onder een grens, Reken uit, Overnemen en het stilstandverlies (v0.277.0)", async () => {
   const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");

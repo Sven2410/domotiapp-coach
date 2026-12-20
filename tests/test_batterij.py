@@ -2676,6 +2676,112 @@ controle("beginnen pas 5% boven de grens, en als hij al helpt door tot de grens"
 controle("een grens van de besluitronde gaat voor (de regelaar tikt vaker)",
          bb(b=helpt, grens=69.5).rule == "boiler-net" and bb(b=helpt, grens=69.5, helpt=True).rule == "boiler-helpen", "")
 
+print("=== 74. elke dag nakijken, en voorzichtiger van het net laden na verlies (v0.283.0) ===")
+# Netladen-marge c. Het voorstel van 12-11-2026, met het ja van de eigenaar op 16-12-2026: kijk naar de laatste zeven
+# nagekeken dagen; laadde hij van het net meer dan achteraf het beste was, en kostte dat samen meer dan € 0,50, dan
+# schaalt hij het netladen van de komende nacht naar beste/geladen, hoogstens tot de helft, nooit meer dan nu.
+from domotiapp_coach.batterij import (  # noqa: E402
+    NAKIJK_SCHAAL_MIN, nakijken, net_begin_tot, net_schaal,
+)
+
+D74 = dt.datetime(2026, 11, 9)
+
+
+def dag74(net_laden_kwh, zon_kwh_h, huis_w=500.0, soc0=15.0, nacht=0.166, dag=0.272, terug=0.0):
+    """Een dag per kwartier zoals de coach hem ziet: van 05:00 tot 07:00 laadt hij `net_laden_kwh` van het net, en
+    daarna doet de batterij nul op de meter. `zon_kwh_h` per uur van 09:00 tot 16:00. Inhoud 10 kWh, rendement 0,9."""
+    stappen, inhoud = [], soc0 / 100 * 10.0
+    for k in range(96):
+        begin = D74 + dt.timedelta(minutes=15 * k)
+        zon_w = zon_kwh_h * 1000.0 if 9 <= begin.hour < 16 else 0.0
+        huis = huis_w - zon_w
+        if 5 <= begin.hour < 7:
+            bat = net_laden_kwh / 2.0 * 1000.0
+        elif huis < 0:
+            bat = min(-huis, max(0.0, (10.0 - inhoud) / 0.9487) * 4000.0, 5000.0)
+        else:
+            bat = -min(huis, max(0.0, (inhoud - 1.5) * 0.9487) * 4000.0, 5000.0)
+        inhoud += (bat * 0.9487 if bat > 0 else bat / 0.9487) / 4000.0
+        stappen.append((begin, 900.0, huis + bat, bat, round(inhoud * 10.0, 1)))
+    stappen[0] = (*stappen[0][:4], soc0)
+
+    def prijs(moment):
+        return (nacht if moment.hour < 7 or moment.hour >= 23 else dag), terug
+
+    return nakijken(stappen, prijs, bodem=15.0, soc_max=100.0, capacity_kwh=10.0, eta_laden=0.9487,
+                    eta_ontladen=0.9487, max_charge_w=5000.0, max_discharge_w=5000.0)
+
+
+zonnig74 = dag74(6.0, 3.0)
+bewolkt74 = dag74(6.0, 0.0)
+zonder74 = dag74(0.0, 3.0)
+print(f"  zonnig met 6 kWh van het net: {zonnig74}")
+print(f"  bewolkt met 6 kWh van het net: {bewolkt74}")
+controle("geladen: wat er van het net in de batterij ging", abs(zonnig74["geladen"] - 6.0) < 0.01, f"{zonnig74}")
+controle("een zonnige dag: achteraf was minder van het net beter, en dat is verlies",
+         zonnig74["beste"] < 3.0 and zonnig74["verlies"] > 0.2, f"{zonnig74}")
+controle("een bewolkte dag: alles van het net was goed, geen verlies",
+         bewolkt74["beste"] > 5.5 and bewolkt74["verlies"] < 0.01, f"{bewolkt74}")
+controle("zonder van het net te laden is de dag zijn eigen stand", abs(zonder74["echt"] - zonder74["eigen"]) < 0.01
+         and zonder74["geladen"] == 0.0 and zonder74["verlies"] == 0.0, f"{zonder74}")
+controle("op een bewolkte dag is van het net laden goedkoper dan de batterij uit zichzelf",
+         bewolkt74["echt"] < bewolkt74["eigen"] - 0.2, f"{bewolkt74}")
+controle("met salderen (terug zo duur als kopen) kost te veel bijna niets", dag74(6.0, 3.0, terug=0.272)["verlies"] < 0.05
+         * 6.0, f"{dag74(6.0, 3.0, terug=0.272)}")
+controle("te weinig kwartieren: de dag telt niet", nakijken(
+    [(D74, 900.0, 100.0, 0.0, 50.0)] * 50, lambda m: (0.2, 0.0), bodem=10.0, soc_max=100.0, capacity_kwh=10.0,
+    eta_laden=0.95, eta_ontladen=0.95) is None, "")
+
+# De schaal uit de laatste zeven dagen.
+week74 = [{"dag": f"2026-11-{d:02d}", "geladen": 6.0, "beste": 2.0, "verlies": 0.30} for d in range(1, 10)]
+print(f"  zeven dagen met elk 6 kWh van het net en 2 achteraf het beste: {net_schaal(week74)}")
+controle("verlies boven € 0,50: de verhouding beste/geladen, hoogstens tot de helft",
+         net_schaal(week74) == (NAKIJK_SCHAAL_MIN, 7, 2.1), f"{net_schaal(week74)}")
+controle("alleen de laatste zeven dagen", net_schaal([{"dag": "2026-10-01", "geladen": 50, "beste": 0, "verlies": 9},
+                                                       *[{**d, "verlies": 0.0} for d in week74]]) is None, "")
+controle("weinig verlies: niets", net_schaal([{**d, "verlies": 0.07} for d in week74]) is None, "")
+licht74 = [{**d, "beste": 5.0} for d in week74]
+controle("de verhouding zelf als die boven de helft ligt", net_schaal(licht74)[0] == round(5 / 6, 3),
+         f"{net_schaal(licht74)}")
+controle("geen dagen: niets", net_schaal([]) is None and net_schaal(None) is None, "")
+
+# Het plafond in de som: de nacht van proef 63 (de batterij op 15%, van 00:00 tot 08:00 € 0,166 en daarna € 0,272).
+v74 = verwachting(Z63, huis=0.8, dag=D63)
+NU74 = D63.replace(hour=4, minute=45)
+
+
+def net74(b, auto=None):
+    besluit = plan_batterij(NU74, P63, Tariff(feed_in=0.0), v74, b, auto_laden=auto)
+    return besluit, sum(u.net_kwh for u in besluit.uren if u.stand == NETLADEN and u.start < D63.replace(hour=12))
+
+
+vrij74, kwh_vrij74 = net74(B63)
+half74, kwh_half74 = net74(replace(B63, net_schaal=0.5, net_schaal_dagen=7, net_schaal_verlies=2.1))
+print(f"  van het net voor 08:00: gewoon {kwh_vrij74:.2f} kWh, met schaal 0,5 {kwh_half74:.2f} kWh")
+print(f"  {half74.reason}")
+controle("met de schaal de helft van wat de som van het net zou laden", kwh_vrij74 > 2.0
+         and abs(kwh_half74 - kwh_vrij74 / 2.0) < 0.25 * kwh_vrij74 / 2.0, f"{kwh_vrij74} {kwh_half74}")
+controle("en de kaart zegt waarom", "Voorzichtiger" in half74.reason and "€ 2,10 te veel" in half74.reason, half74.reason)
+controle("schaal 1 of geen: zoals altijd", net74(replace(B63, net_schaal=1.0))[1] == kwh_vrij74, "")
+# Halverwege de nacht: het begin van het laden geldt, niet de accustand van nu.
+CAP74 = B63.capacity_kwh
+soc74 = 15.0 + kwh_half74 / 2.0 * 0.9487 / CAP74 * 100.0
+verder74, kwh_verder74 = net74(replace(B63, soc=soc74, net_schaal=0.5, net_begin_kwh=0.15 * CAP74))
+zonder_anker74 = net74(replace(B63, soc=soc74, net_schaal=0.5))[1]
+print(f"  halverwege op {soc74:.0f}%: met het begin van de nacht nog {kwh_verder74:.2f} kWh, vanaf nu "
+      f"{zonder_anker74:.2f} kWh")
+controle("halverwege: het deel gaat over de hele nacht, vanaf het begin (de andere helft)",
+         abs(kwh_verder74 - kwh_half74 / 2.0) < 0.35 and kwh_verder74 < zonder_anker74, f"{kwh_verder74} {kwh_half74}")
+# Eis 7 gaat voor: de volle beurt, en een auto die de batterij deze nacht helpt.
+vol74 = replace(B63, net_schaal=0.5, vol_voor=D63.replace(hour=8))
+controle("met de wekelijkse volle beurt verandert er niets",
+         net74(vol74)[1] == net74(replace(vol74, net_schaal=None))[1], "")
+auto74 = [(D63.replace(hour=2), D63.replace(hour=3), 3.0)]
+controle("met een auto die deze nacht laadt verandert er niets",
+         net74(replace(B63, net_schaal=0.5), auto74)[1] == net74(B63, auto74)[1], "")
+controle("het netladen van een nacht loopt tot de middag", net_begin_tot(NU74) == D63.replace(hour=12)
+         and net_begin_tot(D63.replace(hour=22)) == D63.replace(hour=12) + dt.timedelta(days=1), "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

@@ -8,6 +8,7 @@ hij onthoudt of juist vergeet.
 
 
 import asyncio
+import dataclasses
 import logging
 import datetime as dt
 import importlib
@@ -22705,6 +22706,112 @@ h0312["hass"].data["domotiapp_coach"]["coach"] = h0312["coach"]
 s0312 = sensor312(h0312)
 controle("nog nooit vol gemeten: geen tijdstip", s0312.native_value is None
          and s0312.extra_state_attributes["laatst_vol"] is None, f"{s0312.extra_state_attributes}")
+
+# --- Proef 313: elke nacht gisteren nakijken, en voorzichtiger van het net laden na verlies (v0.283.0) -------
+# Netladen-marge c (het voorstel van 12-11-2026, de eigenaar op 16-12-2026: "Advies volgen"). Een batterij die op een
+# zonnige dag 's nachts 6 kWh van het net laadde; achteraf was minder beter. Uit de eigen kwartieren, in de opslag,
+# over een herstart, en de schaal voor de komende nacht.
+print("\nProef 313: elke nacht gisteren nakijken, en voorzichtiger van het net laden na verlies (v0.283.0)")
+DAG313 = dt.datetime(2026, 11, 9)
+inst313 = instellingen(devices=[LAADPAAL, ACCU171])
+inst313["sources"] = {**inst313["sources"], "grid_mode": "signed", "grid_signed": "sensor.p1"}
+inst313["contract"] = DYN166
+eerder313 = [{"dag": f"2026-11-0{d}", "echt": 1.5, "eigen": 1.2, "geladen": 6.0, "beste": 2.5, "verlies": 0.12}
+             for d in range(3, 9)]
+inst313["battery_state"] = [{"device": "dev-batterij", "nagekeken": eerder313}]
+hass313, store313, coach313 = bouw(huis75(), inst313)
+
+
+def kwartieren313(gisteren_ok=True):
+    zone = dt.timezone(dt.timedelta(hours=2))
+    p1, accu = [], []
+    for k in range(96 if gisteren_ok else 40):
+        begin = DAG313 + dt.timedelta(minutes=15 * k)
+        t = begin.replace(tzinfo=zone).timestamp()
+        zon = 6000.0 if 9 <= begin.hour < 16 else 0.0
+        huis_w = 500.0 - zon
+        bat = 3000.0 if 5 <= begin.hour < 7 else (min(-huis_w, 3500.0) if huis_w < 0 else -min(huis_w, 400.0))
+        p1.append({"start": t, "gemiddeld": huis_w + bat, "seconden": 900})
+        accu.append({"start": t, "gemiddeld": bat, "seconden": 900})
+    return {"sensor.p1": p1, "sensor.batterij_vermogen": accu}
+
+
+async def _kwartieren313(ids, start, einde):
+    return kwartieren313(_kwartieren313.ok)
+_kwartieren313.ok = True
+
+
+async def _uren313(ids, start, einde):
+    uren = {DAG313 + dt.timedelta(hours=h): (0.166 if h < 7 else 0.272) for h in range(24)}
+    # De marktprijs bijna nul: terugleveren brengt dan weinig op, zoals in de klantwoning met € 0 teruglevering.
+    return {"sensor.zp_prijs": uren, "sensor.np_prijs": {u: 0.0 for u in uren},
+            "sensor.batterij_soc": {DAG313 + dt.timedelta(hours=h): 20.0 + h for h in range(24)}}
+
+
+def opzetten313(coach):
+    coach._async_kwartieren = _kwartieren313
+    coach._async_uurgemiddelden = _uren313
+
+
+opzetten313(coach313)
+rij313 = lambda: next(r for r in store313.instellingen["battery_state"] if r["device"] == "dev-batterij")  # noqa: E731
+controle("om 00:30 nog niet: het laatste uur staat nog niet in de statistiek",
+         asyncio.run(coach313._async_nakijken(inst313, DAG313 + dt.timedelta(days=1, minutes=30))) is False
+         and "nagekeken_op" not in rij313(), f"{rij313()}")
+NU313 = DAG313 + dt.timedelta(days=1, hours=1, minutes=5)
+asyncio.run(coach313._async_nakijken(inst313, NU313))
+gisteren313 = rij313()["nagekeken"][-1]
+print(f"  09-11 nagekeken: {gisteren313}")
+controle("na 01:00: gisteren nagekeken, in de opslag", gisteren313["dag"] == "2026-11-09"
+         and rij313()["nagekeken_op"] == "2026-11-09" and abs(gisteren313["geladen"] - 6.0) < 0.01
+         and gisteren313["beste"] < gisteren313["geladen"] and gisteren313["verlies"] > 0.1, f"{gisteren313}")
+controle("de zes dagen ervoor blijven, gesorteerd", [d["dag"] for d in rij313()["nagekeken"]]
+         == [f"2026-11-0{d}" for d in range(3, 10)], f"{[d['dag'] for d in rij313()['nagekeken']]}")
+_kwartieren313.ok = False
+controle("een tweede keer dezelfde dag doet niets",
+         asyncio.run(coach313._async_nakijken(inst313, NU313 + dt.timedelta(hours=2))) is False, "")
+b313 = coach313._batterij_van(NU313, inst313, ACCU171, rij313())
+print(f"  de schaal voor de komende nacht: {b313.net_schaal} over {b313.net_schaal_dagen} dagen, "
+      f"€ {b313.net_schaal_verlies} verlies")
+controle("zeven dagen met samen meer dan € 0,50 verlies: de komende nacht voorzichtiger",
+         b313.net_schaal is not None and 0.5 <= b313.net_schaal < 1.0 and b313.net_schaal_dagen == 7, f"{b313}")
+# Over een herstart: alles komt uit de opslag.
+coach313b = herstart213(hass313)
+coach313b._restore(store313.instellingen)
+b313b = coach313b._batterij_van(NU313, store313.instellingen, ACCU171, rij313())
+controle("na een herstart dezelfde schaal", b313b.net_schaal == b313.net_schaal, f"{b313b.net_schaal}")
+# Het begin van het laden van deze nacht: één keer, tot de middag, en over een herstart.
+laadt313 = coachmod.Besluit(coachmod.NETLADEN, power_w=2000.0, rule="netladen")
+bb313 = dataclasses.replace(b313b, soc=22.0)
+controle("het laden van het net begint: het begin bewaard",
+         asyncio.run(coach313b._async_net_begin(store313.instellingen, "dev-batterij", rij313(), bb313, laadt313,
+                                                NU313.replace(hour=3))) is True
+         and rij313()["net_begin"]["tot"] == "2026-11-10T12:00:00", f"{rij313().get('net_begin')}")
+controle("een ronde later niet opnieuw (de accustand is dan hoger)",
+         asyncio.run(coach313b._async_net_begin(store313.instellingen, "dev-batterij", rij313(),
+                                                dataclasses.replace(bb313, soc=30.0), laadt313, NU313.replace(hour=4))) is False
+         and rij313()["net_begin"]["kwh"] == round(0.22 * bb313.capacity_kwh, 3), f"{rij313().get('net_begin')}")
+coach313c = herstart213(hass313)
+coach313c._restore(store313.instellingen)
+b313c = coach313c._batterij_van(NU313.replace(hour=5), store313.instellingen, ACCU171, rij313())
+controle("na een herstart midden in de nacht rekent hij vanaf hetzelfde begin",
+         b313c.net_begin_kwh == round(0.22 * bb313.capacity_kwh, 3), f"{b313c.net_begin_kwh}")
+controle("na de middag geldt het begin niet meer",
+         coach313c._batterij_van(NU313.replace(hour=13), store313.instellingen, ACCU171, rij313()).net_begin_kwh is None,
+         "")
+controle("geen schaal zonder verlies", coach313c._net_voorzichtig({"nagekeken": [{**d, "verlies": 0.0}
+                                                                                for d in eerder313]}, NU313)
+         ["net_schaal"] is None, "")
+# Een dag met te weinig kwartieren telt niet, maar is wel nagekeken.
+inst313d = instellingen(devices=[LAADPAAL, ACCU171])
+inst313d["sources"] = inst313["sources"]
+inst313d["contract"] = DYN166
+hass313d, store313d, coach313d = bouw(huis75(), inst313d)
+opzetten313(coach313d)
+asyncio.run(coach313d._async_nakijken(inst313d, NU313))
+rij313d = next(r for r in store313d.instellingen["battery_state"] if r["device"] == "dev-batterij")
+controle("te weinig kwartieren: niet in de reeks, wel nagekeken", rij313d.get("nagekeken") == []
+         and rij313d.get("nagekeken_op") == "2026-11-09", f"{rij313d}")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

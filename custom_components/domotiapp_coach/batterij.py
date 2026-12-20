@@ -39,6 +39,7 @@ from .planner import (
     _clock,
     _echt,
     _euro,
+    _euro2,
     _gemiddeld_bekend,
     _klokuren,
     _kw,
@@ -270,6 +271,18 @@ class Batterij:
     # `_terugkopen`). Over een herstart bewaard (`_BATTERIJ_MOMENTEN` in coach.py).
     vast_sinds: datetime | None = None
     vast_los: datetime | None = None
+    # Voorzichtiger van het net laden na verlies (v0.283.0, `net_schaal`): het deel van wat de som van het net zou
+    # laden, deze nacht. None of 1 is gewoon. `net_begin_kwh` is de inhoud toen het laden van het net deze nacht
+    # begon, zodat het deel over de hele nacht gaat en niet over wat er elke ronde nog over is.
+    net_schaal: float | None = None
+    net_begin_kwh: float | None = None
+    # Wat de som van het net mag laden: tot deze inhoud in kWh, in de blokken die vóór `net_plafond_tot` beginnen.
+    # Zon mag erboven. Zet `plan_batterij` zelf, uit `net_schaal`.
+    net_plafond_kwh: float | None = None
+    net_plafond_tot: datetime | None = None
+    # Voor de zin op de kaart: over hoeveel dagen en hoeveel verlies.
+    net_schaal_dagen: int = 0
+    net_schaal_verlies: float = 0.0
 
     @property
     def bodem(self) -> float:
@@ -669,6 +682,9 @@ def _mogelijk(
         # Eis 4: in de avondpiek komt er niets van het net bij. Zon mag. En ook
         # niet als de bewoner het hier niet wil (v0.141.0).
         op = min(op, e + _cel_in(b, max(0.0, -huis), deel))
+    elif b.net_plafond_kwh is not None and b.net_plafond_tot is not None and rij["start"] < b.net_plafond_tot:
+        # Voorzichtiger na verlies (v0.283.0): van het net tot het plafond, zon mag erboven.
+        op = min(op, max(e + _cel_in(b, max(0.0, -huis), deel), b.net_plafond_kwh))
     neer_w = b.max_discharge_w / 1000.0 * deel
     handelt = _mag_handelen(b, rij)
     if not handelt:
@@ -1760,6 +1776,179 @@ def _minstens_zin(goedkoopst: Uur, b: Batterij, bekend: str) -> str:
     )
 
 
+# Voorzichtiger van het net laden na verlies (v0.283.0). De eigenaar op 16-12-2026, op het voorstel: kijk naar de
+# laatste zeven nagekeken dagen; laadde hij daar van het net meer dan achteraf het beste was, en kostte dat samen meer
+# dan € 0,50, dan schaalt hij het netladen van de komende nacht naar beste/geladen, hoogstens tot de helft, nooit meer
+# dan nu. Zonder verlies verandert er niets. Zie `nakijken` en `net_schaal`.
+NAKIJK_DAGEN = 7
+NAKIJK_VERLIES = 0.50
+NAKIJK_SCHAAL_MIN = 0.5
+# Hoeveel nagekeken dagen de coach bewaart (`nagekeken` in battery_state).
+NAKIJK_BEWAAR = 30
+# Een dag telt alleen als de kwartieren er zo goed als allemaal zijn.
+NAKIJK_DEKKING = 0.9
+# Stappen waarin `nakijken` de beste hoeveelheid van het net zoekt, in kWh.
+NAKIJK_STAP = 0.05
+# Tot hoe laat het plafond van een nacht geldt: wat er voor de middag van het net in gaat, hoort bij die nacht.
+NAKIJK_TOT_UUR = 12
+
+
+def _voorzichtig_netladen(
+    now: datetime, prices: list[dict], tariff: Tariff, forecast: Forecast, b: Batterij, opties: dict,
+) -> Besluit:
+    """Het plan met een plafond voor van het net laden deze nacht, als `net_schaal` dat zegt (v0.283.0).
+
+    Eerst de som zoals altijd. Laadt die vóór de middag (`net_begin_tot`) van het net, tot een accustand L, dan mag het net hem
+    hoogstens tot begin + schaal × (L − begin), met begin de inhoud toen het laden deze nacht begon (`net_begin_kwh`),
+    of die van nu. Zon mag erboven. Eis 7 gaat voor: met de wekelijkse volle beurt of een auto die deze nacht uit de
+    batterij geholpen wordt, verandert er niets.
+    """
+    vrij_b = replace(b, net_schaal=None)
+    vrij = plan_batterij(now, prices, tariff, forecast, vrij_b, **opties)
+    eind = net_begin_tot(now)
+    if b.capacity_kwh is None or b.soc is None:
+        return vrij
+    if b.vol_voor is not None:
+        return vrij
+    if any(van < eind and kwh > 0.005 for van, _tot, kwh in opties.get("auto_laden") or []):
+        return vrij
+    nacht = [u for u in vrij.uren or [] if u.start < eind and u.stand == NETLADEN and u.net_kwh > 0.005]
+    if not nacht:
+        return vrij
+    doel = max(u.soc for u in nacht) / 100.0 * b.capacity_kwh
+    nu = b.soc / 100.0 * b.capacity_kwh
+    begin = nu if b.net_begin_kwh is None else min(b.net_begin_kwh, doel)
+    if doel - begin < 0.05:
+        return vrij
+    plafond = begin + b.net_schaal * (doel - begin)
+    besluit = plan_batterij(now, prices, tariff, forecast,
+                            replace(vrij_b, net_plafond_kwh=plafond, net_plafond_tot=eind), **opties)
+    zin = t(
+        "Voorzichtiger: van het net hoogstens tot {soc}% in plaats van {vrij}%. De afgelopen {dagen} dagen laadde "
+        "hij van het net meer dan achteraf nodig was, samen {euro} te veel.",
+        soc=round(plafond / b.capacity_kwh * 100.0), vrij=round(doel / b.capacity_kwh * 100.0),
+        dagen=b.net_schaal_dagen, euro=_euro2(b.net_schaal_verlies),
+    )
+    return replace(besluit, reason=f"{besluit.reason} {zin}".strip())
+
+
+def net_begin_tot(now: datetime) -> datetime:
+    """Tot wanneer het netladen van deze nacht loopt, voor het plafond en `net_begin_kwh`: de eerstvolgende
+    `NAKIJK_TOT_UUR`. Niet morgenvroeg: dan schoof de som het laden naar het blok van 07:00 tot 08:00, en dat telt bij
+    het nakijken van die dag net zo goed mee."""
+    eind = now.replace(hour=NAKIJK_TOT_UUR, minute=0, second=0, microsecond=0)
+    return eind + timedelta(days=1) if eind <= now else eind
+
+
+def net_schaal(nagekeken: list[dict]) -> tuple[float, int, float] | None:
+    """Het deel van het netladen voor de komende nacht, uit de laatste nagekeken dagen (v0.283.0), of None.
+
+    Over de laatste `NAKIJK_DAGEN` dagen: het verlies (wat van het net laden kostte boven wat achteraf het beste
+    was) samen. Boven `NAKIJK_VERLIES` de verhouding beste/geladen, hoogstens tot `NAKIJK_SCHAAL_MIN`, nooit boven
+    één. Geeft (schaal, dagen, verlies).
+    """
+    dagen = sorted((d for d in nagekeken or [] if isinstance(d, dict) and d.get("dag")),
+                   key=lambda d: d["dag"])[-NAKIJK_DAGEN:]
+    verlies = sum(max(0.0, float(d.get("verlies") or 0.0)) for d in dagen)
+    geladen = sum(max(0.0, float(d.get("geladen") or 0.0)) for d in dagen)
+    beste = sum(max(0.0, float(d.get("beste") or 0.0)) for d in dagen)
+    if verlies <= NAKIJK_VERLIES or geladen <= 0.05:
+        return None
+    schaal = max(NAKIJK_SCHAAL_MIN, min(1.0, beste / geladen))
+    if schaal >= 1.0 - 1e-6:
+        return None
+    return round(schaal, 3), len(dagen), round(verlies, 2)
+
+
+def nakijken(
+    stappen: list[tuple[datetime, float, float | None, float | None, float | None]],
+    prijs: Callable[[datetime], tuple[float | None, float | None]],
+    *,
+    bodem: float,
+    soc_max: float,
+    capacity_kwh: float | None,
+    eta_laden: float,
+    eta_ontladen: float,
+    max_charge_w: float = 0.0,
+    max_discharge_w: float = 0.0,
+    verwacht: int = 96,
+) -> dict | None:
+    """Een dag achteraf (v0.283.0): wat hij kostte, wat de batterij in haar eigen stand had gekost, en hoeveel er
+    achteraf het best van het net in was gegaan.
+
+    `stappen` zoals bij `herreken`: (begin, seconden, net W, batterij W met laden positief, accustand), een per
+    kwartier van de dag. Het huis zonder batterij is net − batterij. De eigen stand is nul op de meter: overschot
+    erin, tekort eruit, binnen het vermogen, de bodem en de laadgrens, vanaf de accustand van de eerste stap.
+
+    Geladen: wat er van het net in ging (de batterij laadt terwijl het huis van het net haalt). Dat kreeg hij tegen
+    de prijs van die kwartieren. De beste hoeveelheid zoekt hij tussen nul en geladen: dezelfde eigen stand, met die
+    kWh erbij op het moment dat het laden van het net begon, tegen dezelfde gemiddelde prijs. Verlies is wat geladen
+    kostte boven het beste, in dezelfde som, dus de rest van wat de coach die dag deed telt daar niet in mee.
+
+    None als er minder dan `NAKIJK_DEKKING` van de dag is, of zonder accustand of inhoud.
+    """
+    rijen = []
+    for begin, seconden, net_w, bat_w, soc in stappen:
+        if net_w is None or bat_w is None or seconden <= 0:
+            continue
+        koop, terug = prijs(begin)
+        if koop is None:
+            continue
+        rijen.append((begin, seconden / 3600.0, net_w, bat_w, soc, koop, terug if terug is not None else 0.0))
+    if not capacity_kwh or len(rijen) < NAKIJK_DEKKING * verwacht:
+        return None
+    soc0 = next((r[4] for r in rijen if r[4] is not None), None)
+    if soc0 is None:
+        return None
+    laag = bodem / 100.0 * capacity_kwh
+    hoog = soc_max / 100.0 * capacity_kwh
+
+    def kosten(net_kwh: float, koop: float, terug: float) -> float:
+        return net_kwh * (koop if net_kwh >= 0 else terug)
+
+    echt = sum(kosten(net_w * uren / 1000.0, koop, terug) for _b, uren, net_w, _bw, _s, koop, terug in rijen)
+    geladen = 0.0
+    geladen_euro = 0.0
+    eerste = None
+    for i, (_b, uren, net_w, bat_w, _s, koop, _terug) in enumerate(rijen):
+        van_net = max(0.0, min(bat_w, net_w)) * uren / 1000.0
+        if van_net > 0.001:
+            geladen += van_net
+            geladen_euro += van_net * koop
+            eerste = i if eerste is None else eerste
+
+    def eigen(erbij: float) -> float:
+        inhoud = min(hoog, max(laag, soc0 / 100.0 * capacity_kwh))
+        som = 0.0
+        for i, (_b, uren, net_w, bat_w, _s, koop, terug) in enumerate(rijen):
+            if erbij > 0 and i == eerste:
+                inhoud = min(hoog, inhoud + erbij * eta_laden)
+            huis = (net_w - bat_w) * uren / 1000.0
+            if huis < 0:
+                kan = (max_charge_w * uren / 1000.0) if max_charge_w > 0 else -huis
+                erin = min(-huis, kan, max(0.0, hoog - inhoud) / eta_laden if eta_laden > 0 else 0.0)
+                inhoud += erin * eta_laden
+                huis += erin
+            elif huis > 0:
+                kan = (max_discharge_w * uren / 1000.0) if max_discharge_w > 0 else huis
+                eruit = min(huis, kan, max(0.0, inhoud - laag) * eta_ontladen)
+                inhoud -= eruit / eta_ontladen if eta_ontladen > 0 else 0.0
+                huis -= eruit
+            som += kosten(huis, koop, terug)
+        return som + (erbij * geladen_euro / geladen if geladen > 0 else 0.0)
+
+    zelf = eigen(0.0)
+    uitkomst = {"echt": round(echt, 4), "eigen": round(zelf, 4), "geladen": round(geladen, 3),
+                "beste": 0.0, "verlies": 0.0}
+    if geladen > NAKIJK_STAP:
+        stappen_kwh = [i * NAKIJK_STAP for i in range(int(geladen / NAKIJK_STAP) + 1)] + [geladen]
+        uitkomsten = [(eigen(x), x) for x in stappen_kwh]
+        best_kosten, beste = min(uitkomsten, key=lambda kx: (round(kx[0], 6), kx[1]))
+        uitkomst["beste"] = round(beste, 3)
+        uitkomst["verlies"] = round(max(0.0, eigen(geladen) - best_kosten), 4)
+    return uitkomst
+
+
 def plan_batterij(
     now: datetime,
     prices: list[dict],
@@ -1787,6 +1976,10 @@ def plan_batterij(
 
     `_tik` is voor `_een_tik`: de som met een procent minder, zonder die vraag nog eens te stellen.
     """
+    if b.net_schaal is not None and b.net_schaal < 1.0 - 1e-6 and enabled:
+        return _voorzichtig_netladen(now, prices, tariff, forecast, b, dict(
+            enabled=enabled, paal_laadt=paal_laadt, helpt=helpt, auto_laden=auto_laden, laadruimte=laadruimte,
+            _tik=_tik))
     invoer = (now, prices, tariff, forecast, b, dict(enabled=enabled, paal_laadt=paal_laadt, helpt=helpt,
                                                        auto_laden=auto_laden, laadruimte=laadruimte))
     if not enabled:
