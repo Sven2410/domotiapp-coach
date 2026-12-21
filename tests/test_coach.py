@@ -21746,13 +21746,18 @@ DYNC304 = {"type": "dynamic", "netting": True, "periods": [],
            "dynamic": {**DYN304, "source": "market", "interval": "hour", "market_entity": "sensor.markt",
                        "all_in_entity": "", "feed_in_costs": 0.0}}
 _, _, coach304 = bouw({"sensor.markt": MARKT304}, instellingen(contract=DYNC304))
+utcnow304 = coachmod.dt_util.utcnow
+coachmod.dt_util.utcnow = lambda: dt.datetime(2026, 12, 31, 21, 10, tzinfo=dt.timezone.utc)
 rijen304 = coach304._prices({"contract": DYNC304}, dt.datetime(2026, 12, 31, 23, 10))
+coachmod.dt_util.utcnow = utcnow304
 print(f"  prijslijst: {[(r['start'].strftime('%d-%m %H:%M'), round(r['price'], 6)) for r in rijen304]}")
 controle("de prijslijst: het uur voor middernacht met de belasting van 2026, erna met die van 2027",
          len(rijen304) == 2 and abs(rijen304[0]["price"] - 0.2499981) < 1e-9 and abs(rijen304[1]["price"] - 0.2456542) < 1e-9,
          f"{rijen304}")
-controle("en de teruglevering met salderen: min de opslag met btw van die dag",
-         abs(rijen304[1]["feed_in"] - (rijen304[1]["price"] - 0.015 * 1.21)) < 1e-9, f"{rijen304[1]}")
+# Salderen per blok (v0.284.0): het uur van 31-12 met salderen, dat van 1 januari zonder.
+controle("en de teruglevering met salderen: min de opslag met btw van die dag; 1 januari zonder salderen",
+         abs(rijen304[0]["feed_in"] - (rijen304[0]["price"] - 0.015 * 1.21)) < 1e-9
+         and abs(rijen304[1]["feed_in"] - 0.10) < 1e-9, f"{rijen304}")
 # Terugkijken: de prijs van toen, en een verslag over de jaarwisseling.
 _, _, coach304v = bouw({}, instellingen(contract=VAST304))
 controle("de prijs van toen (opnieuw uitrekenen) volgt de dag",
@@ -22812,6 +22817,87 @@ asyncio.run(coach313d._async_nakijken(inst313d, NU313))
 rij313d = next(r for r in store313d.instellingen["battery_state"] if r["device"] == "dev-batterij")
 controle("te weinig kwartieren: niet in de reeks, wel nagekeken", rij313d.get("nagekeken") == []
          and rij313d.get("nagekeken_op") == "2026-11-09", f"{rij313d}")
+
+
+# --- Proef 314: salderen per blok, op oudjaar de uren van 1 januari zonder salderen (v0.284.0) -------------------
+# Werkbon salderen-per-blok (17-12-2026): of er gesaldeerd werd koos de coach één keer, met de datum van nu. Op 31-12
+# na 13:00 staan de uren van 1 januari in de lijst, en die kregen de all-in prijs min de opslag als terugleverprijs in
+# plaats van de kale prijs. Een vast contract heeft geen lijst: daar liepen de vlakke uren over middernacht door op
+# het tarief van nu.
+print("\nProef 314: salderen per blok, op oudjaar de uren van 1 januari zonder salderen (v0.284.0)")
+utcnow314 = coachmod.dt_util.utcnow
+coachmod.dt_util.utcnow = lambda: dt.datetime(2026, 12, 31, 14, 0, tzinfo=dt.timezone.utc)
+try:
+    uren314 = []
+    for i in range(34):
+        van314 = dt.datetime(2026, 12, 31, 14) + dt.timedelta(hours=i)
+        uren314.append({"from": van314.strftime("%Y-%m-%dT%H:%M:%S+02:00"),
+                        "till": (van314 + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S+02:00"),
+                        "price": 0.08 + 0.01 * (i % 5)})
+    MARKT314 = {"state": "0.08", "attributes": {"prices": uren314}}
+    DYN314 = {"type": "dynamic", "netting": True, "periods": [],
+              "dynamic": {**DYN304, "source": "market", "interval": "hour", "market_entity": "sensor.markt",
+                          "all_in_entity": "", "feed_in_costs": 0.0}}
+    _, _, coach314 = bouw({"sensor.markt": MARKT314}, instellingen(contract=DYN314))
+    rijen314 = coach314._prices({"contract": DYN314})
+    oud314 = [r for r in rijen314 if r["start"].date() == dt.date(2026, 12, 31)]
+    nieuw314 = [r for r in rijen314 if r["start"].date() == dt.date(2027, 1, 1)]
+    kaal314 = {dt.datetime.fromisoformat(u["from"][:19]): u["price"] for u in uren314}
+    print(f"  31-12 23:00: prijs {oud314[-1]['price']:.4f}, terug {oud314[-1]['feed_in']:.4f}; "
+          f"1-1 00:00: prijs {nieuw314[0]['price']:.4f}, terug {nieuw314[0]['feed_in']:.4f}")
+    controle("dynamisch: 10 uren van 31-12 en 24 van 1 januari", len(oud314) == 10 and len(nieuw314) == 24,
+             f"{len(oud314)} {len(nieuw314)}")
+    controle("de uren van 31-12 met salderen: de inkoopprijs min de opslag met btw",
+             all(abs(r["feed_in"] - (r["price"] - 0.015 * 1.21)) < 1e-9 for r in oud314), f"{oud314[:2]}")
+    controle("ook het uur van 23:00 tot middernacht",
+             oud314[-1]["start"].hour == 23 and abs(oud314[-1]["feed_in"] - (oud314[-1]["price"] - 0.015 * 1.21)) < 1e-9, "")
+    controle("de uren van 1 januari zonder salderen: de kale prijs (geen kosten, geen bonus)",
+             all(abs(r["feed_in"] - kaal314[r["start"]]) < 1e-9 for r in nieuw314), f"{nieuw314[:2]}")
+    controle("en de inkoopprijs van 1 januari met de belasting van 2027",
+             abs(nieuw314[0]["price"] - (kaal314[nieuw314[0]["start"]] + 0.08802 + 0.015) * 1.21) < 1e-9, "")
+    # Zonder het vinkje salderen: alles zoals het was, ook op 31-12.
+    DYN314Z = {**DYN314, "netting": False}
+    rijen314z = coach314._prices({"contract": DYN314Z})
+    controle("zonder salderen: elk blok de kale prijs, zoals het was",
+             all(abs(r["feed_in"] - kaal314[r["start"]]) < 1e-9 for r in rijen314z), "")
+    # Een vast contract met een vergoeding en kosten voor na salderen (VAST175) en een nieuwe prijs op 1 januari.
+    VAST314 = {**VAST175, "fixed": {**VAST175["fixed"],
+                                    "prices_from": [{"from": "2027-01-01", "all_in_price": 0.24}]}}
+    inst314v = instellingen(contract=VAST314)
+    _, _, coach314v = bouw({}, inst314v)
+    NU314 = dt.datetime(2026, 12, 31, 14, 0)
+    t314 = coach314v._tarief(inst314v, NU314)
+    blokken314 = planner._vlakke_blokken(NU314, dt.datetime(2027, 1, 1, 12), t314)
+    v_oud314 = [b for b in blokken314 if b["start"].date() == dt.date(2026, 12, 31)]
+    v_nieuw314 = [b for b in blokken314 if b["start"].date() == dt.date(2027, 1, 1)]
+    print(f"  vast: {t314}")
+    controle("vast: het tarief van nu met salderen (de inkoopprijs min de kosten van nu)",
+             t314.buy == 0.25 and abs(t314.feed_in - 0.25) < 1e-9, f"{t314}")
+    controle("en wat er om middernacht verandert: de nieuwe prijs, en de vergoeding min de kosten van na salderen",
+             t314.later == ((dt.datetime(2027, 1, 1), 0.24, 0.0721 - 0.052756),), f"{t314.later}")
+    controle("de vlakke uren van 31-12 met salderen, die van 1 januari zonder",
+             len(v_oud314) == 10 and len(v_nieuw314) == 12
+             and all(b["price"] == 0.25 and abs(b["feed_in"] - 0.25) < 1e-9 for b in v_oud314)
+             and all(b["price"] == 0.24 and abs(b["feed_in"] - (0.0721 - 0.052756)) < 1e-9 for b in v_nieuw314),
+             f"{blokken314[8:12]}")
+    # Na middernacht, ook na een herstart: het tarief volgt de klok, er is niets te onthouden.
+    # Het harnas laat `as_local` staan zoals het is: de dag van utcnow is de dag van het huis.
+    coachmod.dt_util.utcnow = lambda: dt.datetime(2027, 1, 1, 0, 5, tzinfo=dt.timezone.utc)
+    _, _, coach314h = bouw({}, inst314v)
+    t314h = coach314h._tarief(inst314v)
+    controle("een coach die op 1 januari om 00:05 opstart: de nieuwe prijs zonder salderen, en niets meer later",
+             t314h.buy == 0.24 and abs(t314h.feed_in - (0.0721 - 0.052756)) < 1e-9 and t314h.later == (), f"{t314h}")
+    # Op 30-12 ligt 1 januari twee middernachten verder; 31-12 kost hetzelfde als 30-12 en is geen wissel.
+    t314e = coach314v._tarief(inst314v, dt.datetime(2026, 12, 30, 14, 0))
+    controle("op 30-12 ook al: de wissel van 1 januari, twee middernachten verder",
+             t314e.later == ((dt.datetime(2027, 1, 1), 0.24, 0.0721 - 0.052756),), f"{t314e.later}")
+    # Een gewone dag: niets later, zodat alles blijft zoals het was.
+    t314g = coach314v._tarief(inst314v, dt.datetime(2026, 11, 3, 14, 0))
+    controle("op een gewone dag geen wissel", t314g.later == (), f"{t314g}")
+    controle("een dynamisch contract heeft geen vlak tarief en geen wissel",
+             coach314._tarief({"contract": DYN314}).later == () and coach314._tarief({"contract": DYN314}).buy is None, "")
+finally:
+    coachmod.dt_util.utcnow = utcnow314
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

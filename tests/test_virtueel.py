@@ -1956,13 +1956,16 @@ if (vl := v("vast-nieuwjaar")) and (vz := v("vast-nieuwjaar-zonder")):
         return next((r.prijs for r in verloop.regels if r.tijd.day == dag and r.tijd.strftime("%H:%M") == tijd), None)
     na_kwh = sum(r.paal_w for r in vl.regels if r.tijd.year == 2027) * vl.stap_uur / 1000
     print(f"  vast-nieuwjaar: {_prijs_om(vl, 31, '23:59')} om 23:59, {_prijs_om(vl, 1, '00:00')} om 00:00, "
-          f"{_prijs_om(vl, 1, '00:31')} na de herstart; €{vl.betaald:.3f} tegen €{vz.betaald:.3f} zonder, {na_kwh:.1f} kWh na middernacht")
-    controle("vast nieuwjaar: om 23:59 0,24171, om 00:00 0,237366, en na de herstart van 00:30 ook",
+          f"{_prijs_om(vl, 1, '01:11')} na de herstart; €{vl.betaald:.3f} tegen €{vz.betaald:.3f} zonder, {na_kwh:.1f} kWh na middernacht")
+    controle("vast nieuwjaar: om 23:59 0,24171, om 00:00 0,237366, en na de herstart van 01:10 ook",
              _prijs_om(vl, 31, "23:59") == 0.24171 and _prijs_om(vl, 1, "00:00") == 0.237366
-             and _prijs_om(vl, 1, "00:31") == 0.237366 and _prijs_om(vz, 1, "00:31") == 0.24171, "")
-    controle("vast nieuwjaar: wat het scheelt is de kWh na middernacht maal 0,4344 cent",
-             na_kwh > 5 and abs((vz.betaald - vl.betaald) - na_kwh * (0.24171 - 0.237366)) < 0.002,
-             f"{vz.betaald - vl.betaald} {na_kwh}")
+             and _prijs_om(vl, 1, "01:11") == 0.237366 and _prijs_om(vz, 1, "01:11") == 0.24171, "")
+    # Sinds v0.284.0 (`Tariff.later`) ziet hij de goedkopere uren al vóór middernacht en laadt hij alles daarna; de
+    # nacht zonder de nieuwe prijs laadt vanaf 20:00, met iets andere verliezen. Dus per kWh tegen de prijs van zijn dag.
+    voor_kwh = sum(r.paal_w for r in vl.regels if r.tijd.year == 2026) * vl.stap_uur / 1000
+    controle("vast nieuwjaar: elke kWh tegen de prijs van zijn dag, en na middernacht laden is goedkoper",
+             na_kwh > 5 and abs(vl.betaald - (voor_kwh * 0.24171 + na_kwh * 0.237366)) < 0.002 and vl.betaald < vz.betaald,
+             f"{vl.betaald} {voor_kwh} {na_kwh} {vz.betaald}")
     controle("vast nieuwjaar: dezelfde laadbeurt, op tijd vol, en het verslag noemt wat het kostte",
              vl.wissels() == vz.wissels() and gehaald(vl) and any(f"€ {vl.betaald:.2f}".replace(".", ",") in m for _, m in vl.meldingen),
              f"{[m for _, m in vl.meldingen]}")
@@ -3028,6 +3031,33 @@ for naam in ("batterij-vasthouden-flakkert", "batterij-vasthouden-flakkert-herst
     controle(f"{naam}: één keer overnemen en één keer teruggeven, ook met een herstart", len(modi) <= 2, f"{modi}")
     controle(f"{naam}: en het kost hooguit € 0,05 meer dan met het wisselen (€ 11,916)",
              vl.bat_kosten_met <= 11.966, f"€ {vl.bat_kosten_met:.3f}")
+
+# Salderen per blok (v0.284.0). Op oudjaar telde de coach de uren van 1 januari nog met salderen: een nacht van 32 cent
+# was dan 29,6 cent waard in plaats van 13,6. Met de code van v0.283.0 bleef de volle accu (20 kWh) hier tot 23:00 op 95%
+# staan, voor een verkoop op 1 januari, en stond hij om 10:00 nog op 61%; nu verkoopt hij wat over is op oudjaarsavond.
+def _naar_net_tussen(vl, van, tot, dag=0):
+    return sum(-r[1] for r in bat_tussen(vl, van, tot, dag) if r[1] < -200) * vl.stap_uur / 1000
+
+
+for naam in ("batterij-oudjaar", "batterij-oudjaar-herstart"):
+    if not (vl := v(naam)):
+        continue
+    avond, nacht = _naar_net_tussen(vl, "17:00", "23:59"), _naar_net_tussen(vl, "00:00", "07:00")
+    print(f"  {naam}: oudjaarsavond {avond:.2f} kWh naar het net, nieuwjaarsnacht {nacht:.2f} kWh, "
+          f"accu om 23:00 {vl.bat_soc_op('23:00'):.0f}%, € {vl.bat_kosten_met:.2f} tegen € {vl.bat_kosten_zonder:.2f} zonder")
+    controle(f"{naam}: wat over is gaat op oudjaarsavond naar het net, met salderen", avond > 3.0, f"{avond:.2f}")
+    controle(f"{naam}: niet vasthouden voor een verkoop op 1 januari", vl.bat_soc_op("23:00") < 50, f"{vl.bat_soc_op('23:00')}")
+    controle(f"{naam}: en op nieuwjaarsnacht niet verkopen (zonder salderen 13,6 cent)", nacht < 0.2, f"{nacht:.2f}")
+if (vl := v("batterij-4-januari")):
+    avond = _naar_net_tussen(vl, "17:00", "23:59")
+    print(f"  batterij-4-januari: avond {avond:.2f} kWh naar het net, accu om 23:00 {vl.bat_soc_op('23:00'):.0f}%")
+    controle("4 januari: 's avonds niet verkopen, de belasting telt mee (11,8 cent)", avond < 0.3, f"{avond:.2f}")
+    controle("4 januari: wat erin zit blijft voor het huis", vl.bat_soc_op("23:00") > 50, f"{vl.bat_soc_op('23:00')}")
+if (vl := v("batterij-4-januari-piek")):
+    avond, piek = _naar_net_tussen(vl, "17:00", "23:59"), _naar_net_tussen(vl, "07:00", "10:00")
+    print(f"  batterij-4-januari-piek: avond {avond:.2f} kWh, ochtendpiek {piek:.2f} kWh naar het net")
+    controle("4 januari met een piek van 80 cent: op de piek verkopen (kaal 53,2 cent)", piek > 3.0, f"{piek:.2f}")
+    controle("4 januari met een piek: en de avond ervoor niet", avond < 0.3, f"{avond:.2f}")
 
 for naam in ("batterij-handelen-pendelt", "batterij-handelen-pendelt-herstart"):
     if not (vl := v(naam)):

@@ -60,12 +60,12 @@ vast_avond = vast_zonnig.kopie(
     begin="2026-09-07 18:25", kabel_erin="18:30", duur_uren=13,
 )
 # Een prijs vanaf een datum (v0.272.0): de energiebelasting van 2027 bij een vast contract, met de
-# prijzen van de leverancier op 14-12-2026. De bus laadt na de avondpiek, over middernacht, en de
-# coach start om 00:30 opnieuw op.
+# prijzen van de leverancier op 14-12-2026. De coach start om 01:10 opnieuw op. Sinds v0.284.0 (`Tariff.later`) ziet
+# hij de goedkopere uren na middernacht al op oudjaarsavond, en laadt hij de bus vanaf 00:02.
 vast_nieuwjaar = vast_avond.kopie(
-    naam="vast-nieuwjaar", uitleg="vast contract over de jaarwisseling: tot middernacht 0,24171, daarna 0,237366, herstart 00:30",
+    naam="vast-nieuwjaar", uitleg="vast contract over de jaarwisseling: tot middernacht 0,24171, daarna 0,237366, herstart 01:10",
     begin="2026-12-31 18:25", vast_prijs=0.24171, vast_vanaf=(("2027-01-01", 0.237366),),
-    gebeurtenissen=[("00:30", "herstart", None)],
+    gebeurtenissen=[("01:10", "herstart", None)],
 )
 vast_nieuwjaar_zonder = vast_nieuwjaar.kopie(
     naam="vast-nieuwjaar-zonder", uitleg="dezelfde nacht zonder de prijs vanaf 1 januari: alles tegen 0,24171",
@@ -2047,6 +2047,45 @@ batterij_rendement_leren = batterij_winter.kopie(
     batterij=Batterij(soc=30.0, meter=False, eigen_nul=True, zelf_nul=True, vast_ontladen_w=68.0),
     begin="2026-09-07 06:55", duur_uren=60,
 )
+# Salderen per blok (v0.284.0). Op 31-12 na 13:00 staan de uren van 1 januari in de lijst; tot deze versie rekende de
+# coach die met salderen, omdat het die dag nog gold. Een nacht van 32 cent op nieuwjaarsdag leverde dan op papier
+# 29,6 cent op (de all-in prijs min de opslag), terwijl het zonder salderen de kale prijs is: 13,6 cent. Een volle
+# accu hield zo op oudjaarsavond vast voor een verkoop om 04:00 op 1 januari, in plaats van wat over is boven het
+# huis die avond te verkopen voor 27,6 cent, met salderen; na middernacht ziet hij dat die verkoop niets oplevert. De werkbon van 17-12-2026, met de vraag van een bewoner over de
+# dubbele belasting vanaf 1 januari. Na middernacht ziet de coach het vanzelf goed; het gaat om wat hij op 31-12 doet.
+PRIJZEN_OUDJAAR = {
+    "2026-12-31": [0.25] * 17 + [0.30] * 7,
+    "2027-01-01": [0.32] * 7 + [0.45] * 3 + [0.20] * 14,
+}
+batterij_oudjaar = Scenario(
+    "batterij-oudjaar",
+    "31-12, dynamisch met salderen en handelen aan, een volle accu en een ochtendpiek van 45 cent op 1 januari: zonder salderen is die verkoop minder waard, dus wat over is gaat op oudjaarsavond naar het net",
+    contract="dynamisch-salderen", zon=Zon(piek_kw=0.0, wolken="bewolkt"),
+    batterij=Batterij(soc=95.0, capaciteit_kwh=20.0, handelen=True),
+    prijzen=Prijzen(per_dag=PRIJZEN_OUDJAAR),
+    begin="2026-12-31 13:55", duur_uren=22, **ZONDER_AUTO,
+)
+batterij_oudjaar_herstart = batterij_oudjaar.kopie(
+    naam="batterij-oudjaar-herstart",
+    uitleg="dezelfde jaarwisseling met een herstart op oudjaarsavond",
+    gebeurtenissen=[("17:30", "herstart", None)],
+)
+# Na salderen handelt hij alleen als het verschil de belasting, de btw, de opslag en het verlies goedmaakt: dezelfde
+# dagen op 3 en 4 januari, en een ochtendpiek van 80 cent (kaal 53,2 cent): dan bewaart hij wat over is voor de piek.
+PRIJZEN_4_JAN = {"2027-01-03": PRIJZEN_OUDJAAR["2026-12-31"], "2027-01-04": PRIJZEN_OUDJAAR["2027-01-01"]}
+# Op 3 januari is de avond zonder salderen 11,8 cent waard (kaal, zonder de belasting): wat over is blijft erin voor
+# het huis.
+batterij_4_januari = batterij_oudjaar.kopie(
+    naam="batterij-4-januari",
+    uitleg="3 en 4 januari, salderen voorbij, dezelfde prijzen: 's avonds niet verkopen, de belasting telt mee",
+    prijzen=Prijzen(per_dag=PRIJZEN_4_JAN), begin="2027-01-03 13:55",
+)
+batterij_4_januari_piek = batterij_oudjaar.kopie(
+    naam="batterij-4-januari-piek",
+    uitleg="4 januari met een ochtendpiek van 80 cent: dan maakt het verschil de belasting goed, en verkoopt hij wel",
+    prijzen=Prijzen(per_dag={**PRIJZEN_4_JAN, "2027-01-04": [0.32] * 7 + [0.80] * 3 + [0.20] * 14}),
+    begin="2027-01-03 13:55",
+)
 
 BATTERIJ = [
     batterij_vast_zon, batterij_zonder_terug, batterij_vast_salderen, batterij_winter, batterij_zomer, batterij_handelen, batterij_handelen_krap, batterij_handelen_krap_zonder,
@@ -2062,6 +2101,7 @@ BATTERIJ = [
     batterij_zaagtand_zelf, batterij_zaagtand_zelf_herstart,
     batterij_vasthouden_flakkert, batterij_vasthouden_flakkert_herstart,
     batterij_handelen_pendelt, batterij_handelen_pendelt_herstart,
+    batterij_oudjaar, batterij_oudjaar_herstart, batterij_4_januari, batterij_4_januari_piek,
 ]
 HERSTART = [herstart_groep, herstart_groep_zonder]
 
