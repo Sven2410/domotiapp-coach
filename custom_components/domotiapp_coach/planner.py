@@ -703,6 +703,18 @@ class Tariff:
 
     buy: float | None = None
     feed_in: float | None = None
+    # Wat er vanaf een middernacht verandert (v0.284.0): (vanaf, buy, feed_in), op tijd, op de klok
+    # van het huis. Op 31-12 houdt salderen op en op 1 januari verandert de energiebelasting; een
+    # lijst die over middernacht loopt rekende de uren daarna tot dan met de prijs van nu.
+    later: tuple = ()
+
+    def op(self, moment: datetime) -> tuple[float | None, float | None]:
+        """(buy, feed_in) voor een blok dat op `moment` begint (v0.284.0)."""
+        buy, feed_in = self.buy, self.feed_in
+        for vanaf, b, f in self.later:
+            if moment >= vanaf:
+                buy, feed_in = b, f
+        return buy, feed_in
 
 
 @dataclass
@@ -1945,12 +1957,14 @@ def _vlakke_blokken(
     # Per uur op de klok van het huis (`_klokuren`): bij de zomertijd geen uur van
     # 02:00, want dat bestaat niet, en bij de wintertijd één uur van 02:00 dat twee
     # echte uren duurt, zoals een prijssensor het dan ook geeft.
+    # Na middernacht wat dan geldt (v0.284.0, `Tariff.later`): op 31-12 de uren van 1 januari
+    # zonder salderen en met de prijs van het nieuwe jaar.
     return [
         {
             "start": begin,
             "end": einde,
-            "price": tariff.buy,
-            "feed_in": tariff.feed_in,
+            "price": tariff.op(begin)[0],
+            "feed_in": tariff.op(begin)[1],
         }
         for begin, einde in _klokuren(now, grens)
     ]

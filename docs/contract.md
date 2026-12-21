@@ -544,3 +544,32 @@ de opslag niet.
 **Bevestigen.** Een lege lijst verandert niets aan "Ja, dit klopt", ook niet voor een bevestiging van voor deze
 uitgave (`LATER`, `LATER_VAST`, en bij gas een lege lijst die niet meetelt). Een regel erbij vraagt opnieuw om te
 kijken. Na 1 januari verandert er niets aan wat er opgeslagen is, dus de bevestiging blijft staan.
+
+## Salderen per blok: op oudjaar de uren van 1 januari zonder salderen (v0.284.0)
+
+Een werkbon van 17-12-2026, na de vraag van een bewoner met een dynamisch contract en een thuisbatterij of de coach
+rekening houdt met de dubbele belasting vanaf 1 januari. Dat deed hij, alleen niet op 31-12: of er gesaldeerd werd
+koos `_prices` één keer voor de hele lijst, met de datum van nu. Na 13:00 staan de uren van 1 januari erin, en die
+kregen dan als terugleverprijs de all-in prijs min de opslag in plaats van de kale prijs (met een eventuele bonus).
+
+- **Dynamisch**: salderen staat nu per blok vast, op de datum van het blok zelf (`salderen_nu and start.date() <
+  NETTING_ENDS` in `_prices`), zoals de energiebelasting sinds v0.272.0 (`op_dag`). `_netto_terug` blijft zoals hij
+  was: dat gaat over de afrekenperiode, niet over het blok.
+- **Vast**: er is geen lijst, alleen `Tariff`, en de vlakke uren (`_vlakke_blokken` in planner.py) liepen over
+  middernacht door op het tarief van nu. `_tarief` zet er nu bij wat er de komende twee middernachten verandert
+  (`Tariff.later`, `Tariff.op`): het einde van salderen met `feed_in_tariff_after` en `feed_in_costs_after`, en een
+  prijs vanaf een datum. Op een gewone dag is die lijst leeg en blijft alles zoals het was. `_tarief_dag` (terugkijken)
+  rekent op één moment (`_tarief_moment`).
+- Na middernacht ziet de coach het vanzelf goed, en een herstart heeft niets te onthouden: het volgt uit het contract
+  en de klok.
+- De laadpaal, de boiler en de programma's lezen dezelfde vlakke uren. Bij een vast contract met een lagere prijs op
+  1 januari (`vast-nieuwjaar`, 0,24171 tot middernacht en 0,237366 daarna) laadt de bus nu vanaf 00:02 in plaats van
+  vanaf 20:00, en is hij om 05:00 vol, een uur voor de klaar-tijd: € 3,64 tegen € 3,71.
+
+Wat het scheelt (virtueel huis, `batterij-oudjaar`, een accu van 20 kWh op 95%, handelen aan, oudjaarsavond 30 cent,
+nieuwjaarsnacht 32 cent): met de code van v0.283.0 telde een verkoop om 04:00 op 1 januari voor 29,6 cent (met
+salderen) in plaats van 13,6 cent (kaal), en bleef de accu op oudjaarsavond tot 23:00 op 95% staan; om 10:00 stond
+hij nog op 61%. Nu verkoopt hij wat over is op oudjaarsavond voor 27,6 cent, met salderen, en staat hij om 23:00 op
+30%. Ernaast `batterij-4-januari`: dezelfde prijzen na salderen, en dan verkoopt hij 's avonds niets (11,8 cent kaal);
+met een ochtendpiek van 80 cent (`batterij-4-januari-piek`, kaal 53,2 cent) bewaart hij de accu en levert hij op de
+piek. Proef 314 in test_coach.py rekent de lijst en het vaste tarief na.

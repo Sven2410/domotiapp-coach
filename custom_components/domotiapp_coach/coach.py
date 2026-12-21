@@ -14196,7 +14196,12 @@ class ChargerCoach:
         # De prijsbron die er nu is: de eigen, en anders de reserve (v0.101.3).
         dynamic, _ = self._prijsbron(contract.get("dynamic") or {}, now)
         all_in = dynamic.get("source") == "all_in"
-        salderen = self._saldeert(contract)
+        # Of er gesaldeerd wordt staat per blok vast (v0.284.0): op 31-12 staan na 13:00 de uren van
+        # 1 januari in de lijst, en die rekende de coach tot dan met salderen, omdat het vandaag nog gold.
+        # Daarmee was een kWh die de accu op nieuwjaarsochtend terugleverde de all-in prijs waard in
+        # plaats van de kale prijs met de bonus, en kon ze op oudjaar bijladen voor een verkoop die
+        # niets oplevert. Op de datum van het blok zelf, zonder tijdzone: dat is de klok van het huis.
+        salderen_nu = self._saldeert(contract)
         # De opslag van de leverancier zit wel in wat je betaalt en niet in wat
         # je terugkrijgt. Bij salderen streept de energiebelasting weg tegen die
         # bij afname, maar die opslag niet: die betaal je per ingekochte kWh en
@@ -14239,6 +14244,7 @@ class ChargerCoach:
             # die opslag hangt aan de afname en niet aan de kWh. Daar is geen
             # marktprijssensor voor nodig, behalve voor een bonus in procenten.
             dag = prijsopbouw.overdag(start.replace(tzinfo=zone), end.replace(tzinfo=zone), lat, lon)
+            salderen = salderen_nu and start.date() < NETTING_ENDS
             terug = prijsopbouw.terug(kaal, prijs, velden, salderen, dag)["bedrag"]
             # Wat een kWh teruglevering aan schaal kost (v0.137.0, `_async_schaal`).
             schaal = self._schaal_per_kwh(settings, start)
@@ -14582,7 +14588,30 @@ class ChargerCoach:
 
     def _tarief(self, settings: dict[str, Any], now: datetime | None = None) -> Tariff:
         """`_tariff` met wat de coach van dit huis weet: levert het netto terug (v0.133.3),
-        en wat een kWh teruglevering aan schaal kost (v0.137.0, `_schaal_per_kwh`)."""
+        en wat een kWh teruglevering aan schaal kost (v0.137.0, `_schaal_per_kwh`).
+
+        Met wat er de komende twee middernachten verandert (v0.284.0, `Tariff.later`): het einde van
+        salderen, en een prijs vanaf een datum. Een vast contract heeft geen lijst, en zijn vlakke uren
+        (`_vlakke_blokken`) liepen tot dan over middernacht door op het tarief van nu.
+        """
+        tarief = self._tarief_moment(settings, now)
+        contract = settings.get("contract") or {}
+        if contract.get("type") == "dynamic" or contract.get("country") == "PT" or tarief.buy is None:
+            return tarief
+        zone = dt_util.get_default_time_zone()
+        vandaag = _dag_van(now)
+        later: list[tuple] = []
+        vorige = (tarief.buy, tarief.feed_in)
+        for k in (1, 2):
+            middernacht = datetime.combine(vandaag + timedelta(days=k), time(0))
+            t = self._tarief_moment(settings, middernacht.replace(tzinfo=zone))
+            if (t.buy, t.feed_in) != vorige:
+                later.append((middernacht, t.buy, t.feed_in))
+                vorige = (t.buy, t.feed_in)
+        return replace(tarief, later=tuple(later)) if later else tarief
+
+    def _tarief_moment(self, settings: dict[str, Any], now: datetime | None = None) -> Tariff:
+        """`_tarief` op één moment, zonder wat er daarna verandert."""
         tarief = self._tariff(settings, self._saldeert(settings.get("contract") or {}, now), now)
         kosten = self._schaal_per_kwh(settings, now)
         if kosten and tarief.feed_in is not None:
@@ -14597,7 +14626,7 @@ class ChargerCoach:
         blijven zoals de coach ze nu ziet, zoals het was.
         """
         contract = settings.get("contract") or {}
-        return self._tarief({**settings, "contract": prijsopbouw.contract_op(contract, dag)})
+        return self._tarief_moment({**settings, "contract": prijsopbouw.contract_op(contract, dag)})
 
     def _schaal_per_kwh(self, settings: dict[str, Any], now: datetime | None = None) -> float:
         """Wat een kWh teruglevering nu aan schaal kost, of 0 (v0.137.0). Zie `_async_schaal`."""
