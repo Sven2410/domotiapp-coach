@@ -145,6 +145,9 @@ for naam, vl in V.items():
     if gehaald(vl) and vl.klaar_tijd is not None:
         controle(f"{naam}: geen 'nog niet vol' over een auto die op tijd vol was",
                  not meldingen(vl, "nog niet vol"), f"{meldingen(vl, 'nog niet vol')}")
+    # Nooit "100%" naast "nog niet vol" (v0.287.0): de accustand gaat naar beneden afgerond.
+    controle(f"{naam}: geen 100% in een melding over niet vol",
+             not [m for m in meldingen(vl, "nog niet vol") if "100%" in m], f"{meldingen(vl, 'nog niet vol')}")
     # Hooguit een minuut boven de zekering. Dat is wat de coach nodig heeft:
     # de fasemeting wordt over anderhalve minuut gladgestreken (zie
     # `_gladde_fase` in coach.py), dus een echte sprong in het huisverbruik
@@ -228,8 +231,10 @@ for naam, vl in V.items():
     # klaar-tijd, en dat staat in zijn eigen controle. `ford-geen-ruimte` (v0.192.0) laadt na het koken
     # onafgebroken op 16 A; de negen minuten die de auto na de herstart nodig heeft zijn er niet in te
     # halen. Zonder `tight` stopt hij voor de zekering, en dat wilde de eigenaar: "veiligheid voorop".
+    # `afbouw-laatste-procent` (v0.287.0) komt met opzet te laat aan de paal en laadt vanaf de kabel op vol
+    # vermogen: hij gaat over de melding om de klaar-tijd, niet over het uur.
     if (gehaald(vl) and vl.klaar_tijd is not None and vl.klaar_op is not None
-            and naam not in ("afbouw-krap", "warmtepomp-nacht", "ford-geen-ruimte")):
+            and naam not in ("afbouw-krap", "warmtepomp-nacht", "ford-geen-ruimte", "afbouw-laatste-procent")):
         controle(f"{naam}: een uur voor de klaar-tijd al vol",
                  vl.klaar_op <= vl.klaar_tijd - virtueel.dt.timedelta(minutes=55),
                  f"vol om {vl.klaar_op:%H:%M}, klaar-tijd {vl.klaar_tijd:%H:%M}")
@@ -887,6 +892,20 @@ if (vk := v("afbouw-krap")) and (vg := v("afbouw-krap-geleerd")):
 # v0.128.0: per band het gemiddelde en vanaf waar de auto remt, in plaats van het
 # laagste punt voor de hele band. De eerste woning op 16-10-2026: de
 # klaar-tijdregel liet hem om 20:17 laden in plaats van om 01:00.
+# v0.287.0: een auto die op 99% nog zelf afbouwt als de klaar-tijd komt. In een klantwoning op 18-12-2026 kwam er
+# een kritieke melding "nog niet vol. Hij staat nu op 100%" over een bus op 99,5%.
+if (vl := v("afbouw-laatste-procent")):
+    om6 = next((r for r in vl.regels if r.tijd >= vl.klaar_tijd), None)
+    print(f"  afbouw laatste procent: om {om6.tijd:%H:%M} {om6.soc:.1f}% en {om6.paal_w / 1000:.1f} kW, vol {vl.klaar_op}, "
+          f"meldingen {[m for _, m in vl.meldingen]}")
+    controle("afbouw laatste procent: om de klaar-tijd op de laatste procent en nog aan het laden",
+             om6 is not None and 99.0 <= om6.soc < 100.0 and om6.paal_w > 0, f"{om6}")
+    controle("afbouw laatste procent: geen melding dat hij niet vol is, en niets kritieks",
+             not meldingen(vl, "nog niet vol") and not [g for g in vl.geschiedenis if g.get("kind") == "kritiek"],
+             f"{vl.meldingen}")
+    controle("afbouw laatste procent: het verslag als hij vol is", len(meldingen(vl, "is vol")) == 1,
+             f"{vl.meldingen}")
+
 if (vb := v("afbouw-bovenin")) and (vo := v("afbouw-bovenin-oud")):
     eerste = lambda vl: next((r.tijd for r in vl.regels if r.paal_w > 0), None)
     print(f"  afbouw bovenin: begin {eerste(vb)}, vol {vb.klaar_op}, € {vb.betaald:.2f}; "

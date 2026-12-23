@@ -2438,3 +2438,21 @@ gebeurde de herstart in zes scenario's nooit (`paal-offline-herladen-nacht`, `va
 `opstart-growatt-*`, `opstart-batterij-*` en `boiler-twee-tijden`). Ze staan nu op de bedoelde tijd, en `draai` in
 virtueel.py weigert een scenario met een gebeurtenis na het einde.
 
+## Geen "nog niet vol" over een auto op de laatste procent (v0.287.0)
+
+In een klantwoning op 18-12-2026 stond een bus om 05:50 op 99%, ruim een uur voor de klaar-tijd van 07:00. Daarna nam
+hij bovenin steeds minder (10,2 kW om 05:43, 6,1 om 05:50, 3,2 om 05:59, 1,5 om 06:23). Om 07:00, op 99,5%, kwam er
+een kritieke melding: "was om 07:00 nog niet vol. Hij staat nu op 100%. Sinds de kabel erin ging is er 433 minuten
+naar wachten op een goedkoper uur gegaan." Er klopte voor de bewoner niets aan: "nog niet vol" naast "100%", een
+storing die er geen was, en een reden die er niet toe deed.
+
+- **Op het doel, op de laatste procent na** (`doel_bereikt`, met `DOEL_MARGE`): geen melding om de klaar-tijd. Dat is de
+  auto die zelf afbouwt, en daar is niets aan op te lossen. Het verslag komt zodra hij vol is.
+- **Daaronder** blijft de kritieke melding. Afgerond kan de accustand daarin geen 100% meer zijn: vanaf 99,5% is het
+  doel bereikt.
+
+Het scenario `afbouw-laatste-procent` (een grote auto om 01:30 aan de paal, klaar om 06:00, vanaf 97% nog 6 A): om
+06:00 op 99,1% en 4,1 kW, vol om 06:11. Tot nu een kritieke melding "nog niet vol. Hij staat nu op 99%" om 06:00; nu
+alleen het verslag om 06:11. In elk scenario: geen "100%" in een melding over niet vol. Een auto die echt achterblijft
+(`pauze-vergeten`) krijgt de melding nog wel.
+

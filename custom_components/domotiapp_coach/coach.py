@@ -19074,8 +19074,15 @@ class ChargerCoach:
         # dan niet vol is, is de keuze van de klant.
         if charger.goedkoop_blok:
             return
+        # Op het doel, op de laatste procent na (`doel_bereikt`, v0.287.0): dan is het de auto die bovenin zelf
+        # afbouwt, en daar is niets aan op te lossen. In een klantwoning op 18-12-2026 stond een bus om 05:50 op 99%,
+        # en kwam er om 07:00 op 99,5% een kritieke melding "nog niet vol. Hij staat nu op 100%". Het verslag komt
+        # zodra hij vol is.
+        if car.soc_percent is not None and doel_bereikt(car):
+            return
 
         gemeld.add("laat")
+        # Afgerond kan dit geen 100% meer zijn: vanaf 99,5% is het doel bereikt en komt hij hier niet (v0.287.0).
         stand = (
             " " + t("Hij staat nu op {pct}%.", pct=round(car.soc_percent))
             if car.soc_percent is not None
