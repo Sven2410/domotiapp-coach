@@ -691,6 +691,14 @@ afbouw_bovenin = dyn_geen_zon.kopie(
     auto=replace(GROTE, soc=45.0, afbouw_vanaf=96.0, afbouw_deel=0.375),
     geleerd_tempo={9: (4.14, 96.0)},
 )
+# Een auto die op 99,5% nog langzaam afbouwt als de klaar-tijd komt (v0.287.0). In een klantwoning op 18-12-2026
+# stond een bus om 05:50 op 99%, een uur voor de klaar-tijd, en nam hij bovenin steeds minder (10,2 kW, dan 6,1, 3,2
+# en 1,5). Om 07:00, op 99,5%, kwam er een kritieke melding "was om 07:00 nog niet vol. Hij staat nu op 100%."
+afbouw_laatste = dyn_geen_zon.kopie(
+    naam="afbouw-laatste-procent", uitleg="dynamisch zonder panelen, grote auto op 45% om 01:30 erin, klaar om 06:00; vanaf 97% neemt hij nog 6 A, en de coach weet het niet",
+    begin="2026-09-08 01:25", kabel_erin="01:30", duur_uren=7,
+    auto=replace(GROTE, soc=45.0, afbouw_vanaf=97.0, afbouw_deel=0.08, soc_stap=0.5),
+)
 afbouw_bovenin_oud = afbouw_bovenin.kopie(
     naam="afbouw-bovenin-oud", uitleg="hetzelfde, maar met het tempo van bovenin voor de hele band, zoals tot v0.128.0",
     geleerd_tempo={9: 4.14},
@@ -2822,7 +2830,7 @@ ALLE = [
     weekend, weekend_geen_zon, weekend_voorspelling_mis,
     ford_storing, ford_storing_traag, ford_inpluggen, ford_inpluggen_zonder, ford_inpluggen_kabel,
     ford_storing_wachtend, vast_avond_proef, een_fase_groep, een_fase_drie_eerder, een_fase_blind, afbouw, afbouw_geleerd,
-    afbouw_krap, afbouw_krap_geleerd, afbouw_bovenin, afbouw_bovenin_oud, fasekeuze, zon_belofte, zon_belofte_dyn,
+    afbouw_krap, afbouw_krap_geleerd, afbouw_bovenin, afbouw_bovenin_oud, afbouw_laatste, fasekeuze, zon_belofte, zon_belofte_dyn,
     vaatwasser_avond, vaatwasser_zon, vaatwasser_krap, vaatwasser_afstand_uit, vaatwasser_uiterlijk,
     vaatwasser_dom_zon, vaatwasser_dom_leert, vaatwasser_dom_negeert, vaatwasser_dom_zelf,
     vaatwasser_eigen_tabel, vaatwasser_gemeten, vaatwasser_meter_wint, vaatwasser_vroeg, vaatwasser_vroeg_verwacht, vaatwasser_herstart,
