@@ -15,6 +15,7 @@ the two apart.
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import logging
 from dataclasses import asdict, replace
@@ -426,6 +427,9 @@ ZON_TERUG_NOG_EENS = timedelta(hours=1)
 # uur van de statistiek erin. Lukt het lezen niet, dan na `NAKIJK_OPNIEUW` nog eens.
 NAKIJK_UUR = 1
 NAKIJK_OPNIEUW = timedelta(minutes=30)
+# Is er tot dit uur nog geen accustand van gisteren (niet in de statistiek en niet in de recorder), dan geeft hij het
+# voor die dag op, met één regel in het log (v0.286.0): na de middag heeft nakijken voor de komende nacht geen zin meer.
+NAKIJK_TOT_UUR = 12
 ZON_MIN_VOORSPELD = 0.5
 ZON_MIN_BESTE_UUR = 0.5
 
@@ -4788,8 +4792,10 @@ class ChargerCoach:
         gekost, en hoeveel er achteraf het best van het net in was gegaan (`nakijken` in batterij.py), uit de eigen
         kwartieren en de prijzen van toen (`_async_batterij_stappen`). In de opslag (`nagekeken` in battery_state, de
         laatste `NAKIJK_BEWAAR`), dus over een herstart. Daaruit rekent `net_schaal` hoe voorzichtig hij de komende
-        nacht van het net laadt. Een dag met te weinig kwartieren telt niet; zonder accustand in de statistiek nog
-        niet (de recorder is er na een start misschien nog niet), dan na `NAKIJK_OPNIEUW` opnieuw.
+        nacht van het net laadt. Een dag met te weinig kwartieren telt niet. De accustand komt uit de statistiek, en
+        heeft de sensor die niet (geen `state_class`), uit de recorder (v0.286.0, `_async_uur_uit_recorder`). Is hij
+        er nergens (de recorder is er na een start misschien nog niet), dan na `NAKIJK_OPNIEUW` opnieuw, tot
+        `NAKIJK_TOT_UUR`.
         """
         if now.hour < NAKIJK_UUR or (self._nakijk_om is not None and now < self._nakijk_om):
             return False
@@ -4814,6 +4820,14 @@ class ChargerCoach:
                 _LOGGER.debug("gisteren nakijken lukte niet", exc_info=True)
                 continue
             if not any(stap[4] is not None for stap in stappen):
+                # Geen accustand (v0.286.0): tot de middag na `NAKIJK_OPNIEUW` nog eens, want de recorder kan er na
+                # een start nog niet zijn; daarna voor die dag niet meer, met één regel in het log.
+                if now.hour < NAKIJK_TOT_UUR:
+                    continue
+                _LOGGER.info("%s: %s niet na te kijken: geen accustand in de statistiek of de recorder",
+                             device_id, gisteren.isoformat())
+                await self._async_batterij_bewaren(settings, device_id, {"nagekeken_op": gisteren.isoformat()})
+                bewaard = True
                 continue
             uit = nakijken(
                 stappen, prijs, bodem=b.bodem, soc_max=b.soc_max, capacity_kwh=b.capacity_kwh,
@@ -17506,6 +17520,38 @@ class ChargerCoach:
             uit.append((dt_util.as_local(st.last_changed).replace(tzinfo=None), str(st.state)))
         return uit
 
+    async def _async_uur_uit_recorder(self, entity_id: str, start: datetime, einde: datetime) -> dict[datetime, float]:
+        """Het gemiddelde per uur uit de toestanden in de recorder, voor een sensor zonder statistiek (v0.286.0).
+
+        Zoals `_async_uurgemiddelden` het geeft ({lokaal uur: gemiddelde}), gewogen naar hoe lang elke stand gold
+        (`_tussen`, dus over de klokwissel heen in echte tijd). De stand van vóór `start` telt mee tot de eerste
+        wissel; een toestand die geen getal is (unavailable) telt niet. Leeg als de recorder er niet is of verder
+        terug dan hij bewaart.
+        """
+        standen = await self._async_geschiedenis(entity_id, start - timedelta(hours=6), einde)
+        som: dict[datetime, list[float]] = {}
+        for i, (moment, toestand) in enumerate(standen):
+            try:
+                waarde = float(toestand)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(waarde):
+                continue
+            van = max(moment, start)
+            tot = min(standen[i + 1][0] if i + 1 < len(standen) else einde, einde)
+            while van < tot:
+                uur = van.replace(minute=0, second=0, microsecond=0)
+                eind = min(tot, uur + timedelta(hours=1))
+                seconden = _tussen(van, eind).total_seconds()
+                if seconden > 0:
+                    rij = som.setdefault(uur, [0.0, 0.0])
+                    rij[0] += waarde * seconden
+                    rij[1] += seconden
+                if eind <= van:
+                    break
+                van = eind
+        return {uur: w / s for uur, (w, s) in som.items() if s > 0}
+
     async def _async_uurgemiddelden(
         self, entity_ids: list[str], start: datetime, einde: datetime
     ) -> dict[str, dict[datetime, float]]:
@@ -17571,6 +17617,10 @@ class ChargerCoach:
         all_in_id = d.get("all_in_entity") if dynamisch and d.get("source") == "all_in" else ""
         markt_id = d.get("market_entity") if dynamisch and d.get("market_entity") != d.get("all_in_entity") else ""
         uur = await self._async_uurgemiddelden([eigen.get("soc"), all_in_id, markt_id], begin, tot)
+        if eigen.get("soc") and not uur.get(eigen["soc"]):
+            # Een accustand zonder statistiek (v0.286.0): een sensor zonder `state_class`, zoals bij een Growatt in de
+            # klantwoning op 20-12-2026. De recorder heeft zijn toestanden wel, tien dagen lang.
+            uur[eigen["soc"]] = await self._async_uur_uit_recorder(eigen["soc"], begin, tot)
         kwartier_markt = await self._async_marktprijzen(markt_id, begin.date(), (tot - timedelta(seconds=1)).date()) if markt_id else {}
         lat = getattr(self.hass.config, "latitude", None)
         lon = getattr(self.hass.config, "longitude", None)
