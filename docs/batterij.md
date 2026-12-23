@@ -3303,8 +3303,8 @@ voorstel: "Advies volgen".
     ging (**geladen**), in dezelfde som en tegen dezelfde prijs, met die kWh erbij op het moment dat het laden begon.
     **Verlies** is wat geladen kostte boven het beste.
   Een dag met minder dan 90% van de kwartieren (`NAKIJK_DEKKING`) telt niet. In de opslag: `nagekeken` (de laatste
-  30) en `nagekeken_op` in battery_state, dus over een herstart. Zonder accustand in de statistiek (de recorder na
-  een start) probeert hij het na een half uur opnieuw.
+  30) en `nagekeken_op` in battery_state, dus over een herstart. Zonder accustand in de statistiek komt hij sinds
+  v0.286.0 uit de recorder (zie hieronder); is hij er nergens, dan na een half uur opnieuw, tot 12:00.
 - **Voorzichtiger** (`net_schaal`): over de laatste zeven nagekeken dagen het verlies samen. Boven € 0,50 laadt hij de
   komende nacht van het net naar beste/geladen van die dagen, hoogstens tot de helft (`NAKIJK_SCHAAL_MIN`), nooit
   meer dan de som zelf wil. Zonder verlies verandert er niets; met salderen of een hoge teruglevering is er bijna
@@ -3369,3 +3369,26 @@ kwartier lang elke opdracht weigert. Tot v0.284.0: "nul op de meter" vanaf 03:00
 de coach niet en laadt van het net" om 03:10, een ander schema om 03:15 en "levert niets" om 03:33. Nu: niets
 geschreven, niets geweigerd, geen melding, en hij laadt door. En `growatt-bihorario` is om 05:05 vol: tot 09:00
 vasthouden, daarna nul op de meter. Proef 54 in `test_batterij.py` en 315 in `test_coach.py`.
+
+## Nakijken met een accustand zonder statistiek (v0.286.0)
+
+In de klantwoning met een Growatt deed het nakijken van v0.283.0 niets: de accustand van die integratie heeft geen
+`state_class`, dus Home Assistant maakt er geen statistiek van, en de stappen van `_async_batterij_stappen` hadden geen
+accustand. `_async_nakijken` sloeg de batterij dan over, elk half uur opnieuw, de hele dag, zonder een regel in het log.
+`reviewed` bleef leeg en `net_schaal` werkte nooit. Op 20-12-2026 had de statistiek 0 rijen voor de accustand, terwijl
+de recorder hem elke minuut had (21% om 00:00, 94% om 04:00). Universeel: elke accustand zonder `state_class`
+(een cloudintegratie, een sjabloonsensor, sommige Modbus-opzetten).
+
+- **Uit de recorder** (`_async_uur_uit_recorder` in coach.py): heeft de statistiek niets voor de accustand, dan het
+  gemiddelde per uur uit de toestanden in de recorder, gewogen naar hoe lang elke stand gold (`_tussen`, dus in
+  echte tijd over de klokwissel heen), met de stand van vóór het begin erbij. Een toestand die geen getal is telt
+  niet. Dezelfde vorm als de statistiek, dus `nakijken` en Opgeleverd opnieuw uitrekenen (`async_herreken_batterij`)
+  krijgen hem allebei. De recorder bewaart tien dagen; nakijken gaat over gisteren.
+- **Is hij er nergens**, ook niet in de recorder (die is er na een start misschien nog niet): na een half uur opnieuw,
+  tot 12:00 (`NAKIJK_TOT_UUR`). Daarna één regel in het log ("niet na te kijken: geen accustand in de statistiek of
+  de recorder"), `nagekeken_op` voor die dag, en geen vraag meer aan de recorder. Na de middag heeft nakijken voor
+  de komende nacht geen zin meer.
+
+Proef 316 in test_coach.py: het gemiddelde per uur (een stand van vóór middernacht, een kwartier unavailable),
+gisteren nagekeken uit de recorder, een recorder die er om 01:05 nog niet is en na een herstart om 01:40 wel, geen
+tweede keer na nog een herstart, en zonder accustand tot 12:00 stil en daarna één regel.

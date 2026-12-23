@@ -22956,6 +22956,114 @@ print(f"  laadt niet: {stil315}")
 controle("laadt hij niets, dan de melding dat hij niet van het net laadt zoals gepland",
          len(stil315) == 1 and "niet van het net zoals gepland" in stil315[0][1], f"{stil315}")
 
+# --- Proef 316: nakijken met een accustand zonder statistiek (v0.286.0) -------------------------------------------
+# In de klantwoning op 20-12-2026 had de accustand van een Growatt geen `state_class`: geen statistiek, dus geen
+# accustand in de stappen, en `_async_nakijken` sloeg de batterij elke 30 minuten over, de hele dag, zonder iets in het
+# log. De recorder had de toestanden wel. Nu het gemiddelde per uur uit de recorder; zonder recorder tot de middag nog
+# eens en dan één regel in het log.
+print("\nProef 316: nakijken met een accustand zonder statistiek (v0.286.0)")
+
+
+async def _uren316(ids, start, einde):
+    uit = await _uren313(ids, start, einde)
+    uit.pop("sensor.batterij_soc")
+    return uit
+
+
+def standen316():
+    # Van vóór middernacht 21%; om 00:45 30%; een kwartier unavailable; dan elk uur 5% erbij tot 95%.
+    rij = [(DAG313 - dt.timedelta(hours=1), "21"), (DAG313 + dt.timedelta(minutes=45), "30"),
+           (DAG313 + dt.timedelta(hours=1), "unavailable"), (DAG313 + dt.timedelta(hours=1, minutes=15), "35")]
+    rij += [(DAG313 + dt.timedelta(hours=h), str(min(95, 35 + 5 * (h - 1)))) for h in range(2, 24)]
+    return rij
+
+
+vragen316 = []
+
+
+def recorder316(standen):
+    async def geschiedenis(entity_id, start, einde):
+        vragen316.append((entity_id, start, einde))
+        return [(m, st) for m, st in standen if m < einde] if entity_id == "sensor.batterij_soc" else []
+    return geschiedenis
+
+
+def opzetten316(coach, standen):
+    coach._async_kwartieren = _kwartieren313
+    coach._async_uurgemiddelden = _uren316
+    coach._async_geschiedenis = recorder316(standen)
+
+
+def inst316():
+    inst = instellingen(devices=[LAADPAAL, ACCU171])
+    inst["sources"] = {**inst313["sources"]}
+    inst["contract"] = DYN166
+    return inst
+
+
+_kwartieren313.ok = True
+hass316, store316, coach316 = bouw(huis75(), inst316())
+opzetten316(coach316, standen316())
+uren316 = asyncio.run(coach316._async_uur_uit_recorder("sensor.batterij_soc", DAG313, DAG313 + dt.timedelta(days=1)))
+print(f"  per uur uit de recorder: 00 {uren316.get(DAG313)}, 01 {uren316.get(DAG313 + dt.timedelta(hours=1))}, "
+      f"02 {uren316.get(DAG313 + dt.timedelta(hours=2))}, {len(uren316)} uren")
+controle("het gemiddelde per uur uit de recorder, gewogen naar hoe lang een stand gold, met de stand van vóór middernacht",
+         abs(uren316[DAG313] - 23.25) < 1e-6 and abs(uren316[DAG313 + dt.timedelta(hours=1)] - 35.0) < 1e-6
+         and uren316[DAG313 + dt.timedelta(hours=2)] == 40.0 and len(uren316) == 24, f"{uren316}")
+rij316 = lambda st: next((r for r in st.instellingen.get("battery_state") or [] if r["device"] == "dev-batterij"), {})  # noqa: E731
+asyncio.run(coach316._async_nakijken(store316.instellingen, NU313))
+dag316 = (rij316(store316).get("nagekeken") or [{}])[-1]
+print(f"  09-11 nagekeken uit de recorder: {dag316}")
+controle("geen statistiek, wel de recorder: gisteren nagekeken", dag316.get("dag") == "2026-11-09"
+         and rij316(store316).get("nagekeken_op") == "2026-11-09", f"{rij316(store316)}")
+controle("dezelfde dag als met de statistiek, op de accustand van het begin na", dag316.get("geladen") is not None
+         and abs(dag316["geladen"] - gisteren313["geladen"]) < 0.01, f"{dag316} {gisteren313}")
+# Zonder recorder (hij is er nog niet na een start): niets, dan een herstart, en dan wel.
+hass316b, store316b, coach316b = bouw(huis75(), inst316())
+opzetten316(coach316b, [])
+controle("zonder recorder om 01:05: nog niet, en niet opgegeven",
+         asyncio.run(coach316b._async_nakijken(store316b.instellingen, NU313)) is False and "nagekeken_op" not in rij316(store316b),
+         f"{rij316(store316b)}")
+coach316c = herstart213(hass316b)
+coach316c._restore(store316b.instellingen)
+opzetten316(coach316c, standen316())
+asyncio.run(coach316c._async_nakijken(store316b.instellingen, NU313 + dt.timedelta(minutes=35)))
+controle("na een herstart om 01:40, met de recorder: nagekeken",
+         rij316(store316b).get("nagekeken_op") == "2026-11-09" and rij316(store316b).get("nagekeken"),
+         f"{rij316(store316b)}")
+coach316d = herstart213(hass316b)
+coach316d._restore(store316b.instellingen)
+opzetten316(coach316d, standen316())
+vragen316.clear()
+controle("en na nog een herstart niet opnieuw",
+         asyncio.run(coach316d._async_nakijken(store316b.instellingen, NU313 + dt.timedelta(hours=1))) is False
+         and not vragen316, f"{vragen316}")
+# Helemaal geen accustand: tot de middag elk half uur, dan één regel in het log en niet meer.
+hass316e, store316e, coach316e = bouw(huis75(), inst316())
+opzetten316(coach316e, [])
+log316 = Log215()
+coachmod._LOGGER.addHandler(log316)
+coachmod._LOGGER.setLevel(logging.INFO)
+logging.disable(logging.NOTSET)  # het harnas zet het log uit
+for minuten in range(0, 10 * 60 + 31, 30):
+    asyncio.run(coach316e._async_nakijken(store316e.instellingen, NU313 + dt.timedelta(minutes=minuten)))
+controle("zonder accustand tot 12:00 niet opgegeven en niets in het log",
+         "nagekeken_op" not in rij316(store316e) and not [r for r in log316.regels if "niet na te kijken" in r],
+         f"{rij316(store316e)}")
+for minuten in range(11 * 60, 23 * 60, 30):
+    asyncio.run(coach316e._async_nakijken(store316e.instellingen, NU313 + dt.timedelta(minutes=minuten)))
+regels316 = [r for r in log316.regels if "niet na te kijken" in r]
+coachmod._LOGGER.removeHandler(log316)
+print(f"  na de middag: {regels316}")
+coach316f = herstart213(hass316e)
+coach316f._restore(store316e.instellingen)
+opzetten316(coach316f, [])
+vragen316.clear()
+asyncio.run(coach316f._async_nakijken(store316e.instellingen, NU313 + dt.timedelta(hours=22, minutes=50)))
+controle("na de middag één regel in het log, voor die dag opgegeven, en ook na een herstart geen vraag meer aan de recorder",
+         len(regels316) == 1 and rij316(store316e).get("nagekeken_op") == "2026-11-09"
+         and not rij316(store316e).get("nagekeken") and not vragen316, f"{regels316} {vragen316}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
