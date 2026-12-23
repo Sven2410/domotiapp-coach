@@ -82,6 +82,10 @@ Wat er per sleutel in staat:
   - Ook: of hij de coach niet volgt en dat gemeld is, en wat de cloud van een Growatt weigerde
     (`growatt_gemeld`, `growatt_houden_mis`).
   - Ze komen terug zodra de sessie er is (`_batterij_sessie`).
+  - Sinds v0.285.0 ook het laadschema dat de coach in een Growatt schreef, wanneer, en of het teruggelezen klopte
+    (`_growatt_naar_geheugen`). Na een herstart schrijft hij hetzelfde schema niet opnieuw, en een ander pas na
+    `GROWATT_PAUZE` vanaf de bewaarde opdracht. Tot dan schreef hij meteen, weigerde de cloud dat vaak, en heette het
+    besluit "nul op de meter" terwijl de Growatt in zijn vak laadde (`docs/batterij.md`, v0.285.0).
 - **`meldingen`** (v0.173.0): de vlaggen van meldingen die één keer horen te komen zolang de toestand
   blijft:
   - een integratie die niet opkomt, met sinds wanneer;
@@ -241,7 +245,8 @@ de vormen kwam er hetzelfde uit als zonder herstart. De schatting stuurde ze daa
 de paal ook op de schatting op de zon van 10:00. Het raster bewaakt nu dat wachten niets kost en de klaar-tijd haalt.
 Wat het wachten zelf doet meet proef 288 in test_coach.py, en `growatt-opstart` en `growatt-opstart-nooit` het schema:
 het eerste na de herstart om 23:01 (de voorspeller is er), en zonder voorspeller om 23:05 (sinds v0.274.0 met zijn
-laatste kromme).
+laatste kromme). Sinds v0.285.0 kent de coach na de herstart het schema van 22:30 (tot 32%), en schrijft hij daar
+helemaal niets meer: het staat er al goed in.
 
 ## Wat er nog open staat
 

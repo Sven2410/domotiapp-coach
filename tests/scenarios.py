@@ -2339,6 +2339,16 @@ growatt_herstart = growatt_bihorario.kopie(
     uitleg="dezelfde Growatt, Home Assistant herstart om 21:00 en de Growatt-integratie is er pas drie minuten later",
     gebeurtenissen=[("21:00", "sensor_weg", ("bat_soc", 3)), ("21:00", "herstart", None)],
 )
+# Een herstart midden in het nachtvak, met een cloud die het kwartier na de opstart elke schrijfopdracht weigert
+# (v0.285.0), zoals in een klantwoning op 20-12-2026 om 23:30 en op 16-12-2026 om 18:19. Tot v0.285.0 wist de coach
+# na de herstart niet meer wat er in de Growatt stond: hij schreef meteen opnieuw, het besluit heette "nul", en na drie
+# weigeringen kreeg de telefoon "hij laadt niet van het net zoals gepland" terwijl hij gewoon laadde.
+growatt_herstart_vak = growatt_bihorario.kopie(
+    naam="growatt-herstart-vak",
+    uitleg="dezelfde Growatt, herstart om 03:00 midden in het nachtvak, en de cloud weigert een kwartier lang",
+    batterij=Batterij(**GROWATT_SPH, growatt_weigert_na_start=15),
+    gebeurtenissen=[("03:00", "herstart", None)],
+)
 # Een Growatt die 's avonds niets levert terwijl het huis van het net haalt (v0.202.0), zoals in een
 # klantwoning op 05-11-2026 van 17:06 tot 22:00 op 95%. Wat hem stopte stond niet in Home Assistant.
 growatt_levert_niets = growatt_bihorario.kopie(
@@ -2841,7 +2851,7 @@ ALLE = [
     growatt_bihorario, growatt_zon, growatt_vreemd, growatt_opstart, growatt_opstart_nooit, growatt_eigen_zon, growatt_schaduw, growatt_vasthouden,
     growatt_paal_laadt,
     growatt_zon_onzeker_zonder, growatt_zon_onzeker, growatt_zon_te_hoog, growatt_zon_soort,
-    growatt_ochtend, growatt_ochtend_zonder_grens, growatt_herstart, growatt_weigert, growatt_terug_100,
+    growatt_ochtend, growatt_ochtend_zonder_grens, growatt_herstart, growatt_herstart_vak, growatt_weigert, growatt_terug_100,
     batterij_volgt_niet, batterij_volgt_niet_zelf, batterij_volgt_even_niet,
     growatt_levert_niets, growatt_levert, growatt_neemt_niets, growatt_vloer_omhoog, growatt_vloer_van_nul, growatt_vloer_wegzakken, growatt_vloer_wegzakken_herstart,
     anker_ochtend, anker_ochtend_zonder, anker_ochtend_helder,

@@ -1770,7 +1770,20 @@ controle("de conclusie zegt wat het schema laadt, niet het tekort van de hele na
          g54.plan.endswith("In de goedkope uren laadt hij 2,3 kWh van het net bij (06:00-08:00), tot 32%.")
          and "tekort" not in g54.plan, g54.plan)
 g54b = bat.growatt_besluit(p54, laad54, DAG.replace(day=22, hour=7, minute=30), growatt53(soc=32.0))
-controle("op de stopgrens in het vak: geen laden meer, nul op de meter", g54b.stand == bat.NUL, f"{g54b.stand}")
+# Sinds v0.285.0: op de stopgrens in zijn vak ontlaadt hij niet tot het eind van het vak, en het huis haalt van het net.
+# Tot dan heette dat "nul op de meter" (de klantwoning op 18-12-2026, 06:21 tot 08:00 op 100%).
+controle("op de stopgrens in het vak: vasthouden tot het eind van het vak, niet nul op de meter",
+         g54b.stand == bat.STANDBY and g54b.rule == "vasthouden" and g54b.reason.startswith("Hij is vol tot 32%")
+         and "tot 08:00" in g54b.reason and "net" in g54b.reason, f"{g54b.stand} {g54b.reason}")
+controle("en de conclusie blijft die van het schema", g54b.plan.endswith("(06:00-08:00), tot 32%."), g54b.plan)
+vol54 = bat.GrowattSchema(net=True, vermogen_pct=59, stop_soc=100, vakken=[("05:45", "08:00")], kwh=10.4)
+for klok54, soc54, stand54 in (((6, 20), 99.0, bat.NETLADEN), ((6, 21), 100.0, bat.STANDBY), ((7, 59), 100.0, bat.STANDBY),
+                                ((8, 0), 100.0, bat.NUL), ((6, 30), 99.6, bat.STANDBY)):
+    nu54v = DAG.replace(day=22, hour=klok54[0], minute=klok54[1])
+    g54v = bat.growatt_besluit(plan_batterij(nu54v, L50, Tariff(), V53, growatt53(soc=soc54)), vol54, nu54v,
+                               growatt53(soc=soc54))
+    controle(f"vak 05:45-08:00 tot 100%, om {nu54v:%H:%M} op {soc54:g}%: {stand54}", g54v.stand == stand54,
+             f"{g54v.stand} {g54v.reason}")
 nu54c = DAG.replace(hour=23, minute=59)
 p54c = plan_batterij(nu54c, L50, Tariff(), V53, growatt53(soc=40.0))
 g54c = bat.growatt_besluit(p54c, houd54, nu54c, growatt53(soc=40.0))
