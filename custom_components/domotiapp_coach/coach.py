@@ -1345,6 +1345,32 @@ def _uit_geheugen(tekst: Any) -> datetime | None:
         return None
 
 
+def _growatt_naar_geheugen(schema: GrowattSchema | None) -> dict[str, Any] | None:
+    """Het laadschema dat de coach in een Growatt schreef, voor `GeheugenStore` (v0.285.0)."""
+    if schema is None:
+        return None
+    return {
+        "net": schema.net, "vermogen_pct": schema.vermogen_pct, "stop_soc": schema.stop_soc,
+        "vakken": [list(v) for v in schema.vakken], "tot": _naar_geheugen(schema.tot),
+        "kwh": round(schema.kwh, 3), "houden": schema.houden,
+    }
+
+
+def _growatt_uit_geheugen(data: Any) -> GrowattSchema | None:
+    """En terug, of None als er iets niet klopt."""
+    if not isinstance(data, dict):
+        return None
+    try:
+        vakken = [(str(v[0]), str(v[1])) for v in data.get("vakken") or []]
+        return GrowattSchema(
+            net=bool(data.get("net")), vermogen_pct=int(data.get("vermogen_pct", 100)),
+            stop_soc=int(data.get("stop_soc", 100)), vakken=vakken, tot=_uit_geheugen(data.get("tot")),
+            kwh=float(data.get("kwh") or 0.0), houden=bool(data.get("houden")),
+        )
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 def _door_wie(staat: Any) -> str | None:
     """De gebruiker van Home Assistant die deze toestand zette, of None (een integratie, de coach, een automatisering).
 
@@ -11833,6 +11859,11 @@ class ChargerCoach:
             await self._async_growatt_nacht(now, settings, device, b, sessie, besluit.uren)
             rij = self._batterij_rij(settings, device_id)
         bijstel = growatt_bijstelling(growatt_nachten(rij), b.capacity_kwh)
+        if sessie.get("growatt_hersteld") and sessie.get("growatt_terug_om") is None:
+            # Na een herstart: wat er van voor de herstart in de Growatt staat telt, en hij leest het na `GROWATT_TERUG`
+            # terug (v0.285.0). Zelfde schema is niets schrijven; een ander pas na `GROWATT_PAUZE` vanaf de vorige
+            # opdracht. In de klantwoning op 20-12-2026 om 23:30 schreef hij meteen na de herstart, en weigerde de cloud.
+            sessie["growatt_terug_om"] = now + GROWATT_TERUG
         geschreven: GrowattSchema | None = sessie.get("growatt_geschreven")
         loopt = bool(stuurt and geschreven is not None and geschreven.net and not geschreven.houden
                      and self._growatt_in_vak(geschreven, now))
@@ -11965,6 +11996,7 @@ class ChargerCoach:
             if await self._async_growatt_schrijf(device, wil):
                 sessie["growatt_geschreven"] = wil
                 sessie["growatt_bevestigd"] = None
+                sessie.pop("growatt_hersteld", None)
                 sessie["growatt_terug_om"] = now + GROWATT_TERUG
                 if stuurt or wil.net:
                     await self._async_noteer(f"{naam}: {self._growatt_zin(wil)}", now, {
@@ -11978,10 +12010,12 @@ class ChargerCoach:
         if terug_om is not None and now >= terug_om and geschreven is not None:
             sessie["growatt_terug_om"] = None
             gelezen = await self._async_growatt_lees(device)
-            if gelezen is None and sessie.get("growatt_bevestigd") is not None:
-                # Geen antwoord bij een controle van een schema dat er al stond: later nog eens.
+            if gelezen is None and (sessie.get("growatt_bevestigd") is not None or sessie.get("growatt_hersteld")):
+                # Geen antwoord bij een controle van een schema dat er al stond, of van voor een herstart (de
+                # integratie is er dan soms nog niet): later nog eens.
                 sessie["growatt_terug_om"] = now + GROWATT_TERUG
                 return
+            sessie.pop("growatt_hersteld", None)
             if geschreven.gelijk(gelezen):
                 sessie["growatt_bevestigd"] = now
                 sessie["growatt_fouten"] = 0
@@ -12208,7 +12242,15 @@ class ChargerCoach:
         if sessie["growatt_fouten"] >= GROWATT_FOUTEN and not sessie.get("growatt_gemeld"):
             sessie["growatt_gemeld"] = True
             naam = device.get("name") or t("De batterij")
-            if staat is not None and staat.net == wil.net:
+            watt = self._batterij_w(device)
+            settings = sessie.get("settings")
+            net_w = self._net_nu(settings)[0] if settings else None
+            # Laadt hij aantoonbaar van het net terwijl de coach dat wil, dan staat er al een schema dat laadt (v0.285.0):
+            # na een herstart wist de coach tot nu toe niet wat, en ging "hij laadt niet van het net" naar de telefoon
+            # terwijl hij laadde (in de klantwoning op 16-12-2026 om 18:31).
+            laadt = (wil.net and not wil.houden and watt is not None and watt > VOLGT_NIET_W
+                     and net_w is not None and net_w > VOLGT_NIET_W)
+            if (staat is not None and staat.net == wil.net) or laadt:
                 await self._async_tell(
                     t("{naam} neemt het nieuwe laadschema van de coach niet aan; het vorige blijft staan. "
                       "De coach probeert het opnieuw.", naam=naam),
@@ -19934,7 +19976,11 @@ class ChargerCoach:
     # stuurt (dan laat de coach hem een uur los), of hij de coach niet volgt, en wat de cloud
     # van een Growatt weigerde. Zonder dit nam de coach hem na een herstart meteen weer over,
     # en kwam dezelfde kritieke melding opnieuw.
-    _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat", "hand", "vast_sinds", "vast_los")
+    # En sinds v0.285.0 wat de coach in een Growatt schreef, wanneer (voor `GROWATT_PAUZE`), wanneer dat teruggelezen
+    # klopte, en tot wanneer hij op zijn stopgrens uit blijft. Zonder dit schreef hij na elke herstart meteen opnieuw,
+    # weigerde de cloud dat vaak (10001), en heette het besluit "nul" terwijl de Growatt in zijn vak van het net laadde.
+    _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat", "hand", "vast_sinds", "vast_los",
+                          "growatt_op", "growatt_bevestigd", "growatt_vol_tot")
     _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld", "growatt_ontladen")
 
     def _batterij_sessie(self, device_id: str) -> dict[str, Any]:
@@ -19955,6 +20001,15 @@ class ChargerCoach:
         for sleutel in ("hand_modus", "hand_genegeerd"):
             if isinstance(data.get(sleutel), str):
                 sessie[sleutel] = data[sleutel]
+        geschreven = _growatt_uit_geheugen(data.get("growatt_geschreven"))
+        if geschreven is not None:
+            # Wat er in de Growatt staat (v0.285.0); `_async_growatt` leest het na de opstart terug.
+            sessie["growatt_geschreven"] = geschreven
+            sessie["growatt_hersteld"] = True
+            try:
+                sessie["growatt_fouten"] = max(0, int(data.get("growatt_fouten") or 0))
+            except (TypeError, ValueError):
+                pass
         sinds = _uit_geheugen(data.get("volgt_niet"))
         if sinds is not None:
             sessie["volgt_niet"] = (sinds, bool(data.get("volgt_niet_opnieuw")))
@@ -19997,6 +20052,10 @@ class ChargerCoach:
         for sleutel in ("hand_modus", "hand_genegeerd"):
             if sessie.get(sleutel):
                 data[sleutel] = sessie[sleutel]
+        if sessie.get("growatt_geschreven") is not None:
+            data["growatt_geschreven"] = _growatt_naar_geheugen(sessie["growatt_geschreven"])
+            if sessie.get("growatt_fouten"):
+                data["growatt_fouten"] = int(sessie["growatt_fouten"])
         if sessie.get("volgt_niet"):
             data["volgt_niet"] = _naar_geheugen(sessie["volgt_niet"][0])
             data["volgt_niet_opnieuw"] = bool(sessie["volgt_niet"][1])

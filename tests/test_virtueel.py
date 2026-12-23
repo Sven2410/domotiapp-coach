@@ -2545,8 +2545,33 @@ if (vl := v("growatt-herstart")):
           f"{terug_h.strftime('%H:%M') if terug_h else '-'}, schrijfacties {[w[0].strftime('%H:%M') for w in vl.gw_schrijf]}")
     controle("growatt-herstart: de batterij is binnen een paar minuten na de integratie terug, niet na een uur",
              terug_h is not None and terug_h.strftime("%H:%M") <= "21:06", f"{terug_h}")
-    controle("growatt-herstart: en het nachtvak staat er meteen", any("21:00" <= w[0].strftime("%H:%M") <= "21:10" for w in vl.gw_schrijf),
-             f"{[w[0].strftime('%H:%M') for w in vl.gw_schrijf]}")
+    # Sinds v0.285.0 weet hij na de herstart wat erin staat: het nachtvak van 18:00 blijft, zonder nieuwe opdracht.
+    voor_h = [w for w in vl.gw_schrijf if w[0] <= bat_moment(vl, "21:10")]
+    controle("growatt-herstart: en het nachtvak staat er meteen", voor_h and voor_h[-1][1] is True,
+             f"{[(w[0].strftime('%H:%M'), w[1]) for w in vl.gw_schrijf]}")
+
+if (vl := v("growatt-herstart-vak")):
+    # De klantwoning op 20-12-2026 om 23:30: na de herstart schreef de coach meteen opnieuw, weigerde de cloud
+    # (10001), heette het besluit "nul" en kwam "volgt de coach niet" (v0.285.0).
+    na_hv = [(w[0].strftime("%H:%M"), w[2], w[3], w[4]) for w in vl.gw_schrijf
+             if bat_moment(vl, "03:00") <= w[0] < bat_moment(vl, "09:00")]
+    redenen_hv = [(t.strftime("%H:%M"), r[:60]) for t, r in vl.bat_redenen
+                  if bat_moment(vl, "03:00") <= t < bat_moment(vl, "09:00")]
+    meld_hv = [m for _, m in vl.meldingen if "volgt de coach niet" in m or "laadschema" in m]
+    soc_hv = [r[3] for r in vl.bat_verloop if bat_moment(vl, "03:00") <= r[0] < bat_moment(vl, "03:30")]
+    print(f"  growatt-herstart-vak: na 03:00 geschreven {na_hv}, geweigerd {vl.gw_gefaald}, redenen {redenen_hv}, "
+          f"meldingen {meld_hv}, accu 03:00-03:30 {soc_hv[0]:.0f}-{soc_hv[-1]:.0f}%")
+    controle("growatt-herstart-vak: na de herstart midden in het vak schrijft hij niets, dus weigert de cloud niets",
+             na_hv == [] and vl.gw_gefaald == 0, f"{na_hv} {vl.gw_gefaald}")
+    controle("growatt-herstart-vak: het besluit blijft laden van het net, nooit nul op de meter in het vak",
+             not any("nul" in r for _, r in redenen_hv), f"{redenen_hv}")
+    controle("growatt-herstart-vak: geen melding dat hij de coach niet volgt of het schema niet aanneemt",
+             meld_hv == [], f"{meld_hv}")
+    controle("growatt-herstart-vak: en de accu laadt door", soc_hv[-1] > soc_hv[0] + 5, f"{soc_hv[0]} {soc_hv[-1]}")
+    # De lezing van 03:00 hoort bij de opstart zelf; het teruglezen van het onthouden schema komt daarna.
+    lees_hv = [w.strftime("%H:%M") for w in vl.gw_lees if bat_moment(vl, "03:01") <= w < bat_moment(vl, "03:30")]
+    controle("growatt-herstart-vak: wat er van voor de herstart staat leest hij binnen een kwartier terug",
+             lees_hv and lees_hv[0] <= "03:15", f"{lees_hv}")
 
 if (vl := v("growatt-weigert")):
     schrijf_w = [(w[0].strftime("%H:%M"), w[2]) for w in vl.gw_schrijf]
@@ -3416,6 +3441,14 @@ if (vl := v("vast-kruimelzon")):
 # batterij. Bij de bouw gaf dit scenario eerst 49 schrijfacties in 38 uur (het eind schoof
 # elk kwartier, de stopgrens zette hem uit en weer aan); nu drie.
 if (vl := v("growatt-bihorario")):
+    # Vol in zijn vak (v0.285.0): tot het eind van het vak vasthouden, niet "nul op de meter" (de klantwoning, 18-12-2026).
+    vak_bh = [(t.strftime("%H:%M"), r[:40]) for t, r in vl.bat_redenen
+              if bat_moment(vl, "02:00") <= t < bat_moment(vl, "09:01")]
+    print(f"  growatt-bihorario: in en na het vak {vak_bh}")
+    controle("growatt-bihorario: vol in het vak heet vasthouden tot 09:00, en pas daarna nul op de meter",
+             any(r.startswith("Hij is vol tot 100%") for _, r in vak_bh)
+             and not any("nul" in r for k, r in vak_bh if k < "09:00") and vak_bh[-1][0] == "09:00"
+             and "nul" in vak_bh[-1][1], f"{vak_bh}")
     print(f"  growatt: {len(vl.gw_schrijf)} schrijfacties, {vl.gw_gefaald} gefaald: "
           f"{[(f'{t:%a %H:%M}', aan, pct, stop, vak) for t, aan, pct, stop, vak in vl.gw_schrijf]}")
     # Van het net: hij laadt terwijl het huis van het net haalt.
@@ -3469,13 +3502,16 @@ if (vo := v("growatt-opstart")) and (vn := v("growatt-opstart-nooit")):
              f"{vn.bat_afname_kwh:.2f} kWh €{vn.bat_kosten_met:.2f} tegen {vo.bat_afname_kwh:.2f} kWh €{vo.bat_kosten_met:.2f}")
     # Punt 2 (v0.253.0): niets in de Growatt op de schatting zolang de voorspeller eraan komt. Tot v0.252.0 stond er om
     # 23:00 een vak 05:00-09:00 tot 64% in, een minuut later vervangen.
-    na = [w for w in vo.gw_schrijf if w[0] >= bat_moment(vo, "23:00")]
-    controle("growatt-opstart: na de herstart het eerste schema pas als de voorspeller terug is, om 23:01",
-             na and na[0][0] >= bat_moment(vo, "23:01") and na[0][3] == 32, f"{na[:1]}")
-    na = [w for w in vn.gw_schrijf if w[0] >= bat_moment(vn, "23:00")]
-    controle("growatt-opstart-nooit: komt hij niet, dan na de wachttijd (5 min, geleerd: hij was er meteen) een schema "
-             "met de laatste kromme van de voorspeller: 32%, niet de 64% van de schatting", 
-             na and bat_moment(vn, "23:05") <= na[0][0] < bat_moment(vn, "23:07") and na[0][3] == 32, f"{na[:1]}")
+    # Sinds v0.285.0 weet hij na de herstart wat er om 22:30 in kwam (tot 32%): dat laat hij staan, in plaats van het om
+    # 23:01 opnieuw te schrijven. Wat hij vóór het vak nog schrijft, is pas na de voorspeller en ook tot 32%.
+    na = [w for w in vo.gw_schrijf if bat_moment(vo, "23:00") <= w[0] < bat_moment(vo, "05:00")]
+    controle("growatt-opstart: na de herstart niets op de schatting: het schema van 22:30 blijft, of een nieuw na 23:01 tot 32%",
+             all(w[0] >= bat_moment(vo, "23:01") and w[3] == 32 for w in na), f"{na[:1]}")
+    na = [w for w in vn.gw_schrijf if bat_moment(vn, "23:00") <= w[0] < bat_moment(vn, "05:00")]
+    controle("growatt-opstart-nooit: komt hij niet, dan niets op de schatting (64%): het schema van 22:30 blijft, of na de "
+             "wachttijd een schema met de laatste kromme van de voorspeller, tot 32%",
+             all(w[0] >= bat_moment(vn, "23:05") and w[3] == 32 for w in na)
+             and [w[3] for w in vn.gw_schrijf if w[0] < bat_moment(vn, "05:00")][-1] == 32, f"{na[:1]}")
 
 # Het raster na een herstart (v0.253.0, `OPSTART` in scenarios.py): wachten op de voorspeller kost niets en de
 # klaar-tijd blijft gehaald, met de voorspeller na 5 minuten terug of nooit, in vier vormen.
@@ -3566,7 +3602,7 @@ def _schema_na_vak(vl):
     return uit
 
 
-for naam_gw in ("growatt-bihorario", "growatt-herstart", "growatt-vasthouden", "growatt-ochtend",
+for naam_gw in ("growatt-bihorario", "growatt-herstart", "growatt-herstart-vak", "growatt-vasthouden", "growatt-ochtend",
                 "growatt-ochtend-zonder-grens", "growatt-weigert", "growatt-terug-100", "growatt-zon"):
     if (vl := v(naam_gw)):
         blijft = _schema_na_vak(vl)

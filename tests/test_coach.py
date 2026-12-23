@@ -22899,6 +22899,63 @@ try:
 finally:
     coachmod.dt_util.utcnow = utcnow314
 
+print("=== 315. Growatt: het laadschema over een herstart, en geen zware melding als hij al laadt (v0.285.0) ===")
+# In de klantwoning op 20-12-2026 om 23:30: na een herstart wist de coach niet meer wat er in de Growatt stond. Hij
+# schreef meteen opnieuw, de cloud weigerde (10001), het besluit heette "nul" en er kwam "volgt de coach niet",
+# terwijl de Growatt in zijn vak gewoon van het net laadde. Op 16-12-2026 kreeg de telefoon na drie weigeringen
+# "hij laadt niet van het net zoals gepland", terwijl hij laadde.
+schema315 = coachmod.GrowattSchema(net=True, vermogen_pct=51, stop_soc=100, vakken=[("23:30", "23:59"), ("00:00", "08:00")],
+                                   tot=dt.datetime(2026, 12, 21, 8, 0), kwh=7.5)
+controle("het schema heen en terug uit het geheugen is hetzelfde schema",
+         coachmod._growatt_uit_geheugen(coachmod._growatt_naar_geheugen(schema315)) == schema315
+         and coachmod._growatt_uit_geheugen(coachmod._growatt_naar_geheugen(coachmod.GrowattSchema(houden=True)))
+         == coachmod.GrowattSchema(houden=True), f"{coachmod._growatt_naar_geheugen(schema315)}")
+controle("iets wat geen schema is wordt niets", coachmod._growatt_uit_geheugen({"vakken": [["x"]]}) is None
+         and coachmod._growatt_uit_geheugen("onzin") is None and coachmod._growatt_naar_geheugen(None) is None, "")
+NU315 = dt.datetime(2026, 12, 20, 23, 28)
+inst315 = instellingen(devices=[{**GROWATT192, "controllable": True}], battery_state=[{"device": "dev-growatt"}])
+hass315, _, coach315 = bouw(waarden192, inst315)
+asyncio.run(coach315._async_geheugen_laden())
+sessie315 = coach315._batterij_sessie("dev-growatt")
+sessie315.update(growatt_geschreven=schema315, growatt_bevestigd=NU315 - dt.timedelta(minutes=20),
+                 growatt_op=NU315 - dt.timedelta(minutes=26), growatt_fouten=1, growatt_terug_om=NU315)
+coach315._batterij_onthouden("dev-growatt")
+coach315b = herstart217(hass315)
+terug315 = coach315b._batterij_sessie("dev-growatt")
+print(f"  na de herstart: {terug315.get('growatt_geschreven')}, bevestigd {terug315.get('growatt_bevestigd')}, "
+      f"op {terug315.get('growatt_op')}, fouten {terug315.get('growatt_fouten')}")
+controle("na een herstart weet de coach welk schema hij schreef, wanneer, en dat het teruggelezen klopte",
+         terug315.get("growatt_geschreven") == schema315 and terug315.get("growatt_op") == NU315 - dt.timedelta(minutes=26)
+         and terug315.get("growatt_bevestigd") == NU315 - dt.timedelta(minutes=20) and terug315.get("growatt_fouten") == 1,
+         f"{terug315}")
+controle("en hij leest het terug voordat hij erop vertrouwt", terug315.get("growatt_hersteld") is True
+         and terug315.get("growatt_terug_om") is None, f"{terug315.get('growatt_terug_om')}")
+# Zonder schema geen herstel.
+_, _, coach315c = bouw(waarden192, inst315)
+controle("zonder iets in het geheugen begint hij zoals altijd",
+         "growatt_geschreven" not in coach315c._batterij_sessie("dev-growatt"), "")
+
+# Drie keer geweigerd terwijl de coach niet weet wat er staat: laadt hij van het net, dan de lichte melding.
+def fout315(laden_kw, afname_w):
+    hass, _, coach = bouw({**waarden192, "sensor.afname": str(afname_w),
+                           "sensor.growatt_laden": {"state": str(laden_kw), "attributes": {"unit_of_measurement": "kW"}}},
+                          inst315)
+    sessie = coach._batterij_sessie("dev-growatt")
+    sessie["settings"] = inst315
+    for _ in range(coachmod.GROWATT_FOUTEN):
+        asyncio.run(coach._async_growatt_fout(NU315, inst315["devices"][0], sessie, schema315, staat=None))
+    return [(g["kind"], g["message"]) for g in meldingen217(hass)]
+
+
+laadt315 = fout315(3.93, 6470)
+print(f"  laadt van het net: {laadt315}")
+controle("drie weigeringen terwijl hij 3,9 kW van het net laadt: geen kritiek, het vorige blijft staan",
+         len(laadt315) == 1 and laadt315[0][0] != "critical" and "het vorige blijft staan" in laadt315[0][1], f"{laadt315}")
+stil315 = fout315(0.0, 700)
+print(f"  laadt niet: {stil315}")
+controle("laadt hij niets, dan de melding dat hij niet van het net laadt zoals gepland",
+         len(stil315) == 1 and "niet van het net zoals gepland" in stil315[0][1], f"{stil315}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

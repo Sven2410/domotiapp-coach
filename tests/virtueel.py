@@ -1002,6 +1002,9 @@ class Batterij:
     # Minuten na een schrijfopdracht waarna het teruglezen 100 vermogen en 100 stopgrens geeft, terwijl
     # het geschreven schema blijft gelden (v0.165.1), zoals in de klantwoning in de nacht van 26 op 27-10-2026.
     growatt_terug_100: int = 0
+    # Minuten na een herstart waarin de cloud elke schrijfopdracht weigert (v0.285.0), zoals in de klantwoning op
+    # 20-12-2026 om 23:30 ("error_Set Parameter Failure (Code: 10001)") en op 16-12-2026 drie keer na 18:19.
+    growatt_weigert_na_start: int = 0
     schema: dict = field(default_factory=lambda: {
         "charge_power": 100, "charge_stop_soc": 100, "mains_enabled": False,
         "periods": [{"period_id": i, "start_time": "00:00", "end_time": "00:00", "enabled": i == 1}
@@ -1555,6 +1558,8 @@ class Verloop:
     # hoeveel er faalden omdat ze te snel na de vorige kwamen.
     gw_schrijf: list = field(default_factory=list)
     gw_gefaald: int = 0
+    # Wanneer de coach het laadschema teruglas (v0.285.0).
+    gw_lees: list = field(default_factory=list)
 
     def bat_wissels(self) -> int:
         """Hoe vaak de batterij van richting wisselde of aan- en uitging."""
@@ -2074,6 +2079,8 @@ class Wereld:
         self.online_sinds: dt.datetime | None = None
         # Tot wanneer de integratie na herladen of een herstart online zegt (v0.210.0, `paal_cache_min`).
         self.cache_online_tot: dt.datetime | None = None
+        # Wanneer Home Assistant voor het laatst herstartte (v0.285.0, `growatt_weigert_na_start`).
+        self.herstart_op: dt.datetime | None = None
         # Een internetstoring (v0.240.0): tot wanneer, sinds wanneer, en of de integratie van de paal dood is.
         self.internet_tot: dt.datetime | None = None
         self.internet_sinds: dt.datetime | None = None
@@ -2875,6 +2882,7 @@ class Diensten:
         nu = self.wereld.nu
         self.verstuurd.append(("growatt_server", dienst, dict(data)))
         if dienst == "read_ac_charge_times":
+            self.verloop.gw_lees.append(nu)
             terug = {**bat.schema, "periods": [dict(p) for p in bat.schema["periods"]]}
             if (bat.growatt_terug_100 and bat.schema_op is not None
                     and (nu - bat.schema_op).total_seconds() >= bat.growatt_terug_100 * 60):
@@ -2882,6 +2890,10 @@ class Diensten:
             return terug
         if dienst != "write_ac_charge_times":
             return None
+        if (bat.growatt_weigert_na_start and self.wereld.herstart_op is not None
+                and (nu - self.wereld.herstart_op).total_seconds() < bat.growatt_weigert_na_start * 60):
+            self.verloop.gw_gefaald += 1
+            raise RuntimeError("API error: error_Set Parameter Failure (Code: 10001)")
         # Een tweede opdracht binnen een minuut faalt, zoals in de klantwoning op 22-10-2026.
         if bat.schema_op is not None and (nu - bat.schema_op).total_seconds() < 60:
             self.verloop.gw_gefaald += 1
@@ -3149,6 +3161,7 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                     # onverwachte herstarten."
                     coach = nieuwe_coach()
                     klokken.clear()
+                    wereld.herstart_op = nu
                     # Home Assistant herstelt de toestanden met een nieuwe context, zonder gebruiker.
                     wereld.modus_door = None
                     laatste_ronde = None

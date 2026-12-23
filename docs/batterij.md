@@ -3327,3 +3327,45 @@ Proef 74 in test_batterij.py (een zonnige en een bewolkte dag met 6 kWh van het 
 de schaal over zeven dagen, het plafond in de nacht van proef 63: 3,93 kWh gewoon en 1,96 met schaal 0,5, halverwege
 de nacht de andere helft, en eis 7), proef 313 in test_coach.py (na 01:00 in de opslag, de schaal, het begin van de
 nacht één keer en tot de middag, alles over een herstart), en de proef Nagekeken in test_rapport.mjs.
+
+## Growatt: vol in zijn vak, en het laadschema over een herstart (v0.285.0)
+
+Twee dingen uit een klantwoning met een Growatt, allebei in `growatt_besluit` en het laadschema.
+
+**Vol in zijn vak heet vasthouden.** Een Growatt laadt in een vak van zijn laadschema tot de stopgrens, en ontlaadt
+daar niet tot het eind van het vak (v0.155.0, `kan_vasthouden`): het huis haalt zolang van het net. Het plan zegt
+dat ook (stand-by per kwartier). Maar het besluit kende in een vak maar twee takken, laden onder de stopgrens en anders
+"nul op de meter: wat het huis vraagt komt eruit". In de klantwoning op 18-12-2026 stond dat er van 06:21 tot 08:00, op
+100% met 3,2 kW van het net. Nu is het stand-by met de regel `vasthouden`: "Hij is vol tot 100% en houdt dat vast tot
+08:00. Het huis haalt zolang van het net, tegen € 0,166." Na het vak is het weer nul op de meter. De tijdlijn, de kaart
+en de controles (`_levert_niet` en "volgt de coach niet" slaan een vak over) doen met stand-by hetzelfde als bij
+vasthouden met een laadschema; er hangt verder niets aan nul.
+
+**Het laadschema over een herstart.** Wat de coach in de Growatt schreef (`growatt_geschreven`), wanneer
+(`growatt_op`, voor `GROWATT_PAUZE`), wanneer het teruggelezen klopte (`growatt_bevestigd`), tot wanneer hij op zijn
+stopgrens uit blijft (`growatt_vol_tot`) en hoeveel opdrachten er mislukten, staat sinds v0.285.0 in `batterij:<id>`
+van `GeheugenStore` (`_growatt_naar_geheugen`, `_batterij_onthouden`). Tot dan stond het alleen in het geheugen, en na
+een herstart:
+
+1. schreef de coach meteen een nieuw schema, ook als het oude er nog in stond en de Growatt al laadde. De cloud weigert
+   zo'n opdracht vlak na de opstart vaak ("error_Set Parameter Failure (Code: 10001)");
+2. heette het besluit tot het schrijven lukte "nul op de meter", terwijl de Growatt in zijn vak van het net laadde;
+3. kwam er "volgt de coach niet (net)", want zonder schema was er geen vak;
+4. ging na drie weigeringen "hij laadt niet van het net zoals gepland" naar de telefoon.
+
+In de klantwoning op 20-12-2026 om 23:30, toen de uitrol midden in het netladen herstartte, alle vier.
+
+Nu neemt de nieuwe coach het schema van voor de herstart over (`growatt_hersteld`) en leest hij het na `GROWATT_TERUG`
+terug. Zelfde schema is niets schrijven; een ander pas na `GROWATT_PAUZE` vanaf de bewaarde opdracht. Geeft het
+teruglezen geen antwoord (de integratie is er na de opstart soms nog niet), dan probeert hij het later, in plaats van
+opnieuw te schrijven. Klopt het niet, dan schrijft hij zoals altijd.
+
+**De melding na drie weigeringen** zegt "het vorige blijft staan" (niet naar de telefoon) als de Growatt aantoonbaar
+van het net laadt terwijl de coach dat wil: de accu neemt meer dan `VOLGT_NIET_W` op en het huis haalt meer dan dat van
+het net. Zonder meter blijft het de melding dat hij niet van het net laadt zoals gepland.
+
+In het virtuele huis (`growatt-herstart-vak`): een herstart om 03:00 midden in het nachtvak, en een cloud die een
+kwartier lang elke opdracht weigert. Tot v0.284.0: "nul op de meter" vanaf 03:00, drie geweigerde opdrachten, "volgt
+de coach niet en laadt van het net" om 03:10, een ander schema om 03:15 en "levert niets" om 03:33. Nu: niets
+geschreven, niets geweigerd, geen melding, en hij laadt door. En `growatt-bihorario` is om 05:05 vol: tot 09:00
+vasthouden, daarna nul op de meter. Proef 54 in `test_batterij.py` en 315 in `test_coach.py`.

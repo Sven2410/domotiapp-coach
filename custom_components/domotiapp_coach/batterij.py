@@ -3757,6 +3757,17 @@ def growatt_besluit(
             plan=plan, rule="netladen", waarde=besluit.waarde, uren=besluit.uren,
             auto_weg=besluit.auto_weg, inkoop_tot=besluit.inkoop_tot, bijladen_winst=besluit.bijladen_winst,
         )
+    if in_vak and b.soc is not None:
+        # Vol in zijn vak (v0.285.0): op de stopgrens ontlaadt hij niet tot het eind van het vak (`kan_vasthouden`,
+        # v0.155.0), en het huis haalt zolang van het net. Tot nu toe heette dat "nul op de meter"; in de klantwoning
+        # op 18-12-2026 van 06:21 tot 08:00, op 100% met 3,2 kW van het net en een plan dat stand-by zei.
+        return Besluit(
+            STANDBY,
+            reason=t("Hij is vol tot {soc}% en houdt dat vast tot {eind}. Het huis haalt zolang van het net, "
+                     "tegen {prijs}.", soc=schema.stop_soc, eind=schema.vakken[-1][1], prijs=prijs or "—"),
+            plan=plan, rule="vasthouden", waarde=besluit.waarde, uren=besluit.uren,
+            auto_weg=besluit.auto_weg, inkoop_tot=besluit.inkoop_tot, bijladen_winst=besluit.bijladen_winst,
+        )
     return Besluit(
         NUL,
         reason=t("Hij houdt de meter op nul: overschot gaat erin, wat het huis vraagt komt eruit."),
