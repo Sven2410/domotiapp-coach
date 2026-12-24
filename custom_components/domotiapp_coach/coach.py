@@ -3953,6 +3953,7 @@ class ChargerCoach:
         }
         meelezen = self._sensoren_meelezen(settings)
         entries: set[str] = set()
+        entry_van: dict[str, str] = {}
         try:
             from homeassistant.helpers import entity_registry as er
 
@@ -3966,18 +3967,40 @@ class ChargerCoach:
                 entry_id = getattr(rij, "config_entry_id", None) if rij is not None else None
                 if entry_id:
                     entries.add(entry_id)
+                    entry_van[entity_id] = entry_id
         except Exception:  # noqa: BLE001 - zonder register noemt de melding de integratie
             _LOGGER.debug("kon de integraties van de stille sensoren niet opzoeken", exc_info=True)
+        # Het internet alleen als de integraties zelf stil zijn (v0.291.0): meldt de rest van een integratie sinds het
+        # begin wel iets, dan is het die sensor en niet het internet. En wat al weg was bij de opstart is de herstart,
+        # niet het internet. Bij de eigenaar op 23-12-2026 na de herstart van 21:46: de vaatwasser helemaal weg, en van de
+        # Anker alleen de temperatuur, terwijl accu, meter en laadstand elke minuut meldden. Om 22:08 werd dat kritiek
+        # "Waarschijnlijk is het internet thuis weg".
+        ids_bundel = {entity_id for entity_id, _n, _s, _g in bundel}
+        begin = min(sinds for _e, _n, sinds, _g in bundel)
+        sinds_herstart = self._opstart is not None and all(sinds <= self._opstart for _e, _n, sinds, _g in bundel)
+        try:
+            per_entry = self._per_integratie(settings)
+        except Exception:  # noqa: BLE001 - zonder register telt elke integratie als stil, zoals voor v0.291.0
+            per_entry = {}
+        stil_entries = {e for e in entries if not self._integratie_meldt(per_entry.get(e) or [], ids_bundel, begin)}
+        internet = len(stil_entries) >= 2 and not sinds_herstart
+        # Wat de coach net herlaadt heeft zijn eigen melding (v0.291.0): niet nog eens kritiek of op de telefoon, tot het
+        # herladen `INTEGRATIE_MELDEN` geleden is.
+        herladen = {
+            entity_id for entity_id in ids_bundel
+            if entry_van.get(entity_id) in self._herladen_om
+            and now - self._herladen_om[entry_van[entity_id]] < INTEGRATIE_MELDEN
+        }
         minuten = min(int(_tussen(sinds, now).total_seconds() // 60) for _e, _n, sinds, _g in bundel)
         # Na drie dagen in dagen (v0.248.0).
         dagen = minuten // (24 * 60)
         # Kritiek alleen als de coach er iets mee moet. Een status die hij alleen
         # meeleest laat hem niets anders doen, en de bewoner kan er niets mee.
-        kritiek = any(entity_id not in meelezen for entity_id, _n, _s, _g in bundel)
+        kritiek = any(entity_id not in meelezen and entity_id not in herladen for entity_id, _n, _s, _g in bundel)
         # Naar de telefoon alleen als er een sensor bij is die de afgelopen drie dagen niet in een
         # melding stond (`STIL_OPNIEUW`, v0.248.0); anders alleen in de geschiedenis. En niet als de
         # coach het voor elke sensor in de bundel zelf opvangt (v0.250.0).
-        opgevangen = self._sensoren_opgevangen(settings)
+        opgevangen = self._sensoren_opgevangen(settings) | herladen
         bellen = any(
             entity_id not in opgevangen and (
                 entity_id not in self._sensor_gebeld or _tussen(self._sensor_gebeld[entity_id], now) >= STIL_OPNIEUW
@@ -4001,8 +4024,11 @@ class ChargerCoach:
             # Alleen de id (v0.141.1): het log blijft Nederlands, en de naam ging door
             # `t()`, dus in het Engels kwam er "the temperature of ..." midden in.
             log("%s meldt al %d minuten niets", entity_id, int(_tussen(sinds, now).total_seconds() // 60))
-        if len(entries) >= 2:
+        if internet:
             log("%d sensoren van %d integraties tegelijk stil; waarschijnlijk het internet", len(bundel), len(entries))
+        elif len(entries) >= 2:
+            log("%d sensoren van %d integraties stil, maar %s; niet het internet", len(bundel), len(entries),
+                "sinds de opstart" if sinds_herstart else f"{len(entries) - len(stil_entries)} melden verder wel")
         ids = [entity_id for entity_id, _n, _s, _g in bundel]
         namen = [naam for _e, naam, _s, _g in bundel]
         namen[0] = f"{namen[0][0].upper()}{namen[0][1:]}"
@@ -4030,8 +4056,10 @@ class ChargerCoach:
             samen = t("{voor} en {laatste}", voor=", ".join(namen[:-1]), laatste=namen[-1])
             delen = [
                 t("{namen} melden al {dagen} dagen niets.", namen=samen, dagen=dagen) if dagen >= 2
+                else t("{namen} melden niets sinds de herstart van Home Assistant.", namen=samen) if sinds_herstart
                 else t("{namen} melden al {minuten} minuten niets.", namen=samen, minuten=minuten),
-                t("Waarschijnlijk is het internet thuis weg.") if len(entries) >= 2
+                t("Waarschijnlijk is het internet thuis weg.") if internet
+                else t("Waarschijnlijk haperen de integraties erachter.") if len(entries) >= 2
                 else t("Waarschijnlijk hapert de integratie erachter."),
             ]
             if any(self._reserve_valt_in(settings, e) for e in ids):
@@ -4043,6 +4071,28 @@ class ChargerCoach:
                 delen.append(t("De coach rekent zolang zonder."))
             tekst = " ".join(delen)
         await self._async_tell(tekst, kritiek=kritiek, telefoon=bellen)
+
+    def _integratie_meldt(self, entity_ids: list[str], stil: set[str], begin: datetime) -> bool:
+        """Of een andere entiteit van deze integratie sinds `begin` iets meldde (v0.291.0).
+
+        Wat de coach van die integratie gebruikt, behalve wat in de bundel stil is: een toestand die geen `unavailable`,
+        `unknown` of leeg is, met `last_reported` (of `last_updated`) op of na `begin`. Weet de coach er niets anders
+        van, dan telt hij hem als stil, zoals voor v0.291.0.
+        """
+        for entity_id in entity_ids:
+            if entity_id in stil:
+                continue
+            staat = self.hass.states.get(entity_id)
+            if staat is None or str(staat.state) in ("unavailable", "unknown", ""):
+                continue
+            stempel = getattr(staat, "last_reported", None) or staat.last_updated
+            try:
+                moment = dt_util.as_local(stempel).replace(tzinfo=None)
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if moment >= begin:
+                return True
+        return False
 
     async def _async_sensoren_weg(
         self, bundel: list[tuple[str, str, datetime, timedelta]]
