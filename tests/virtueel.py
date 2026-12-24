@@ -982,6 +982,11 @@ class Batterij:
     # En een die helemaal niets opneemt (v0.228.0), zoals de Growatt in een klantwoning vanaf 13-11-2026, en weer in
     # de nacht van 16 op 17-11-2026: een netlaadvak tot 100% waar niets in ging.
     neemt_niet: bool = False
+    # Een batterij die bovenin zelf de laatste procent laadt (v0.290.0): komt hij laden op deze accustand, dan laadt hij
+    # met dit vermogen door tot 100%, wat de coach ook zegt. Zoals de Anker van de eigenaar op 23-12-2026: in
+    # de volle beurt op 98% stand-by, en toch tien minuten 3,5 tot 1,6 kW door tot 100%, het balanceren.
+    laatste_zelf: tuple[float, float] | None = None
+    laatste_bezig: bool = False
     # Wat hij zelf gebruikt, in watt, ook stil op zijn vloer, en dat in geen van zijn sensoren staat (v0.255.0). De Growatt
     # in een klantwoning liep in de nacht van 29 op 30-11-2026 zo in zes uur van 21 naar 18%, met 0 tot 6 W eruit.
     eigen_w: float = 0.0
@@ -1110,6 +1115,15 @@ class Batterij:
             w = 0.0
         if self.neemt_niet and w > 0:
             w = 0.0
+        if self.laatste_zelf:
+            vanaf, zelf_w = self.laatste_zelf
+            # Tot 100%, ook als de laadgrens intussen terug is: de Anker van de eigenaar laadde na de laadgrens van 95 door.
+            if self.soc < vanaf or self.soc >= 100.0:
+                self.laatste_bezig = False
+            elif w > 0:
+                self.laatste_bezig = True
+            if self.laatste_bezig:
+                w = zelf_w
         self.sensor_verloop.append((nu, w))
         grens = nu - dt.timedelta(seconds=self.sensor_na_s + 60)
         while len(self.sensor_verloop) > 2 and self.sensor_verloop[0][0] < grens:

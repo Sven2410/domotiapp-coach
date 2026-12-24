@@ -475,6 +475,12 @@ VOLGT_NIET_W = 500.0
 VOLGT_NIET_NA = timedelta(minutes=3)
 VOLGT_NIET_MELDEN = timedelta(minutes=10)
 VOLGT_NIET_EXTERN = timedelta(minutes=30)
+# De laatste procent van de volle beurt (v0.290.0). Laadt de batterij bovenin, binnen `VOL_ZELF` van de laadgrens, nog
+# boven `VOLGT_NIET_W`, dan maakt hij hem zelf af: de beurt is pas af op de laadgrens, als het laden zakt, of na
+# `VOL_ZELF_MAX`. De Anker van de eigenaar op 23-12-2026: op 98% stand-by, en toch tien minuten 3,5 tot 1,6 kW door tot
+# 100%; de coach rekende 99% al als vol en gaf om 14:30:36 een kritieke melding, 23 seconden voor 100%.
+VOL_ZELF = 2.0
+VOL_ZELF_MAX = timedelta(minutes=30)
 # Een batterij die niets levert terwijl het huis van het net haalt (v0.202.0). In een klantwoning stopte de
 # Growatt op 05-11-2026 om 17:06 op 95% met ontladen, en haalde het huis tot 22:00 gemiddeld 4,25 kW van het
 # net; op 06-11-2026 om 08:20 weer, op 95%. Gemiddeld over `LEVERT_NIET_VENSTER`, want een Growatt meldt eens
@@ -10354,7 +10360,25 @@ class ChargerCoach:
         # vergeet.
         grens_terug = rij.get("limit_restore")
         vol_grens = 100.0 if stuurt and entities.get("charge_limit") else b.soc_max
-        vol_nu = b.soc is not None and b.soc >= vol_grens - VOL_MARGE
+        # De laatste procent maakt de batterij zelf af (v0.290.0, `VOL_ZELF`): in de volle beurt, of vlak nadat hij vol
+        # heette (een accustand in hele procenten zegt 100 bij 99,5), en zolang hij bovenin nog laadt. Dan is de beurt
+        # onder de laadgrens niet af, en volgt hij de coach, ook als het plan stand-by zegt (`_volgt_niet`). Hooguit
+        # `VOL_ZELF_MAX`; het begin staat in het geheugen.
+        laatst_vol = _tijdstip(rij.get("full_at"))
+        net_vol = laatst_vol is not None and now - laatst_vol.replace(tzinfo=None) < VOL_ZELF_MAX
+        # Alleen wat de coach niet zelf vraagt: laadt hij van het net terwijl de coach geen netladen wil. Laadt de coach hem
+        # zelf van het net, dan is 99% vol, zoals altijd.
+        zelf = bool((b.vol_voor is not None or net_vol) and b.soc is not None and b.soc >= vol_grens - VOL_ZELF
+                    and (b.power_w or 0.0) > VOLGT_NIET_W and (b.net_w or 0.0) > VOLGT_NIET_W
+                    and b.vorige_stand not in (NETLADEN, MAX_LADEN))
+        if zelf:
+            zelf = now - sessie.setdefault("vol_zelf_sinds", now) < VOL_ZELF_MAX
+        else:
+            sessie.pop("vol_zelf_sinds", None)
+            sessie.pop("vol_zelf_gemeld", None)
+        sessie["vol_zelf"] = zelf
+        vol_nu = b.soc is not None and b.soc >= vol_grens - VOL_MARGE and not (zelf and b.soc < vol_grens)
+        sessie["vol_zelf_grens"] = vol_grens
         if schema:
             pass
         elif grens_terug is None and b.vol_voor is not None and stuurt and not vol_nu:
@@ -10881,7 +10905,10 @@ class ChargerCoach:
         niets = self._levert_niet(now, settings, sessie, besluit, b, watt, net_w, in_vak)
         if (watt > VOLGT_NIET_W and net_w is not None and net_w > VOLGT_NIET_W and not in_vak
                 and besluit.stand in (NUL, ZONNELADEN, ONTLADEN, HANDELEN, STANDBY)):
-            return "net"
+            if not sessie.get("vol_zelf"):
+                return "net"
+            # De laatste procent van de volle beurt (v0.290.0): hij volgt wel. Eén regel in de geschiedenis.
+            sessie["vol_zelf_zeg"] = True
         if (not schema and watt < -VOLGT_NIET_W and not sessie.get("helpt")
                 and besluit.stand in (NETLADEN, MAX_LADEN, ZONNELADEN, STANDBY)):
             return "ontladen"
@@ -11039,6 +11066,11 @@ class ChargerCoach:
         naam = device.get("name") or t("De batterij")
         schema = device.get("brand") in BATTERIJ_SCHEMA
         wat = self._volgt_niet(now, settings, device, sessie, besluit, b)
+        if sessie.pop("vol_zelf_zeg", False) and not sessie.get("vol_zelf_gemeld"):
+            sessie["vol_zelf_gemeld"] = True
+            await self._async_tell(t("{naam} laadt zelf de laatste procent tot {pct}%.", naam=naam,
+                                     pct=round(sessie.get("vol_zelf_grens") or 100.0)), telefoon=False,
+                                   plek=self._plek(device))
         if wat is None:
             sessie.pop("volgt_niet", None)
             if sessie.pop("volgt_niet_gemeld", False):
@@ -20048,8 +20080,8 @@ class ChargerCoach:
     # klopte, en tot wanneer hij op zijn stopgrens uit blijft. Zonder dit schreef hij na elke herstart meteen opnieuw,
     # weigerde de cloud dat vaak (10001), en heette het besluit "nul" terwijl de Growatt in zijn vak van het net laadde.
     _BATTERIJ_MOMENTEN = ("vreemd", "growatt_houden_mis", "growatt_vreemd", "growatt_laat", "hand", "vast_sinds", "vast_los",
-                          "growatt_op", "growatt_bevestigd", "growatt_vol_tot")
-    _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld", "growatt_ontladen")
+                          "growatt_op", "growatt_bevestigd", "growatt_vol_tot", "vol_zelf_sinds")
+    _BATTERIJ_VLAGGEN = ("volgt_niet_gemeld", "growatt_gemeld", "neemt_niet_gemeld", "growatt_ontladen", "vol_zelf_gemeld")
 
     def _batterij_sessie(self, device_id: str) -> dict[str, Any]:
         """De sessie van een batterij, bij de eerste keer met wat er voor de herstart stond."""

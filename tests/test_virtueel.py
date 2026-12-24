@@ -3002,6 +3002,25 @@ for naam in ("batterij-volle-beurt-zonder-net", "batterij-volle-beurt-zonder-net
                  f"{[r[0] for r in vl.bat_verloop if r[4] == 'netladen' and 18 <= r[0].hour < 20][:3]}")
         controle(f"{naam}: geen melding dat het niet lukt", not [m for _, m in vl.meldingen if "volle beurt" in m],
                  f"{[m for _, m in vl.meldingen]}")
+# De laatste procent maakt de batterij zelf af (v0.290.0). De eigen woning op 23-12-2026: de coach rekende 99% als vol,
+# probeerde het opnieuw en gaf om 14:30:36 een kritieke melding, 23 seconden voor de Anker zelf op 100% stond.
+for naam in ("batterij-volle-beurt-laatste", "batterij-volle-beurt-laatste-herstart"):
+    if (vl := v(naam)):
+        terug = next((t_ for t_, g in vl.bat_grenzen if g < 100.0
+                      and any(t2 < t_ and g2 >= 100.0 for t2, g2 in vl.bat_grenzen)), None)
+        soc_terug = next((r[3] for r in vl.bat_verloop if terug is not None and r[0] >= terug), None)
+        top = max(r[3] for r in vl.bat_verloop)
+        regels = [g.get("message") or "" for g in vl.geschiedenis]
+        zelf = [r for r in regels if "laatste procent" in r]
+        volgt = [m for _, m in vl.meldingen if "volgt de coach niet" in m] + [r for r in regels if "volgt de coach niet" in r]
+        print(f"  {naam}: laadgrens terug om {terug} op {soc_terug}, hoogste {top:.1f}%, {zelf}, {volgt}")
+        controle(f"{naam}: de batterij maakt de laatste procent af tot 100%", top >= 99.99, f"{top}")
+        # Hier laadt de coach hem op 99% nog zelf van het net, en dan is 99% vol, zoals altijd; daarna maakt hij het af.
+        controle(f"{naam}: de laadgrens gaat pas terug als de accustand 99% zegt",
+                 terug is not None and soc_terug is not None and soc_terug >= 98.5, f"{terug} {soc_terug}")
+        controle(f"{naam}: geen nieuwe poging en geen kritieke melding dat hij de coach niet volgt", not volgt, f"{volgt}")
+        controle(f"{naam}: één regel in de geschiedenis, en niet op de telefoon",
+                 len(zelf) == 1 and not [m for _, m in vl.meldingen if "laatste procent" in m], f"{zelf}")
 if (vl := v("batterij-volle-beurt-zonder-net-zaterdag")):
     controle("volle beurt zonder net, de zaterdag: niets van het net",
              not [r for r in vl.bat_verloop if r[4] == "netladen"] and not vl.bat_stand.get("full_at"),
