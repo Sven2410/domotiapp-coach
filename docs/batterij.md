@@ -3392,3 +3392,31 @@ de recorder hem elke minuut had (21% om 00:00, 94% om 04:00). Universeel: elke a
 Proef 316 in test_coach.py: het gemiddelde per uur (een stand van vóór middernacht, een kwartier unavailable),
 gisteren nagekeken uit de recorder, een recorder die er om 01:05 nog niet is en na een herstart om 01:40 wel, geen
 tweede keer na nog een herstart, en zonder accustand tot 12:00 stil en daarna één regel.
+
+## Growatt: een vak dat om 08:00 nog loopt schuift niet door naar vannacht (v0.289.0)
+
+In een klantwoning met een Growatt op 24-12-2026: het netladen van de ochtend liep nog, de stopgrens (49) was om 07:56
+op 48% niet gehaald, en het plan wilde voor 08:00 niets meer van het net. `growatt_schema` koos dan het volgende stuk
+met netladen, de nacht erna, en met `loopt` (het geschreven vak loopt nu) begon dat vak op nu. Zo werd het schema
+{07:45-23:59, 00:00-08:00, 10%}: een vak over alle dure uren, dat zichzelf in stand hield, want het liep. Overdag laadde
+de zon de accu met 780 W en ging de rest het net op (2 tot 3 kW), het besluit zei `netladen` tegen € 0,272 terwijl het
+plan `nul` zei, en kwam hij overdag op de stopgrens, dan hield `growatt_vol_tot` (het eind van dat vak, morgen 08:00)
+het netladen van de nacht erna tegen. Universeel voor elke Growatt met een laadschema.
+
+- **`loopt` alleen in het stuk van nu** (`growatt_schema`): het begin van het vak gaat alleen naar nu als nu in het
+  gekozen stuk valt. Een vak met netladen begint nooit vóór zijn stuk. Om 07:56 is het dan het vak van vannacht, aan
+  het eind van vazio, en dat schrijft de coach pas `GROWATT_VOORAF` ervoor; het lopende vak gaat om 08:00 uit
+  (`verlopen`, v0.174.0).
+- **Een vak dat loopt terwijl het plan zijn vak pas later wil** (`_async_growatt`, `los`): eruit, na
+  `GROWATT_BESTENDIG`. Het oude vak dekt het nieuwe (`wijkt_af` ziet een vak dat even lang doorloopt als geen
+  verschil), dus zonder dit bleef het staan. Dat ruimt ook een schema op dat er van vóór deze versie nog in staat; sinds
+  v0.285.0 overleeft dat een herstart.
+- **Op de stopgrens niet verder dan het stuk van nu** (`growatt_stuk_eind`): "in dit stuk niet opnieuw" eindigt waar de
+  even dure uren van nu eindigen, niet bij het eind van het vak.
+
+Proef 75 in test_batterij.py (om 07:56 zonder netladen voor 08:00: met en zonder `loopt` hetzelfde vak, vannacht; met
+netladen voor 08:00 loopt het vak van nu door), proef 317 in test_coach.py (het vak van de klantwoning op 16%: na vijf
+minuten uit en de nacht erna 05:00-08:00; na een herstart met dat vak uit het geheugen ook na vijf minuten uit; op de
+stopgrens niet opnieuw tot 22:00 en de nacht erna toch netladen. De oude code schreef om 10:47 een vak 10:45-23:59, hield
+het ook na de herstart, en had op de stopgrens de nacht erna niets). In het virtuele huis kwam het met de oude code niet
+voor: daar wil het plan tot het eind van vazio nog iets van het net, en dan loopt het vak van nu gewoon door.

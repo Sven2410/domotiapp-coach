@@ -2795,6 +2795,29 @@ controle("met een auto die deze nacht laadt verandert er niets",
 controle("het netladen van een nacht loopt tot de middag", net_begin_tot(NU74) == D63.replace(hour=12)
          and net_begin_tot(D63.replace(hour=22)) == D63.replace(hour=12) + dt.timedelta(days=1), "")
 
+print("=== 75. Growatt: een lopend vak schuift niet door naar het stuk van vannacht (v0.289.0) ===")
+# In een klantwoning op 24-12-2026 om 07:56: het vak van de ochtend liep nog, de stopgrens was niet gehaald, en het plan
+# wilde voor 08:00 niets meer van het net. Dan koos hij het stuk van vannacht, en met `loopt` begon dat op nu: een vak
+# van 07:45 tot morgen 08:00 op 10%, over alle dure uren.
+from dataclasses import replace as _rp75
+NU75 = DAG.replace(day=DAG.day + 1, hour=7, minute=56)
+b75 = growatt50(soc=48.0)
+p75 = plan_batterij(NU75, L50, Tariff(), verwachting(huis=0.7), b75)
+uren75 = [_rp75(u, net_kwh=0.0, kwh=0.0, stand=NUL) if u.start < NU75.replace(hour=8) else u for u in p75.uren]
+los75 = bat.growatt_schema(uren75, NU75, b75)
+loopt75 = bat.growatt_schema(uren75, NU75, b75, loopt=True)
+print(f"  07:56 zonder netladen voor 08:00: zonder loopt {los75.vakken}, met loopt {loopt75.vakken} {loopt75.vermogen_pct}%")
+controle("met een lopend vak: hetzelfde vak als zonder, in vazio van vannacht en niet vanaf nu",
+         loopt75.vakken == los75.vakken and loopt75.net and all(a >= "22:00" or e <= "08:00" for a, e in loopt75.vakken)
+         and loopt75.vermogen_pct == los75.vermogen_pct, f"{loopt75} {los75}")
+# Met netladen voor 08:00 blijft het lopende vak lopen tot het eind van het stuk, zoals sinds v0.152.0.
+nog75 = bat.growatt_schema(p75.uren, NU75, b75, loopt=True)
+controle("met netladen voor 08:00 loopt het vak van nu door tot 08:00",
+         nog75.net and nog75.vakken == [("07:45", "08:00")], f"{nog75}")
+controle("het stuk van nu eindigt om 08:00, en zonder plan voor nu is er geen",
+         bat.growatt_stuk_eind(p75.uren, NU75) == NU75.replace(hour=8, minute=0)
+         and bat.growatt_stuk_eind(p75.uren, NU75 - dt.timedelta(days=2)) is None, "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

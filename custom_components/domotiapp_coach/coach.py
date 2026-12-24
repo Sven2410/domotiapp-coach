@@ -103,6 +103,7 @@ from .batterij import (
     growatt_nacht,
     growatt_narekening,
     growatt_schema,
+    growatt_stuk_eind,
     growatt_vol,
     handelen_kan_niet,
     herreken,
@@ -11898,8 +11899,11 @@ class ChargerCoach:
                 "Vul bij de batterij het hoogste ontlaadvermogen in, of wacht tot de coach hem een keer ziet ontladen."
             )
         if geschreven is not None and growatt_vol(geschreven, b.soc, b.soc_max, now):
-            # Op de stopgrens: uit, en in dit stuk niet opnieuw.
-            sessie["growatt_vol_tot"] = geschreven.tot
+            # Op de stopgrens: uit, en in dit stuk niet opnieuw. Niet verder dan het stuk van nu (v0.289.0): een vak dat
+            # over de dag doorliep tot morgen 08:00 hield anders het netladen van de nacht erna tegen.
+            stuk_eind = growatt_stuk_eind(besluit.uren, now)
+            sessie["growatt_vol_tot"] = (geschreven.tot if stuk_eind is None or geschreven.tot is None
+                                         else min(geschreven.tot, stuk_eind))
         vol_tot = sessie.get("growatt_vol_tot")
         if vol_tot is not None and now >= vol_tot:
             sessie.pop("growatt_vol_tot", None)
@@ -11928,6 +11932,12 @@ class ChargerCoach:
             # (v0.156.1). In het virtuele huis (`growatt-vasthouden`) schreef hij om 08:57 nog laden
             # tot 81% voor de laatste drie minuten, op 100%, en ging de zekering eroverheen.
             wil = geschreven
+        # Een vak dat nu loopt, terwijl het plan zijn vak pas later wil (v0.289.0): eruit, en het vak van straks pas als het
+        # aan de beurt is (`GROWATT_VOORAF`). Het oude vak dekt het nieuwe (`wijkt_af`), en zonder dit bleef het staan. In
+        # een klantwoning op 24-12-2026 liep er zo vanaf 07:45 een vak op 10% van het net door, over alle dure uren.
+        los = bool(loopt and vol_tot is None and wil.net and not self._growatt_in_vak(wil, now))
+        if los and self._growatt_begint(wil, now) > GROWATT_VOORAF:
+            wil = GrowattSchema()
         # Na het vak het schema eruit, ook als de stopgrens niet gehaald is (v0.174.0): het
         # herhaalt zich elke dag. Tot dan zag `_growatt_wacht` het voorbije vak als het
         # volgende, ruim twintig uur weg, en liet hij het staan. In de klantwoning stond het
@@ -11993,7 +12003,7 @@ class ChargerCoach:
         # `_bron_wacht_tot`). Wat er in de Growatt staat schreef de coach met de echte voorspelling, en een lopend
         # vak loopt in de Growatt zelf door.
         wacht = self._bron_wacht_tot(settings, now)
-        if wacht is not None and stuurt and (geschreven is None or wil.wijkt_af(geschreven)):
+        if wacht is not None and stuurt and (geschreven is None or los or wil.wijkt_af(geschreven)):
             zin = self._bron_wacht_zin(wacht)
             if zin not in self.state[device_id].get("reason", ""):
                 self.state[device_id]["reason"] = f"{self.state[device_id].get('reason', '')} {zin}".strip()
@@ -12001,6 +12011,7 @@ class ChargerCoach:
 
         laatst = sessie.get("growatt_op")
         if geschreven is None or (not stuurt and wil.wijkt_af(geschreven)) or (verlopen and not wil.net) or (
+            los and wil is not geschreven) or (
             not self._growatt_wacht(wil, geschreven, now)
             and wil.wijkt_af(geschreven, alleen_vakken=self._growatt_vroeg(wil, geschreven, now))
         ):

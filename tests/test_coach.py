@@ -23064,6 +23064,132 @@ controle("na de middag één regel in het log, voor die dag opgegeven, en ook na
          len(regels316) == 1 and rij316(store316e).get("nagekeken_op") == "2026-11-09"
          and not rij316(store316e).get("nagekeken") and not vragen316, f"{regels316} {vragen316}")
 
+# --- Proef 317: een Growatt-vak dat over de dag doorloopt gaat eruit (v0.289.0) ------------------------------------
+# In een klantwoning op 24-12-2026: om 07:56 werd het schema {07:45-23:59, 00:00-08:00, 10%}, en het hield zichzelf in
+# stand. Overdag laadde de zon de accu met 780 W en ging de rest het net op. En zou hij de stopgrens overdag halen, dan
+# hield "in dit stuk niet opnieuw" tot morgen 08:00 het netladen van de nacht tegen.
+print("\nProef 317: een Growatt-vak dat over de dag doorloopt gaat eruit (v0.289.0)")
+GROWATT317 = {**GROWATT192, "controllable": True}
+logging.disable(logging.CRITICAL)
+# Het register van proef 192, dat de omvormer vindt; latere proeven zetten er een eigen neer.
+oud_er317 = sys.modules.get("homeassistant.helpers.entity_registry")
+sys.modules["homeassistant.helpers.entity_registry"] = register192
+helpers317 = sys.modules.get("homeassistant.helpers")
+oud_attr317 = getattr(helpers317, "entity_registry", None)
+if helpers317 is not None:
+    helpers317.entity_registry = register192
+
+
+def zet317(stop):
+    """Een eigen coach, met het vak van de klantwoning: 10:00 tot morgen 08:00 op 10%, op 16%."""
+    waarden = {**waarden192,
+               "sensor.growatt_soc": {"state": "16", "attributes": {"unit_of_measurement": "%"}},
+               "sensor.prijs": {"state": "0.272", "attributes": {"unit_of_measurement": "€/kWh",
+                                                                 "prices": prijzen192(24)}}}
+    inst = instellingen(devices=[GROWATT317],
+                        battery_state=[{"device": "dev-growatt", "growatt_uit_w": 2100, "growatt_vloer": 15}])
+    inst["contract"] = inst192["contract"]
+    hass, _store, coach = bouw(waarden, inst)
+    coach._huis_kwh = {u: 0.7 for u in range(24)}
+    coach._async_huisverbruik = _huis192
+    houder = {"coach": coach, "hass": hass}
+    omvormer = {"charge_power": 10, "charge_stop_soc": stop, "mains_enabled": True,
+                "periods": [{"period_id": 1, "start_time": "10:00", "end_time": "23:59", "enabled": True},
+                            {"period_id": 2, "start_time": "00:00", "end_time": "08:00", "enabled": True},
+                            {"period_id": 3, "start_time": "00:00", "end_time": "00:00", "enabled": False}]}
+
+    def schrijf(data):
+        omvormer.update(charge_power=data["charge_power"], charge_stop_soc=data["charge_stop_soc"],
+                        mains_enabled=data["mains_enabled"],
+                        periods=[{"period_id": i, "start_time": data[f"period_{i}_start"],
+                                  "end_time": data[f"period_{i}_end"], "enabled": data[f"period_{i}_enabled"]}
+                                 for i in (1, 2, 3)])
+
+    hass.services.antwoorden = {
+        ("growatt_server", "read_ac_charge_times"): lambda data: dict(omvormer),
+        ("growatt_server", "write_ac_charge_times"): schrijf,
+    }
+
+    def ronde(nu):
+        hass.services.verstuurd.clear()
+
+        async def _r():
+            await hass.afmaken()
+            await houder["coach"]._round(nu)
+            await hass.afmaken()
+        asyncio.run(_r())
+        return [d[2] for d in hass.services.verstuurd if d[0] == "growatt_server" and d[1] == "write_ac_charge_times"]
+
+    ronde(dt.datetime(2026, 9, 24, 10, 40))
+    sessie = coach._batterij["dev-growatt"]
+    sessie.update(growatt_geschreven=coachmod.GrowattSchema(
+        net=True, vermogen_pct=10, stop_soc=stop, vakken=[("10:00", "23:59"), ("00:00", "08:00")],
+        tot=dt.datetime(2026, 9, 25, 8, 0)), growatt_bevestigd=dt.datetime(2026, 9, 24, 10, 6), growatt_op=None,
+        growatt_terug_om=None)
+    for sleutel in ("growatt_vol_tot", "growatt_wissel"):
+        sessie.pop(sleutel, None)
+    ronde.houder = houder
+    return sessie, ronde
+
+
+def nacht317(ronde):
+    uit = []
+    for m in range(0, 70, 2):
+        uit += ronde(dt.datetime(2026, 9, 25, 3, 30) + dt.timedelta(minutes=m))
+    return uit
+
+
+# Onder de stopgrens: na `GROWATT_BESTENDIG` uit, en het vak van vannacht pas als het aan de beurt is.
+sessie317, ronde317 = zet317(65)
+eerst317 = [ronde317(dt.datetime(2026, 9, 24, 10, 47 + m)) for m in range(8)]
+print(f"  10:47-10:54 op 16%, vak tot 65%: {[[(w['mains_enabled'], w['period_1_start']) for w in r] for r in eerst317]}")
+controle("een vak dat overdag doorloopt gaat er binnen een paar minuten uit, en niet opnieuw",
+         sum(len(r) for r in eerst317) == 1 and [w for r in eerst317 for w in r][0]["mains_enabled"] is False
+         and sum(len(r) for r in eerst317[:5]) == 0, f"{eerst317}")
+n317 = nacht317(ronde317)
+print(f"  de nacht erna: {[(w['mains_enabled'], w['period_1_start'], w['period_1_end'], w['charge_power'], w['charge_stop_soc']) for w in n317]}")
+controle("en de nacht erna het vak met netladen, aan het eind van vazio",
+         len(n317) == 1 and n317[0]["mains_enabled"] is True and n317[0]["period_1_end"] == "08:00"
+         and n317[0]["period_1_start"] >= "03:00" and n317[0]["charge_stop_soc"] > 30, f"{n317}")
+
+# Na een herstart, met dat vak uit het geheugen (v0.285.0), zoals in de klantwoning als de update komt: ook eruit.
+sessie317, ronde317 = zet317(65)
+h317 = ronde317.houder
+voor317 = ronde317(dt.datetime(2026, 9, 24, 10, 45))
+coach317 = herstart213(h317["hass"])
+coach317._huis_kwh = {u: 0.7 for u in range(24)}
+coach317._async_huisverbruik = _huis192
+h317["coach"] = coach317
+her317 = []
+for m in range(20):
+    her317 += [(m, w["mains_enabled"]) for w in ronde317(dt.datetime(2026, 9, 24, 10, 47) + dt.timedelta(minutes=m))]
+    if m == 0:
+        terug317 = coach317._batterij.get("dev-growatt", {}).get("growatt_geschreven")
+print(f"  na een herstart om 10:46: terug {terug317 and terug317.vakken}, geschreven {her317}")
+controle("na een herstart weet hij het vak nog, en haalt hij het er binnen een kwartier uit",
+         voor317 == [] and terug317 is not None and terug317.vakken == [("10:00", "23:59"), ("00:00", "08:00")]
+         and len(her317) == 1 and her317[0][1] is False and her317[0][0] <= 15, f"{terug317} {her317}")
+n317c = nacht317(ronde317)
+controle("en ook dan de nacht erna het vak met netladen",
+         len(n317c) == 1 and n317c[0]["mains_enabled"] is True and n317c[0]["period_1_end"] == "08:00", f"{n317c}")
+
+# Op de stopgrens overdag: uit, en "niet opnieuw" alleen tot het eind van de dure uren, niet tot morgen 08:00.
+sessie317, ronde317 = zet317(16)
+vol317 = ronde317(dt.datetime(2026, 9, 24, 10, 47))
+print(f"  10:47 op de stopgrens: {[w['mains_enabled'] for w in vol317]}, niet opnieuw tot {sessie317.get('growatt_vol_tot')}")
+controle("op de stopgrens uit, en niet opnieuw tot 22:00",
+         [w["mains_enabled"] for w in vol317] == [False]
+         and sessie317.get("growatt_vol_tot") == dt.datetime(2026, 9, 24, 22, 0), f"{vol317} {sessie317}")
+n317b = nacht317(ronde317)
+print(f"  de nacht erna: {[(w['mains_enabled'], w['period_1_start'], w['period_1_end'], w['charge_power'], w['charge_stop_soc']) for w in n317b]}")
+controle("en de nacht erna toch het vak met netladen",
+         len(n317b) == 1 and n317b[0]["mains_enabled"] is True and n317b[0]["period_1_end"] == "08:00"
+         and n317b[0]["charge_stop_soc"] > 30, f"{n317b}")
+
+sys.modules["homeassistant.helpers.entity_registry"] = oud_er317
+if helpers317 is not None:
+    helpers317.entity_registry = oud_attr317
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
