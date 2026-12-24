@@ -275,6 +275,8 @@
   "{namen} doen het weer.": "{namen} are working again.",
   "{namen} melden al {minuten} minuten niets.": "{namen} have reported nothing for {minuten} minutes.",
   "{namen} melden al {dagen} dagen niets.": "{namen} have reported nothing for {dagen} days.",
+  "{namen} melden niets sinds de herstart van Home Assistant.": "{namen} have not reported anything since Home Assistant restarted.",
+  "Waarschijnlijk haperen de integraties erachter.": "The integrations behind them are probably stuck.",
   "Waarschijnlijk is het internet thuis weg.": "The internet at home is probably down.",
   "Waarschijnlijk hapert de integratie erachter.": "The integration behind them is probably stuck.",
   "Zolang weet de coach niet of het ergens te warm wordt.": "Meanwhile the coach does not know whether anything gets too warm.",

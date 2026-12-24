@@ -23250,6 +23250,108 @@ controle("na een half uur op 99% toch vol, ook als er een herstart tussen zat",
          eerst318 == [[], []] and [m for m, g in na318 if g == [95.0]][:1] in ([31], [32])
          and all(g == [] for m, g in na318 if m < 31), f"{eerst318} {na318}")
 
+# --- Proef 319: "het internet" alleen als de integraties zelf stil zijn (v0.291.0) ------------------------------------
+# De eigenaar op 23-12-2026, na de herstart van 21:46: de vaatwasser helemaal weg, en van de Anker alleen de temperatuur,
+# terwijl de rest van die integratie elke minuut meldde. Om 22:08 kritiek "Waarschijnlijk is het internet thuis weg".
+print("\nProef 319: het internet alleen als de integraties zelf stil zijn (v0.291.0)")
+logging.disable(logging.CRITICAL)
+inst319 = instellingen(devices=[LAADPAAL, KOEL216, VRIES216, WAS216])
+# De koelkast en de vriezer aan één integratie (zoals de temperatuur en de accustand van één batterij), de wasmachine
+# aan een andere.
+TWEE319 = {"sensor.koel_temp": "entry-a", "sensor.vries_temp": "entry-a", "sensor.was": "entry-b"}
+
+
+helpers319 = sys.modules.get("homeassistant.helpers")
+oud_attr319 = getattr(helpers319, "entity_registry", None)
+
+
+def bouw319():
+    # Ook als attribuut: proef 300 zette er een neer, en dat wint van sys.modules.
+    sys.modules["homeassistant.helpers.entity_registry"] = register216(TWEE319)
+    if helpers319 is not None:
+        helpers319.entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
+    hass, _, coach = bouw(huis216(), inst319)
+    asyncio.run(coach._async_geheugen_laden())
+    coach._restore(inst319)
+    wacht216(coach, inst319, -1)
+    return hass, coach
+
+
+def stil319(hass, vanaf=0):
+    return [(g["kind"], g["message"]) for g in meldingen216(hass, vanaf) if "niets" in g["message"]]
+
+
+try:
+    # De temperatuur van de koelkast en de wasmachine vallen weg; de vriezer van dezelfde integratie meldt door.
+    hass319, coach319 = bouw319()
+    for e in ("sensor.koel_temp", "sensor.was"):
+        hass319.states.zet(e, "unavailable")
+    for m in (0, 5, 10, 11):
+        hass319.states.zet("sensor.vries_temp", {"state": "-18.0", "attributes": {"unit_of_measurement": "°C"}})
+        wacht216(coach319, inst319, m)
+    a319 = stil319(hass319)
+    print(f"  een integratie die verder meldt en een die helemaal weg is: {a319}")
+    controle("dan niet het internet, maar de integraties erachter, en nog wel kritiek om de temperatuur",
+             len(a319) == 1 and "internet" not in a319[0][1] and "haperen de integraties" in a319[0][1]
+             and a319[0][0] == "kritiek", f"{a319}")
+
+    # Twee integraties helemaal stil, midden in het draaien: het internet, zoals altijd.
+    hass319b, coach319b = bouw319()
+    for e in TWEE319:
+        hass319b.states.zet(e, "unavailable")
+    for m in (0, 5, 10, 11):
+        wacht216(coach319b, inst319, m)
+    b319 = stil319(hass319b)
+    print(f"  twee integraties helemaal stil: {b319}")
+    controle("twee integraties helemaal stil: wel het internet", len(b319) == 1 and "internet thuis weg" in b319[0][1],
+             f"{b319}")
+
+    # De vriezer laat nog een waarde zien, maar die is van voor de storing: dan is die integratie ook stil.
+    hass319e, coach319e = bouw319()
+    for e in ("sensor.koel_temp", "sensor.was"):
+        hass319e.states.zet(e, "unavailable")
+    hass319e.states.zet("sensor.vries_temp", {"state": "-18.0", "attributes": {"unit_of_measurement": "°C"}},
+                        last_updated=dt.datetime(2026, 10, 28, 15, 0, tzinfo=dt.timezone.utc))
+    for m in (0, 5, 10, 11):
+        wacht216(coach319e, inst319, m)
+    e319 = stil319(hass319e)
+    print(f"  de rest van de integratie met een waarde van voor de storing: {e319}")
+    controle("een waarde van voor de storing telt niet als melden: het internet",
+             len(e319) == 1 and "internet thuis weg" in e319[0][1], f"{e319}")
+
+    # Alles al weg bij de opstart: de herstart, niet het internet.
+    hass319c, coach319c = bouw319()
+    coach319c._meldingen_onthouden()
+    coach319c = herstart213(hass319c)
+    asyncio.run(coach319c._async_geheugen_laden())
+    coach319c._restore(inst319)
+    for e in TWEE319:
+        hass319c.states.zet(e, "unavailable")
+    coach319c._opstart = T216
+    for m in (0, 5, 10, 11, 20, 31, 32):
+        wacht216(coach319c, inst319, m)
+    c319 = stil319(hass319c)
+    print(f"  na een herstart helemaal weg: {c319}")
+    controle("alles weg sinds de herstart: niet het internet, en dat zegt hij",
+             len(c319) == 1 and "internet" not in c319[0][1] and "sinds de herstart" in c319[0][1], f"{c319}")
+
+    # Wat de coach net herlaadt: alleen in de geschiedenis.
+    hass319d, coach319d = bouw319()
+    hass319d.states.zet("sensor.koel_temp", "unavailable")
+    coach319d._herladen_om["entry-a"] = T216 + dt.timedelta(minutes=3)
+    voor319 = len([d for d in hass319d.services.verstuurd if d[0] == "notify"])
+    for m in (0, 5, 10, 11):
+        wacht216(coach319d, inst319, m)
+    d319 = stil319(hass319d)
+    tel319 = len([d for d in hass319d.services.verstuurd if d[0] == "notify"]) - voor319
+    print(f"  wat de coach herlaadt: {d319}, telefoon {tel319}")
+    controle("wat de coach net herlaadt: geen kritiek en niet op de telefoon",
+             len(d319) == 1 and d319[0][0] != "kritiek" and tel319 == 0, f"{d319} {tel319}")
+finally:
+    sys.modules["homeassistant.helpers.entity_registry"] = oud216
+    if helpers319 is not None:
+        helpers319.entity_registry = oud_attr319
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

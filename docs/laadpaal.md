@@ -2456,3 +2456,27 @@ Het scenario `afbouw-laatste-procent` (een grote auto om 01:30 aan de paal, klaa
 alleen het verslag om 06:11. In elk scenario: geen "100%" in een melding over niet vol. Een auto die echt achterblijft
 (`pauze-vergeten`) krijgt de melding nog wel.
 
+
+## De sensorwacht: het internet alleen als de integraties zelf stil zijn (v0.291.0)
+
+De eigen woning op 23-12-2026, na de herstart van 21:46. Twee sensoren kwamen niet terug: de status van de vaatwasser
+(de hele integratie was weg) en de temperatuur van de Anker (de rest van die integratie, accu, meter en laadstand, meldde
+elke minuut). Om 22:08 kwam er een kritieke melding: "De status van Vaatwasser en de temperatuur van Batterij melden al
+20 minuten niets. Waarschijnlijk is het internet thuis weg." Het internet was er gewoon. De oorzaak was "het internet"
+zodra een bundel sensoren van twee integraties had, en twee sensoren die na dezelfde herstart wegblijven vallen altijd
+"tegelijk" stil.
+
+- **Het internet alleen als de integraties zelf stil zijn** (`_integratie_meldt`): een integratie in de bundel telt
+  alleen mee als niets anders wat de coach ervan gebruikt sinds het begin van de storing iets meldde (een toestand die
+  geen `unavailable`, `unknown` of leeg is, met `last_reported` of `last_updated` op of na het begin). Een waarde van
+  voor de storing telt dus niet. Pas bij twee of meer integraties die echt stil zijn het internet; anders "Waarschijnlijk
+  haperen de integraties erachter".
+- **Sinds de herstart is geen internet**: was alles in de bundel al weg bij de opstart, dan zegt de melding "melden niets
+  sinds de herstart van Home Assistant", zonder het internet.
+- **Wat de coach net herlaadt** (`_herladen_om`, minder dan `INTEGRATIE_MELDEN` geleden): geen kritiek en niet op de
+  telefoon, alleen in de geschiedenis. Het herladen heeft zijn eigen melding.
+
+Proef 319 in test_coach.py: een integratie die verder meldt en een die helemaal weg is (niet het internet, wel kritiek om de
+temperatuur), twee integraties helemaal stil (het internet, zoals altijd), de rest van de integratie met een waarde van
+voor de storing (het internet), alles weg sinds de herstart (niet het internet, en dat zegt hij), en wat de coach herlaadt
+(geen kritiek). Met de oude code drie keer fout: twee keer het internet, en kritiek tijdens het herladen.
