@@ -23190,6 +23190,66 @@ sys.modules["homeassistant.helpers.entity_registry"] = oud_er317
 if helpers317 is not None:
     helpers317.entity_registry = oud_attr317
 
+# --- Proef 318: de laatste procent van de volle beurt maakt de batterij zelf af (v0.290.0) -----------------------------
+# De eigen woning op 23-12-2026: in de volle beurt op 98% stand-by, en de Anker laadde toch tien minuten 3,5 tot 1,6 kW door
+# tot 100%. De coach rekende 99% al als vol, zette de laadgrens terug, probeerde het opnieuw en gaf om 14:30:36 een
+# kritieke melding, 23 seconden voor 100%.
+print("\nProef 318: de laatste procent van de volle beurt maakt de batterij zelf af (v0.290.0)")
+logging.disable(logging.CRITICAL)
+
+
+def zet318(batterij_w, stand, soc="99"):
+    hass, store, coach = bouw(huis75(soc="90", afname=2500.0), instellingen(devices=[LAADPAAL, BATTERIJ79]))
+    asyncio.run(ronde75(hass, coach, NU79))
+    hass.states.zet("number.batterij_laadgrens", "100")
+    hass.states.zet("sensor.batterij_soc", soc)
+    hass.states.zet("sensor.batterij_vermogen", {"state": str(batterij_w), "attributes": {"unit_of_measurement": "W"}})
+    return hass, store, coach, stand
+
+
+def ronde318(geval, minuten):
+    hass, store, coach, stand = geval
+    # Wat de coach de ronde ervoor wilde: zo zit de batterij in de stand-by van het plan, of in netladen.
+    coach._batterij_sessie("dev-batterij")["besluit"] = coachmod.Besluit(stand)
+    b = asyncio.run(ronde75(hass, coach, NU79 + dt.timedelta(minutes=minuten)))
+    return b, grens79(hass), rij79(store).get("full_at")
+
+
+zelf318 = zet318(2000, coachmod.STANDBY)
+op99 = [ronde318(zelf318, m) for m in range(1, 13)]
+print(f"  op 99% met 2 kW van het net, het plan stand-by: laadgrens {[g for _, g, _ in op99]}, vol {[v for _, _, v in op99][-1]}")
+controle("op 99% en nog laden terwijl het plan stand-by zegt: de beurt is niet af, de laadgrens blijft op 100",
+         all(g == [] for _, g, _ in op99) and op99[-1][2] is None, f"{op99[-1]}")
+redenen318 = [b.get("reason") or "" for b, _, _ in op99]
+controle("en geen nieuwe poging: hij volgt de coach", not [r for r in redenen318 if "probeert het opnieuw" in r],
+         f"{redenen318[-3:]}")
+zelf318[0].states.zet("sensor.batterij_soc", "100")
+b318, g318, vol318 = ronde318(zelf318, 13)
+print(f"  op 100%: laadgrens {g318}, vol {vol318}")
+controle("op 100% is hij vol: de laadgrens terug, de beurt in de opslag", g318 == [95.0] and bool(vol318), f"{g318} {vol318}")
+
+# Zakt het laden onder `VOLGT_NIET_W`, dan is 99% vol, zoals altijd.
+stil318 = zet318(200, coachmod.STANDBY)
+_, g318b, vol318b = ronde318(stil318, 1)
+controle("op 99% met 200 W: vol", g318b == [95.0] and bool(vol318b), f"{g318b} {vol318b}")
+# Laadt de coach hem zelf van het net, dan ook.
+net318 = zet318(2000, coachmod.NETLADEN)
+_, g318c, vol318c = ronde318(net318, 1)
+controle("op 99% terwijl de coach zelf van het net laadt: vol, zoals altijd", g318c == [95.0] and bool(vol318c),
+         f"{g318c} {vol318c}")
+
+# Hooguit `VOL_ZELF_MAX`, ook over een herstart heen.
+lang318 = zet318(2000, coachmod.STANDBY)
+eerst318 = [ronde318(lang318, m)[1] for m in (1, 20)]
+coach318 = herstart213(lang318[0])
+asyncio.run(coach318._async_geheugen_laden())
+lang318 = (lang318[0], lang318[1], coach318, lang318[3])
+na318 = [(m, ronde318(lang318, m)[1]) for m in (21, 29, 30, 31, 32)]
+print(f"  een half uur op 99% met 2 kW, herstart na 20 minuten: {eerst318} {na318}")
+controle("na een half uur op 99% toch vol, ook als er een herstart tussen zat",
+         eerst318 == [[], []] and [m for m, g in na318 if g == [95.0]][:1] in ([31], [32])
+         and all(g == [] for m, g in na318 if m < 31), f"{eerst318} {na318}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

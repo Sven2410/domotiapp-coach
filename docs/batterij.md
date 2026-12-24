@@ -3420,3 +3420,31 @@ minuten uit en de nacht erna 05:00-08:00; na een herstart met dat vak uit het ge
 stopgrens niet opnieuw tot 22:00 en de nacht erna toch netladen. De oude code schreef om 10:47 een vak 10:45-23:59, hield
 het ook na de herstart, en had op de stopgrens de nacht erna niets). In het virtuele huis kwam het met de oude code niet
 voor: daar wil het plan tot het eind van vazio nog iets van het net, en dan loopt het vak van nu gewoon door.
+
+## De laatste procent van de volle beurt maakt de batterij zelf af (v0.290.0)
+
+De eigen woning op 23-12-2026, de volle beurt van het net. Om 14:20:36 op 98% zei het plan stand-by, en de Anker laadde
+toch door: 3,5 kW, zakkend naar 1,6 kW, tot hij om 14:30:59 op 100% stond. Dat is wat een volle beurt hoort te doen: de
+laatste procent, waarin het BMS de cellen gelijk trekt. De coach rekende 99% al als vol (`VOL_MARGE`), zette om 14:22:36
+de laadgrens terug, zag een batterij die van het net laadt terwijl hij stand-by wilde, probeerde het om 14:23:36 opnieuw
+met een opdracht om te ontladen, en gaf om 14:30:36 een kritieke melding "volgt de coach niet en laadt van het net", 23
+seconden voor 100%. Universeel: elke batterij met de wekelijkse volle beurt die de coach stuurt.
+
+- **Bovenin zelf afmaken** (`VOL_ZELF`, 2 procentpunt onder de laadgrens): in de volle beurt, of tot `VOL_ZELF_MAX` nadat
+  hij vol heette, laadt de batterij meer dan `VOLGT_NIET_W` van het net terwijl de coach geen netladen wilde (de vorige
+  stand was geen netladen of max laden). Dan volgt hij de coach: `_volgt_niet` zegt geen "net", er komt geen nieuwe
+  poging en geen kritiek, en de geschiedenis zegt één keer "laadt zelf de laatste procent tot 100%" (niet op de
+  telefoon).
+- **Vol pas op de laadgrens**: zolang hij zo zelf bovenin laadt, is de beurt onder de laadgrens niet af. Vol is hij op de
+  laadgrens, als het laden onder `VOLGT_NIET_W` zakt, of na `VOL_ZELF_MAX` (30 minuten). Het begin (`vol_zelf_sinds`)
+  staat in het geheugen, dus een herstart zet die tijd niet terug.
+- **Laadt de coach hem zelf van het net**, dan is 99% vol, zoals altijd. Zo niet, dan kwam in het virtuele huis de beurt
+  met laden uit het net uit pas na middernacht af (`batterij-volle-beurt-zonder-net-herstart`), en ging de modus bij
+  `batterij-volle-beurt-zelf` vaker heen en weer.
+
+Het virtuele huis: `batterij-volle-beurt-laatste` (een Anker die vanaf 98% zelf met 1 kW doorlaadt tot 100%, wat de
+coach ook zegt) en dezelfde met een herstart om 17:03. Met de oude code: vol om 16:56:43 (99%), om 17:00:43 een nieuwe
+poging en om 17:07:43 de kritieke melding; nu geen van beide, en één regel in de geschiedenis. Daar laadt de coach hem
+op 99% nog zelf, dus de beurt sluit op 99% zoals altijd; het vol op 100% staat in proef 318 in test_coach.py (op 99% met
+2 kW en het plan stand-by blijft de laadgrens op 100 tot de accustand 100 zegt; met 200 W, of met netladen van de coach,
+vol op 99%; na een half uur toch vol, ook met een herstart na twintig minuten).
