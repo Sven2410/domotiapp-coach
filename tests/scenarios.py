@@ -1235,6 +1235,14 @@ boiler_gasgrens_nacht = boiler_gasgrens.kopie(
     boiler_instelling={"grid_below": 0.24, "grid_below_gas": 1.18},
 )
 
+# Dezelfde dag met de ronden op xx:59:53, zoals in een klantwoning op 20-12-2026 (v0.288.0): met zeven seconden over
+# van een uur boven de grens telde dat restje als zon, en ging de boiler elk uur een minuut aan van het net.
+boiler_gasgrens_restje = boiler_gasgrens.kopie(
+    naam="boiler-gasgrens-restje",
+    uitleg="dezelfde dag als boiler-gasgrens, met de ronden zeven seconden voor de minuut; ook dan niets van het net",
+    begin="2026-09-07 17:59:53",
+)
+
 # --- de boiler aan op zon vanaf een eigen drempel (v0.271.0) --------------------------
 #
 # Een bewoner van een klantwoning op 13-12-2026: "Als teruglevering minimaal x is, boiler aanzetten", met een
@@ -2842,7 +2850,7 @@ ALLE = [
     boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
     vaatwasser_accu_zomer, vaatwasser_accu_zomer_uit, vaatwasser_accu_uitloop, vaatwasser_accu_hard,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
-    boiler_gasgrens, boiler_gasgrens_nacht,
+    boiler_gasgrens, boiler_gasgrens_nacht, boiler_gasgrens_restje,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
     boiler_zon_drempel_accu_zonder,

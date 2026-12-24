@@ -2114,6 +2114,15 @@ if (vg := v("boiler-gasgrens")) and (vgn := v("boiler-gasgrens-nacht")) and (vbn
              and sum(1 for _, a in vgn.boiler_schakels if a) < sum(1 for _, a in vbn.boiler_schakels if a),
              f"{vgn.boiler_betaald} {vbn.boiler_betaald}")
 
+# v0.288.0: met de ronden op xx:59:53 telde het restje van een uur boven de grens als zon (in een klantwoning op
+# 20-12-2026 elk uur een minuut aan). Tot nu 14 keer aan en 0,47 kWh van het net, nu niets.
+if (vr := v("boiler-gasgrens-restje")):
+    print(f"  boiler-gasgrens-restje: {vr.boiler_kwh:.2f} kWh, {sum(1 for _, a in vr.boiler_schakels if a)}x aan, "
+          f"regels {sorted({r for _, r, _o in vr.boiler_regels})}")
+    controle("boiler gasgrens restje: ook met de ronden zeven seconden voor de minuut niets van het net",
+             vr.boiler_kwh < 0.01 and not vr.boiler_schakels and {r for _, r, _o in vr.boiler_regels} == {"gasgrens"},
+             f"{vr.boiler_kwh} {vr.boiler_schakels}")
+
 # De accu mag de boiler helpen, of staat stil als de boiler van het net warmt (v0.278.0).
 if (vs := v("boiler-accu-standby")) and (vh := v("boiler-accu-helpt")):
     def soc_om(vl, uur, minuut=0):
