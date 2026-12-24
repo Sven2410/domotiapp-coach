@@ -6134,12 +6134,16 @@ def boiler_schijven(
             terug = tariff.feed_in
 
         boven_grens = boiler.net_grens is not None and rij["price"] > boiler.net_grens
+        # De speling hoogstens de helft van het blok (v0.288.0): met een restje van seconden (om xx:59:53) was
+        # `past_kwh - SCHIJF_MINIMUM` negatief, en telde een blok zonder zon als zon. In een klantwoning op 20-12-2026
+        # ging de boiler zo elk uur een minuut aan, boven de grens voor het net, en de batterij mee naar standby.
+        speling = min(SCHIJF_MINIMUM, past_kwh / 2.0)
         if (piek_dicht(prices) and in_evening_peak(rij["start"])) or boven_grens:
             # Alleen zon, en alleen als die het hele vermogen draagt: een
             # boiler die voor de helft van het net loopt belast de aansluiting
             # in het uur waarin dat niet hoort. Boven de grens voor het net (v0.277.0) net zo: daar maakt de ketel
             # het warme water goedkoper, en zon mag altijd.
-            if over < past_kwh - SCHIJF_MINIMUM or (terug is None and not boven_grens):
+            if over < past_kwh - speling or (terug is None and not boven_grens):
                 continue
             if terug is None:
                 terug = 0.0
@@ -6153,7 +6157,7 @@ def boiler_schijven(
                 boiler.heat_w, over / deel * 1000.0 if deel else 0.0, rij["price"], terug
             )
             zon_kwh = min(over, past_kwh)
-        soort = "zon" if zon_kwh >= past_kwh - SCHIJF_MINIMUM else ("vloer" if zon_kwh > SCHIJF_MINIMUM else "net")
+        soort = "zon" if zon_kwh >= past_kwh - speling else ("vloer" if zon_kwh > SCHIJF_MINIMUM else "net")
         uit.append(Schijf(rij["start"], rij["end"], prijs, past_kwh, soort, zon_kwh))
     return uit
 

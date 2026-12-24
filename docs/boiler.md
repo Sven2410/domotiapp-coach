@@ -427,3 +427,26 @@ legionella aan, en na een week alleen een datum.
   (`boiler`), `laatst_vol` en `laatst_heet`, met de zone van het huis. Het komt uit het besluit van elke ronde
   (`learned.full_at` en `hot_at`), en na een herstart, vóór de eerste ronde, uit het geleerde in de opslag. Toevoegen:
   het contract blijft 1. Proef 312 in test_coach.py, en de proef "Laatst vol" in test_rapport.mjs.
+
+## Geen minuut aan op het restje van een uur boven de grens of in de avondpiek (v0.288.0)
+
+In een klantwoning met een grens voor het net van € 0,13 en stroom van € 0,26 of meer ging de boiler op 20-12-2026 elk
+uur om xx:59:53 aan met `cheapest-hour` ("Dit is een van de goedkoopste uren"), en een minuut later weer uit met
+`gasgrens`. Elke keer zo'n 0,04 kWh tegen € 0,38, een klik van de stekker, en de batterij die vier minuten naar
+standby ging omdat de boiler van het net warmde (v0.278.0).
+
+Waarom: boven de grens en in de avondpiek van een vast contract telt in `boiler_schijven` alleen zon die het hele
+element draagt, met `SCHIJF_MINIMUM` (tien wattuur) speling. Met zeven seconden over van het uur is wat erin past
+0,004 kWh, en `past_kwh - SCHIJF_MINIMUM` negatief: een blok zonder zon telde als zon, `goedkoopste` koos het, en het
+gewone plan zei `cheapest-hour` voor dat restje.
+
+- **De speling is hoogstens de helft van het blok** (`speling` in `boiler_schijven`): met zeven seconden over moet de
+  zon het restje ook echt dragen. Een gewoon blok houdt de tien wattuur. Zon die het element draagt houdt hem op het
+  restje gewoon aan, ook iets eronder (1,9 kW op 2 kW).
+- De laadpaal en de programma's hebben deze val niet: de paal vraagt echt overschot (`over > SCHIJF_MINIMUM`), en
+  `plan_programma` gebruikt de speling niet.
+
+Proef 88 in test_planner.py (19:59:53 en 13:59:52 boven de grens zonder zon: de ketel; met zon 2,5 en 1,9 kW: aan; een
+vast contract om 18:59:53 en 19:59:53: niet aan; geen zonschijf voor het restje). Het scenario `boiler-gasgrens-restje`
+in het virtuele huis, met de ronden op xx:59:53: tot nu 14 keer aan en 0,47 kWh van het net (€ 0,13), nu niets.
+

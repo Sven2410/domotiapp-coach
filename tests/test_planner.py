@@ -4287,5 +4287,42 @@ voor82 = planner.resolve_window(dt.datetime(2026, 9, 7, 22, 0),
                                 dict.fromkeys(range(7), planner.DayWindow(done_by=dt.time(7, 0), overrun=dt.time(6, 0))))
 controle("een uitloop vóór de klaar-tijd telt niet", voor82.overrun is None, f"{voor82}")
 
+print("=== 88. de boiler: geen minuut aan op het restje van een uur boven de grens of in de avondpiek (v0.288.0) ===")
+# Werkbon boiler-minuut-voor-het-uur: in een klantwoning op 20-12-2026 ging de boiler elk uur om xx:59:53 aan
+# met cheapest-hour, boven een grens van € 0,13 en zonder zon, en een minuut later weer uit met gasgrens. Met zeven
+# seconden over was `past_kwh - SCHIJF_MINIMUM` negatief, en telde dat restje als zon.
+D88 = dt.datetime(2026, 12, 20, 0, 0)
+PRIJZEN88 = [{"start": D88 + dt.timedelta(hours=u), "end": D88 + dt.timedelta(hours=u + 1),
+              "price": 0.38 if u < 24 else 0.32} for u in range(0, 31)]
+V88 = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 21, 6, 45))
+BOIL88 = planner.Boiler(heat_w=2000.0, vol_kwh=6.0, verbruik_kwh_h=0.15, vol_sinds=dt.datetime(2026, 12, 20, 8, 0),
+                        net_grens=0.13)
+
+
+def b88(now, surplus=None, prijzen=PRIJZEN88, tarief=planner.Tariff(), boiler=BOIL88):
+    return planner.plan_boiler(now, prijzen, tarief, planner.Forecast(), V88, boiler, surplus_w=surplus)
+
+
+for klok in ("19:59:53", "13:59:52", "20:00:53"):
+    u, m, sec = (int(x) for x in klok.split(":"))
+    besluit = b88(D88.replace(hour=u, minute=m, second=sec))
+    controle(f"boven de grens, geen zon, om {klok}: de ketel en niet aan", besluit.rule == "gasgrens" and not besluit.charge,
+             f"{besluit}")
+zon88 = b88(D88.replace(hour=13, minute=59, second=53), surplus=2500.0)
+controle("met zon die het element draagt om 13:59:53 blijft hij aan", zon88.charge and zon88.rule == "zon", f"{zon88}")
+krap88 = b88(D88.replace(hour=13, minute=59, second=53), surplus=1900.0)
+controle("en met zon net onder het element (1,9 kW op 2 kW) ook, op het restje", krap88.charge, f"{krap88}")
+# Een vast contract, in de avondpiek (eis 4): zonder zon niet aan tussen 18:00 en 20:00.
+vast88 = planner.Tariff(buy=0.25, feed_in=0.07)
+for klok in ("18:59:53", "19:59:53"):
+    u, m, sec = (int(x) for x in klok.split(":"))
+    besluit = b88(D88.replace(hour=u, minute=m, second=sec), prijzen=[], tarief=vast88,
+                  boiler=dataclasses.replace(BOIL88, net_grens=None))
+    controle(f"vast contract, avondpiek, geen zon, om {klok}: niet aan", not besluit.charge, f"{besluit}")
+schijf88 = planner.boiler_schijven(D88.replace(hour=19, minute=59, second=53), PRIJZEN88, planner.Tariff(), planner.Forecast(),
+                                   BOIL88, surplus_w=0.0, tot=V88.deadline)
+controle("boiler_schijven: geen zonschijf voor het restje van 19:00 zonder zon",
+         not [x for x in schijf88 if x.start.hour == 19 and x.start.day == 20], f"{schijf88[:2]}")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
