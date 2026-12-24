@@ -3528,6 +3528,25 @@ def _klok(moment: datetime) -> str:
     return moment.strftime("%H:%M")
 
 
+def _growatt_stukken(rij: list[Uur]) -> list[list[Uur]]:
+    """Stukken even dure uren die aan elkaar liggen."""
+    stukken: list[list[Uur]] = []
+    for u in rij:
+        if stukken and stukken[-1][-1].end == u.start and abs(stukken[-1][0].price - u.price) <= PRICE_MARGIN:
+            stukken[-1].append(u)
+        else:
+            stukken.append([u])
+    return stukken
+
+
+def growatt_stuk_eind(uren: list[Uur], now: datetime) -> datetime | None:
+    """Waar het stuk even dure uren eindigt waar nu in valt, of None zonder plan voor nu (v0.289.0)."""
+    stukken = _growatt_stukken([u for u in uren if u.end > now])
+    if not stukken or _echt(stukken[0][0].start) > _echt(now):
+        return None
+    return stukken[0][-1].end
+
+
 def growatt_schema(
     uren: list[Uur], now: datetime, b: Batterij, bijstel_kwh: float = 0.0, loopt: bool = False,
     vasthouden: bool = True, min_pct: int = GROWATT_MIN_PCT,
@@ -3555,13 +3574,7 @@ def growatt_schema(
     if not b.max_charge_w or not b.capacity_kwh:
         return GrowattSchema()
     rij = [u for u in uren if u.end > now]
-    # Stukken even dure uren die aan elkaar liggen.
-    stukken: list[list[Uur]] = []
-    for u in rij:
-        if stukken and stukken[-1][-1].end == u.start and abs(stukken[-1][0].price - u.price) <= PRICE_MARGIN:
-            stukken[-1].append(u)
-        else:
-            stukken.append([u])
+    stukken = _growatt_stukken(rij)
     # Alleen het eerstvolgende stuk: de Growatt heeft één stopgrens voor alle vakken,
     # en het schema herhaalt zich elke dag. Is dat stuk voorbij, dan schrijft de coach
     # het volgende; zo is het één schema per goedkoop stuk, zoals de beheersessie het
@@ -3610,7 +3623,10 @@ def growatt_schema(
         duur = max(GROWATT_LAAT_MIN, timedelta(hours=kwh / (b.max_charge_w * GROWATT_LAAT_DEEL / 1000.0)))
         duur = timedelta(minutes=-(-duur.total_seconds() // 900) * 15)
         laat = max(stuk[0].start, echt_verder(eind, -duur), key=_echt)
-        if loopt and _echt(now) < _echt(laat):
+        # Alleen in het stuk waar nu in valt (v0.289.0). Had het stuk van nu geen netladen meer, dan koos hij het
+        # volgende, en begon dat vak op nu: in een klantwoning op 24-12-2026 om 07:56 een vak van 07:45 tot morgen
+        # 08:00 op 10%, over alle dure uren, dat zichzelf in stand hield omdat het liep.
+        if loopt and _echt(stuk[0].start) <= _echt(now) < _echt(laat):
             laat = now
     # Het vak begint waar hij gaat vasthouden, en anders waar hij gaat laden. Vasthouden is
     # één vak met de stopgrens op de accustand; komt het late moment om te laden, dan gaat de
