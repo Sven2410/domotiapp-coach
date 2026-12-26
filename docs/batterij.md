@@ -3421,6 +3421,23 @@ stopgrens niet opnieuw tot 22:00 en de nacht erna toch netladen. De oude code sc
 het ook na de herstart, en had op de stopgrens de nacht erna niets). In het virtuele huis kwam het met de oude code niet
 voor: daar wil het plan tot het eind van vazio nog iets van het net, en dan loopt het vak van nu gewoon door.
 
+### Een stopgrens van vóór v0.289.0 uit het geheugen (v0.292.0)
+
+Dezelfde klantwoning, dezelfde dag, nog op v0.288.0: om 16:57 haalde de accu op de zon de stopgrens van 75, het schema
+ging uit, en `growatt_vol_tot` werd het eind van het vak, morgen 08:00. Die staat sinds v0.285.0 in het geheugen
+(`_BATTERIJ_MOMENTEN`), en de afkapping van v0.289.0 zit alleen in het moment dat hij op de stopgrens komt. Na de
+update met zijn herstart kwam dat moment niet meer, dus bleef 08:00 staan, en het plan zette de nacht op stand-by in
+plaats van netladen tot 75%.
+
+- **Afkappen na de herstart** (`growatt_vol_nakijken`): een `growatt_vol_tot` uit het geheugen gaat in de eerste ronde
+  met een plan voor nu naar het eind van het stuk van nu (`growatt_stuk_eind`), als hij verder ligt. Daarna niet meer:
+  in een lopende sessie kapt v0.289.0 hem al af bij het zetten, en elke ronde opnieuw afkappen kan bij een dynamisch
+  contract een stuk korter maken dan het was.
+
+Proef 317 in test_coach.py: op de stopgrens om 10:47 met de oude waarde (morgen 08:00) in het geheugen en een herstart om
+17:00: daarna tot 22:00, en de nacht erna 05:00-08:00 van het net. De oude code hield 08:00 vast en schreef die nacht
+niets. Een stopgrens in het stuk van nu (de nacht, herstart om 04:00) blijft 08:00.
+
 ## De laatste procent van de volle beurt maakt de batterij zelf af (v0.290.0)
 
 De eigen woning op 23-12-2026, de volle beurt van het net. Om 14:20:36 op 98% zei het plan stand-by, en de Anker laadde

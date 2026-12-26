@@ -11987,6 +11987,20 @@ class ChargerCoach:
             sessie["growatt_vol_tot"] = (geschreven.tot if stuk_eind is None or geschreven.tot is None
                                          else min(geschreven.tot, stuk_eind))
         vol_tot = sessie.get("growatt_vol_tot")
+        if vol_tot is not None and sessie.get("growatt_vol_nakijken"):
+            # Uit het geheugen, en nog niet afgekapt (v0.292.0). Een coach van voor v0.289.0 bewaarde het eind van het vak,
+            # en dat bleef na de update staan: in een klantwoning op 24-12-2026 ging de Growatt om 16:57 op zijn stopgrens
+            # uit, met "niet opnieuw" tot morgen 08:00, en zo hield die waarde over de herstart het netladen van de nacht
+            # tegen.
+            stuk_eind = growatt_stuk_eind(besluit.uren, now)
+            if stuk_eind is not None:
+                sessie.pop("growatt_vol_nakijken", None)
+                if vol_tot > stuk_eind:
+                    _LOGGER.info("Growatt %s: op de stopgrens uit tot %s uit het geheugen, afgekapt op %s",
+                                 device_id, vol_tot, stuk_eind)
+                    vol_tot = sessie["growatt_vol_tot"] = stuk_eind
+        elif vol_tot is None:
+            sessie.pop("growatt_vol_nakijken", None)
         if vol_tot is not None and now >= vol_tot:
             sessie.pop("growatt_vol_tot", None)
             vol_tot = None
@@ -20146,6 +20160,10 @@ class ChargerCoach:
         for sleutel in self._BATTERIJ_VLAGGEN:
             if data.get(sleutel):
                 sessie[sleutel] = True
+        if sessie.get("growatt_vol_tot") is not None:
+            # Een stopgrens van voor de herstart: `_async_growatt` kapt hem in de eerste ronde met een plan af op het eind
+            # van het stuk van nu (v0.292.0). Van voor v0.289.0 kon hier morgen 08:00 staan.
+            sessie["growatt_vol_nakijken"] = True
         if isinstance(data.get("vol_mislukt"), str):
             sessie["vol_mislukt"] = data["vol_mislukt"]
         for sleutel in ("hand_modus", "hand_genegeerd"):
