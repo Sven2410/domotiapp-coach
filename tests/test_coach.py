@@ -23186,6 +23186,38 @@ controle("en de nacht erna toch het vak met netladen",
          len(n317b) == 1 and n317b[0]["mains_enabled"] is True and n317b[0]["period_1_end"] == "08:00"
          and n317b[0]["charge_stop_soc"] > 30, f"{n317b}")
 
+
+# Een stopgrens van voor v0.289.0 uit het geheugen (v0.292.0): in de klantwoning op 24-12-2026 om 16:57 op de stopgrens uit,
+# met "niet opnieuw" tot morgen 08:00, en de update erna herstartte met die waarde.
+def oud317(nu_herstart, vol_tot):
+    sessie, ronde = zet317(16)
+    ronde(dt.datetime(2026, 9, 24, 10, 47))
+    sessie["growatt_vol_tot"] = vol_tot
+    h = ronde.houder
+    h["coach"]._batterij_onthouden("dev-growatt")
+    coach = herstart213(h["hass"])
+    coach._huis_kwh = {u: 0.7 for u in range(24)}
+    coach._async_huisverbruik = _huis192
+    h["coach"] = coach
+    ronde(nu_herstart)
+    return coach._batterij.get("dev-growatt", {}), ronde
+
+
+sessie317, ronde317 = oud317(dt.datetime(2026, 9, 24, 17, 0), dt.datetime(2026, 9, 25, 8, 0))
+print(f"  oud uit het geheugen, tot 25-09 08:00; na de herstart om 17:00: tot {sessie317.get('growatt_vol_tot')}")
+controle("een stopgrens tot morgen 08:00 uit het geheugen gaat na de herstart tot 22:00",
+         sessie317.get("growatt_vol_tot") == dt.datetime(2026, 9, 24, 22, 0)
+         and "growatt_vol_nakijken" not in sessie317, f"{sessie317}")
+n317d = nacht317(ronde317)
+print(f"  de nacht erna: {[(w['mains_enabled'], w['period_1_start'], w['period_1_end'], w['charge_stop_soc']) for w in n317d]}")
+controle("en de nacht erna laadt hij gewoon van het net",
+         len(n317d) == 1 and n317d[0]["mains_enabled"] is True and n317d[0]["period_1_end"] == "08:00"
+         and n317d[0]["charge_stop_soc"] > 30, f"{n317d}")
+sessie317, ronde317 = oud317(dt.datetime(2026, 9, 25, 4, 0), dt.datetime(2026, 9, 25, 8, 0))
+print(f"  in de nacht op de stopgrens, herstart om 04:00: tot {sessie317.get('growatt_vol_tot')}")
+controle("een stopgrens in het stuk van nu blijft na de herstart staan",
+         sessie317.get("growatt_vol_tot") == dt.datetime(2026, 9, 25, 8, 0), f"{sessie317}")
+
 sys.modules["homeassistant.helpers.entity_registry"] = oud_er317
 if helpers317 is not None:
     helpers317.entity_registry = oud_attr317
