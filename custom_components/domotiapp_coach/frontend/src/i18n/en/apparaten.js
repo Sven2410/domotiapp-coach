@@ -182,6 +182,8 @@ export const APPARATEN = {
   "Hoe lang het programma nog duurt. Home Connect geeft hier de eindtijd, Home Connect Local de uren die nog resten; het paneel rekent zelf terug.":
     "How long the programme has left. Home Connect gives the end time here, Home Connect Local the hours remaining; the panel works it out itself.",
   "Starten op afstand": "Remote start",
+  "Aan/uit": "On/off",
+  "Optioneel: de schakelaar die de machine aanzet, bij Home Connect \"Voedingsstatus\" of \"Power\". Is de startknop weg terwijl de deur dicht is, dan zet de coach de machine hiermee één keer aan om hem te kunnen starten.": "Optional: the switch that turns the machine on, called \"Power state\" or \"Power\" with Home Connect. If the start button is gone while the door is closed, the coach turns the machine on with it once so it can start it.",
   "Optioneel: de sensor die zegt of de machine op afstand gestart mag worden. Staat hij uit, dan drukt de coach niet en zegt hij dat je hem op het apparaat aan moet zetten.":
     "Optional: the sensor that says whether the machine may be started remotely. If it is off, the coach does not press and tells you to turn it on at the appliance.",
   "Aan": "On",

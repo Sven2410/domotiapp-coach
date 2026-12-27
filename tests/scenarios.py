@@ -971,6 +971,29 @@ vaatwasser_keuze_weg_onbekend = vaatwasser_avond.kopie(
     gebeurtenissen=[("18:25", "vaatwasser_keuze_weg", True), ("19:00", "vaatwasser_vrijgeven", None),
                     ("21:00", "herstart", None)],
 )
+# 22 tot 25-12-2026 in een klantwoning (v0.294.0): na een beurt ging de stroom uit, en de keuzelijst en de startknop
+# kwamen pas terug toen de machine aanging. De coach zet hem dan zelf één keer aan met de schakelaar voor de stroom.
+vaatwasser_keuze_weg_aanzetten = vaatwasser_avond.kopie(
+    naam="vaatwasser-keuze-weg-aanzetten", uitleg="de keuzelijst en de startknop zijn sinds 18:30 weg en de stroom staat uit: op het geplande moment zet de coach hem aan, en dan start hij",
+    vaatwasser=Vaatwasser(stroom_schakelaar=True, stroom_aan=False),
+    gebeurtenissen=[("18:30", "vaatwasser_keuze_weg", True), ("19:00", "vaatwasser_vrijgeven", None)],
+)
+vaatwasser_keuze_weg_aanzetten_lokaal = vaatwasser_keuze_weg_aanzetten.kopie(
+    naam="vaatwasser-keuze-weg-aanzetten-lokaal", uitleg="hetzelfde met Home Connect Local",
+    vaatwasser=Vaatwasser(stroom_schakelaar=True, stroom_aan=False, lokaal=True, programma="dishcare_dishwasher_program_eco50"),
+)
+# De bewoner zet hem om 20:00 aan en om 20:10 weer uit: de bewoner wint, de coach zet hem niet zelf aan.
+vaatwasser_keuze_weg_bewoner_uit = vaatwasser_keuze_weg_aanzetten.kopie(
+    naam="vaatwasser-keuze-weg-bewoner-uit", uitleg="de bewoner zet hem om 20:00 aan en om 20:10 weer uit, en de keuzelijst gaat om 20:15 weer weg: de coach zet hem niet zelf aan, en zegt het om de geplande start",
+    gebeurtenissen=[("18:30", "vaatwasser_keuze_weg", True), ("19:00", "vaatwasser_vrijgeven", None),
+                    ("20:00", "vaatwasser_stroom", True), ("20:10", "vaatwasser_stroom", False),
+                    ("20:15", "vaatwasser_keuze_weg", True)],
+)
+# En een schakelaar die een fout geeft: de melding van altijd, met erbij dat aanzetten op afstand niet lukte.
+vaatwasser_keuze_weg_aanzetten_fout = vaatwasser_keuze_weg_aanzetten.kopie(
+    naam="vaatwasser-keuze-weg-aanzetten-fout", uitleg="de schakelaar voor de stroom geeft een fout: één melding dat aanzetten op afstand niet lukte",
+    vaatwasser=Vaatwasser(stroom_schakelaar=True, stroom_aan=False, stroom_fout=True),
+)
 vaatwasser_uiterlijk = vaatwasser_avond.kopie(
     naam="vaatwasser-uiterlijk-starten", uitleg="om 19:00 vrijgegeven met uiterlijk starten om 22:00: dan gaat hij om 22:00, ook al is de nacht goedkoper",
     vaatwasser_uiterlijk="22:00",
@@ -2851,6 +2874,8 @@ ALLE = [
     alfen_een_fase, alfen_een_fase_vers, alfen_houdt_tegen, alfen_houdt_tegen_herstart, alfen_auto_slaapt,
     vaatwasser_offline_start, vaatwasser_offline_start_lokaal, vaatwasser_offline_midden,
     vaatwasser_offline_midden_herstart, vaatwasser_offline_nacht, vaatwasser_offline_nacht_herstart, vaatwasser_onbekend_midden, vaatwasser_keuze_weg, vaatwasser_keuze_weg_onbekend,
+    vaatwasser_keuze_weg_aanzetten, vaatwasser_keuze_weg_aanzetten_lokaal, vaatwasser_keuze_weg_bewoner_uit,
+    vaatwasser_keuze_weg_aanzetten_fout,
     vast_zonnig, vast_bewolkt, vast_geen_zon, vast_wisselend, vast_salderen, vast_avond,
     vast_grote_auto, vast_zonder_voorspelling, vast_sensoren, vast_voorspelling_mis,
     vast_geen_klaar_tijd, vast_krap, vast_onhaalbaar,

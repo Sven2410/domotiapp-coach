@@ -614,6 +614,15 @@ export const DISHWASHER_BRANDS = [
         filter: "all",
         values: { on: nt("Aan"), off: nt("Uit") },
       },
+      {
+        key: "power",
+        label: nt("Aan/uit"),
+        // v0.294.0. In een klantwoning van 22 tot 25-12-2026 kwamen de keuzelijst en de startknop na een beurt pas
+        // terug toen de machine aanging; de coach zet hem dan zelf één keer aan (`_async_stroom_aan` in coach.py).
+        hint: nt("Optioneel: de schakelaar die de machine aanzet, bij Home Connect \"Voedingsstatus\" of \"Power\". Is de startknop weg terwijl de deur dicht is, dan zet de coach de machine hiermee één keer aan om hem te kunnen starten."),
+        filter: "all",
+        values: { on: nt("Aan"), off: nt("Uit") },
+      },
       RELEASE_SWITCH_FIELD,
       RELEASE_NOW_SWITCH_FIELD,
       RELEASE_BUTTON_FIELD,
