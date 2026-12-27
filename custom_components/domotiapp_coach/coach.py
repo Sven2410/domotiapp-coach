@@ -12028,6 +12028,25 @@ class ChargerCoach:
             # (v0.156.1). In het virtuele huis (`growatt-vasthouden`) schreef hij om 08:57 nog laden
             # tot 81% voor de laatste drie minuten, op 100%, en ging de zekering eroverheen.
             wil = geschreven
+        elif (
+            geschreven is not None and geschreven.net and geschreven.houden and wil.net and not wil.houden
+            and wil.tot == geschreven.tot and not self._growatt_in_vak(wil, now)
+            and b.soc > b.soc_min
+            and (self._growatt_in_vak(geschreven, now)
+                 or (self._growatt_begint(geschreven, now) < self._growatt_begint(wil, now)
+                     and (geschreven.stop_soc - b.soc) / 100.0 * (b.capacity_kwh or 0.0) < GROWATT_HOUDEN_KWH))
+        ):
+            # Vasthouden in de Growatt, en het plan wil later in hetzelfde stuk laden (v0.293.0): het vasthouden blijft
+            # tot het laadvak begint. Met het laadvak meteen erin stond de Growatt tot dat begin buiten
+            # elk vak en voedde hij het huis; dan zakte de accu, wilde het plan weer vasthouden, en schoof het begin telkens
+            # een kwartier op. In een klantwoning in de nacht van 25 op 26-12-2026 zo zestien opdrachten, twee keer
+            # geweigerd, en 1,2 kWh uit de accu in de goedkope uren. Ook als het vasthouden nog niet loopt, in de minuut
+            # tussen twee vakken (23:59) of 's avonds ervoor (in het virtuele huis wisselde hij zo om de zeven minuten),
+            # maar dan alleen als het eerder begint dan het laadvak en zijn stopgrens bij de accu van nu ligt: een
+            # vasthouden van 18:00 op 45% is om 22:30 op 19% een nacht lang langzaam laden (`growatt-bihorario`). En
+            # alleen boven de ondergrens: op 11% met een ondergrens van 15 is er niets om vast te houden, en laat het plan
+            # het vasthouden terecht los (`growatt-opstart`).
+            wil = geschreven
         # Een vak dat nu loopt, terwijl het plan zijn vak pas later wil (v0.289.0): eruit, en het vak van straks pas als het
         # aan de beurt is (`GROWATT_VOORAF`). Het oude vak dekt het nieuwe (`wijkt_af`), en zonder dit bleef het staan. In
         # een klantwoning op 24-12-2026 liep er zo vanaf 07:45 een vak op 10% van het net door, over alle dure uren.

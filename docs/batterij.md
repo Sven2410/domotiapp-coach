@@ -3438,6 +3438,36 @@ Proef 317 in test_coach.py: op de stopgrens om 10:47 met de oude waarde (morgen 
 17:00: daarna tot 22:00, en de nacht erna 05:00-08:00 van het net. De oude code hield 08:00 vast en schreef die nacht
 niets. Een stopgrens in het stuk van nu (de nacht, herstart om 04:00) blijft 08:00.
 
+### Vasthouden tot het laadvak begint (v0.293.0)
+
+Een klantwoning in de nacht van 25 op 26-12-2026: het vasthouden in vazio liep, en het plan wilde later in hetzelfde stuk
+laden. De coach schreef meteen het laadvak, dat pas later begon. Tot dat begin stond de Growatt buiten elk vak en voedde
+hij het huis, in de goedkope uren. Dan zakte de accu, wilde het plan weer vasthouden, en schoof het begin van het laadvak
+telkens een kwartier op. Zo kwamen er zestien opdrachten, de cloud weigerde er twee (Code 10001), en er ging 1,2 kWh uit
+de accu in de goedkope uren.
+
+- **Het vasthouden blijft tot het laadvak begint.** Staat er vasthouden in de Growatt, en wil het plan in hetzelfde stuk
+  (dezelfde `tot`) laden in een vak dat nu nog niet loopt, dan blijft het vasthouden staan. Is het laadvak aan de beurt,
+  dan schrijft hij het gewoon.
+- Ook als het vasthouden zelf nog niet loopt, als het eerder begint dan het laadvak (`_growatt_begint`) en zijn stopgrens
+  bij de accu van nu ligt (minder dan `GROWATT_HOUDEN_KWH` erboven). Met alleen "terwijl het vasthoudvak loopt" ging het
+  er in de minuut tussen twee vakken toch uit (23:59, tussen 23:00-23:59 en 00:00-09:00: `_growatt_in_vak` zag geen vak),
+  en 's avonds wisselde hij in het virtuele huis tussen 22:31 en 23:00 om de zeven minuten tussen vasthouden vanaf 23:00
+  en laden vanaf 05:45.
+- Die stopgrens telt: in `growatt-bihorario` stond er vasthouden van 18:00 op 45%, en om 22:30 zat de accu op 19% en wilde
+  het plan vanaf 02:00 laden. Zonder die grens bleef dat "vasthouden" staan, laadde de Growatt de hele nacht langzaam op
+  10% van 19 naar 56%, met een nieuwe opdracht elk half uur (17 in plaats van 4).
+- En alleen als de accu boven de ondergrens zit: dan is er iets om vast te houden. In `growatt-opstart` en
+  `growatt-zon-onzeker` zat de accu om 22:30 op 11%, onder de ondergrens van 15, en liet het plan het vasthouden van 21:30
+  los voor laden in de ochtend. Bleef het staan, dan laadde een Growatt die niet zelf op de stopgrens stopt de nacht door
+  op 10%, met een opdracht elk half uur. Een grens van een halve kWh erboven was te veel: in `growatt-houden-tot-laden`
+  zat de accu op 18%, en die 0,35 kWh boven de ondergrens is precies wat er anders in vazio uit ging.
+
+Proef 320 in test_coach.py: vasthouden vanaf 22:00, het plan wil laden vanaf 05:00. Van 00:30 tot 05:10 één opdracht, om
+05:00, en ook met een herstart om 01:00. De oude code schreef om 00:30 het laadvak van 05:00. Virtueel
+`growatt-houden-tot-laden` (20% om 21:30, twee nachten, een herstart om 23:30 op de tweede): oud zes opdrachten op de tweede
+avond en 0,35 kWh uit de accu in vazio, nu één opdracht en 0,01 kWh.
+
 ## De laatste procent van de volle beurt maakt de batterij zelf af (v0.290.0)
 
 De eigen woning op 23-12-2026, de volle beurt van het net. Om 14:20:36 op 98% zei het plan stand-by, en de Anker laadde

@@ -23384,6 +23384,80 @@ finally:
     if helpers319 is not None:
         helpers319.entity_registry = oud_attr319
 
+# --- Proef 320: vasthouden dat loopt blijft tot het laadvak later in hetzelfde stuk begint (v0.293.0) -------------------
+# Een klantwoning in de nacht van 25 op 26-12-2026: vasthouden van 22:00 tot 08:00, en om 00:30 wilde het plan later in de
+# nacht laden. De coach schreef meteen een laadvak dat om 01:00 begon; tot dan stond de Growatt buiten elk vak en voedde hij
+# het huis, de accu zakte, het plan wilde weer vasthouden, en zo verder: zestien opdrachten in één nacht.
+print("\nProef 320: vasthouden dat loopt blijft tot het laadvak begint (v0.293.0)")
+logging.disable(logging.CRITICAL)
+oud_er320 = sys.modules.get("homeassistant.helpers.entity_registry")
+sys.modules["homeassistant.helpers.entity_registry"] = register192
+helpers320 = sys.modules.get("homeassistant.helpers")
+oud_attr320 = getattr(helpers320, "entity_registry", None)
+if helpers320 is not None:
+    helpers320.entity_registry = register192
+try:
+    HOUD320 = coachmod.GrowattSchema(net=True, vermogen_pct=10, stop_soc=16, vakken=[("22:00", "23:59"), ("00:00", "08:00")],
+                                     tot=dt.datetime(2026, 9, 25, 8, 0), houden=True)
+
+    def zet320():
+        """Zoals proef 317, met in de Growatt (en in wat de coach schreef) vasthouden van 22:00 tot 08:00 op 16%."""
+        sessie, ronde = zet317(65)
+        sessie.update(growatt_geschreven=HOUD320, growatt_bevestigd=dt.datetime(2026, 9, 24, 21, 35))
+        omvormer = {"charge_power": 10, "charge_stop_soc": 16, "mains_enabled": True,
+                    "periods": [{"period_id": 1, "start_time": "22:00", "end_time": "23:59", "enabled": True},
+                                {"period_id": 2, "start_time": "00:00", "end_time": "08:00", "enabled": True},
+                                {"period_id": 3, "start_time": "00:00", "end_time": "00:00", "enabled": False}]}
+
+        def schrijf(data):
+            omvormer.update(charge_power=data["charge_power"], charge_stop_soc=data["charge_stop_soc"],
+                            mains_enabled=data["mains_enabled"],
+                            periods=[{"period_id": i, "start_time": data[f"period_{i}_start"],
+                                      "end_time": data[f"period_{i}_end"], "enabled": data[f"period_{i}_enabled"]}
+                                     for i in (1, 2, 3)])
+
+        ronde.houder["hass"].services.antwoorden.update({
+            ("growatt_server", "read_ac_charge_times"): lambda data: dict(omvormer),
+            ("growatt_server", "write_ac_charge_times"): schrijf,
+        })
+        return sessie, ronde
+
+    def nacht320(ronde, van, tot):
+        """Elke twee minuten een ronde, tot 05:10: de accustand staat in de proef stil, dus daarna stijgt het vermogen."""
+        uit = []
+        nu = van
+        while nu < tot:
+            uit += [(nu, w) for w in ronde(nu)]
+            nu += dt.timedelta(minutes=2)
+        return uit
+
+    sessie320, ronde320 = zet320()
+    a320 = nacht320(ronde320, dt.datetime(2026, 9, 25, 0, 30), dt.datetime(2026, 9, 25, 5, 10))
+    print(f"  vasthouden 22:00-08:00, vanaf 00:30: {[(f'{t:%H:%M}', w['mains_enabled'], w['period_1_start'], w['charge_stop_soc']) for t, w in a320]}")
+    controle("vasthouden dat loopt blijft staan tot het laadvak begint, en dan één opdracht",
+             len(a320) == 1 and a320[0][0] >= dt.datetime(2026, 9, 25, 5, 0) and a320[0][1]["mains_enabled"] is True
+             and a320[0][1]["period_1_start"] == "05:00" and a320[0][1]["charge_stop_soc"] > 30, f"{a320}")
+
+    # Met een herstart om 01:00, midden in het vasthouden.
+    sessie320, ronde320 = zet320()
+    b320 = nacht320(ronde320, dt.datetime(2026, 9, 25, 0, 30), dt.datetime(2026, 9, 25, 1, 0))
+    h320 = ronde320.houder
+    h320["coach"]._batterij_onthouden("dev-growatt")
+    coach320 = herstart213(h320["hass"])
+    coach320._huis_kwh = {u: 0.7 for u in range(24)}
+    coach320._async_huisverbruik = _huis192
+    h320["coach"] = coach320
+    b320 += nacht320(ronde320, dt.datetime(2026, 9, 25, 1, 1), dt.datetime(2026, 9, 25, 5, 10))
+    terug320 = coach320._batterij.get("dev-growatt", {}).get("growatt_geschreven")
+    print(f"  met een herstart om 01:00: {[(f'{t:%H:%M}', w['mains_enabled'], w['period_1_start']) for t, w in b320]}")
+    controle("ook na een herstart midden in het vasthouden pas om 05:00 het laadvak",
+             len(b320) == 1 and b320[0][0] >= dt.datetime(2026, 9, 25, 5, 0) and b320[0][1]["period_1_start"] == "05:00",
+             f"{b320} {terug320}")
+finally:
+    sys.modules["homeassistant.helpers.entity_registry"] = oud_er320
+    if helpers320 is not None:
+        helpers320.entity_registry = oud_attr320
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
