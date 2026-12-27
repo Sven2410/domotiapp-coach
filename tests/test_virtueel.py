@@ -3616,6 +3616,21 @@ if (vl := v("growatt-vasthouden")):
              len(vl.gw_schrijf) <= 5 and vl.gw_gefaald == 0, f"{len(vl.gw_schrijf)} {vl.gw_gefaald}")
     controle("growatt-vasthouden: en het kost minder dan zonder batterij",
              vl.bat_kosten_met < vl.bat_kosten_zonder - 0.5, f"€{vl.bat_kosten_met:.2f} tegen €{vl.bat_kosten_zonder:.2f}")
+# Vasthouden tot het laadvak begint (v0.293.0). Bij de bouw, de tweede avond: oud zes opdrachten tussen 22:31 en 23:00,
+# om en om vasthouden en laden vanaf 05:45, en 0,35 kWh uit de accu in vazio; nu één, en 0,01 kWh.
+if (vl := v("growatt-houden-tot-laden")):
+    vazio = [r for r in vl.bat_verloop if bat_moment(vl, "+1 23:00") <= r[0] < bat_moment(vl, "+1 09:00")]
+    uit = sum(-r[2] for r in vazio if r[2] < -100) * vl.stap_uur / 1000
+    avond = [(f"{t:%a %H:%M}", aan, stop, vak) for t, aan, _, stop, vak in vl.gw_schrijf
+             if bat_moment(vl, "+1 21:30") <= t < bat_moment(vl, "+1 05:30")]
+    print(f"  growatt-houden-tot-laden: {uit:.2f} kWh uit de accu in de tweede vazio; de tweede avond {avond}")
+    controle("growatt-houden-tot-laden: de tweede avond één opdracht, vasthouden, en niet om en om met laden",
+             len(avond) == 1 and avond[0][2] < 30, f"{avond}")
+    controle("growatt-houden-tot-laden: in de tweede vazio voedt de accu het huis niet, ook na de herstart", uit < 0.1,
+             f"{uit:.2f} kWh")
+    controle("growatt-houden-tot-laden: en daarna laadt hij vanaf het laadvak, zonder een opdracht die faalt",
+             any(aan and stop >= 90 and t >= bat_moment(vl, "+1 05:00") for t, aan, _, stop, _ in vl.gw_schrijf)
+             and vl.gw_gefaald == 0, f"{vl.gw_schrijf} {vl.gw_gefaald}")
 for naam_gw in ("growatt-bihorario", "growatt-vasthouden"):
     if (vl := v(naam_gw)):
         # De klantwoning op 24-10-2026: elk kwartier wisselde het besluit tussen laden en vasthouden,

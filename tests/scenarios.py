@@ -2474,6 +2474,18 @@ growatt_vasthouden = growatt_bihorario.kopie(
     begin="2026-10-22 21:30", duur_uren=26,
 )
 
+# Vasthouden tot het laadvak begint (v0.293.0). In een klantwoning in de nacht van 25 op 26-12-2026 wisselde de coach
+# zestien keer tussen vasthouden en een laadvak dat later begon: met het laadvak erin stond de Growatt tot dat begin
+# buiten elk vak en voedde hij het huis. Hier de tweede avond: om 22:31 vasthouden vanaf 23:00, en het plan wil daarna
+# laden vanaf 05:45. Met een herstart midden in het vasthouden.
+growatt_houden_tot_laden = growatt_vasthouden.kopie(
+    naam="growatt-houden-tot-laden",
+    uitleg="de Growatt met 20% om 21:30, twee nachten: vasthouden tot het laadvak van 05:45, met een herstart om 23:30",
+    # Tot na de dure dag erna: eindigt hij vlak na het laden, dan telt wat erin zit niet, en lijkt de batterij duurder.
+    batterij=Batterij(**{**GROWATT_SPH, "soc": 20.0}, growatt_stopt_zelf=True), duur_uren=48,
+    gebeurtenissen=[("+1 23:30", "herstart", None)],
+)
+
 # De zon binnen het uur en een ondergrens aan bijladen (v0.160.0). In de klantwoning op
 # 26-10-2026 was de Growatt om 21:30 leeg, en in het eerste dure uur (08:00 in de tijd van het huis daar, hier
 # 09:00) kwam de zon op: 2,95 kWh in dat uur tegen 3,06 van het huis. De coach zag 0,1 kWh
@@ -2880,7 +2892,7 @@ ALLE = [
     vast_kosten_kwh, vast_kosten_schalen, vast_kosten_overschot, vast_kosten_overschot_netto, dyn_salderen_vol,
     planning_auto_eerst, planning_accu_eerst,
     *HERSTART,
-    growatt_bihorario, growatt_zon, growatt_vreemd, growatt_opstart, growatt_opstart_nooit, growatt_eigen_zon, growatt_schaduw, growatt_vasthouden,
+    growatt_bihorario, growatt_zon, growatt_vreemd, growatt_opstart, growatt_opstart_nooit, growatt_eigen_zon, growatt_schaduw, growatt_vasthouden, growatt_houden_tot_laden,
     growatt_paal_laadt,
     growatt_zon_onzeker_zonder, growatt_zon_onzeker, growatt_zon_te_hoog, growatt_zon_soort,
     growatt_ochtend, growatt_ochtend_zonder_grens, growatt_herstart, growatt_herstart_vak, growatt_weigert, growatt_terug_100,
