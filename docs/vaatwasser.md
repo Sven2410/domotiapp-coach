@@ -778,3 +778,34 @@ Proeven: 87 in test_planner.py (de som, te weinig vrij, een dure accu, met en zo
 311 in test_coach.py (`_accu_uren`: niet in standby, niet als de paal laadt, de hoeveelheid, het vinkje uit; de uitloop
 alleen bij een programma; een kaart zonder uitloop), test_rapport.mjs (het vinkje en het veld), en de scenario's.
 Nog niet: de boiler (stap 2) en de accu als kleur in de vooruitblik (stap 3). Niet in het echt beproefd.
+
+## De machine zelf aanzetten als de startknop weg is (v0.294.0)
+
+Een klantwoning, 22 tot 25-12-2026, met Home Connect Local. Na een beurt om 12:49 op 22-12 ging de stroom uit, en de
+keuzelijst Geselecteerd programma en de startknop bleven `unavailable`, ook na elke herverbinding en een herstart. Starten
+op afstand stond aan, de deur was dicht. Op 23-12 om 13:42 zette iemand de machine aan, en in dezelfde seconde stond het
+programma er weer. De bewoner gaf hem op 24-12 om 14:49 vrij; om 03:53 op 25-12 kwam de kritieke melding "neemt nu geen
+start aan", en hij draaide die nacht niet. Op 21 tot 24-11 gebeurde hetzelfde. Waarom de keuzelijst niet terugkomt ligt
+bij de machine of de integratie; zeker is dat hij terugkomt als de stroom aangaat.
+
+- **Het veld Aan/uit** (`power`, optioneel, bij Home Connect): de schakelaar voor de stroom, "Voedingsstatus" of
+  "Power". Een switch (aan met `turn_on`) of een select (de keuze die op "on" eindigt, zoals `On` of
+  `BSH.Common.EnumType.PowerState.On`). Stand-by telt als uit (`_stroom_stand`).
+- **Eerst zelf aanzetten** (`_async_stroom_aan`): wil de coach starten, is de knop weg, de deur dicht, starten op afstand
+  niet uit en het apparaat bereikbaar, en staat de stroom uit, dan zet hij hem één keer aan. Eén regel in de
+  geschiedenis, niet op de telefoon: "De coach zette {naam} aan om hem te kunnen starten." Daarna wacht hij `START_WACHT`
+  op de knop, en drukt hij zodra die er is.
+- **Lukt dat niet**: komt de knop niet terug, dan de melding van altijd met "De coach zette hem op afstand aan, maar de
+  startknop kwam niet terug."; geeft de dienst een fout, dan "Aanzetten op afstand lukte niet." Eén keer per vrijgave.
+- **De bewoner wint**: gaat de stroom tijdens de vrijgave van aan naar uit voor er een beurt liep, dan zet de coach hem
+  deze vrijgave niet zelf aan (`stroom-uit`). Dat kan ook de machine zelf zijn die na een tijd uitgaat; dan blijft het
+  zoals het was, met de melding.
+- **Over een herstart**: `aangezet` staat met de vrijgave in het geheugen (`_PROGRAMMA_MOMENTEN`), dus na een herstart
+  zet hij hem niet nog eens aan, en loopt de wachttijd door.
+- Miele heeft geen schakelaar voor de stroom: daar blijft het zoals het is.
+
+Proef 321 in test_coach.py: een select On/Off, aanzetten en een herstart, daarna drukken zodra de knop er is; een knop die
+niet terugkomt (de melding na drie minuten, ook over een herstart); en de stroom die al aan staat (niets aanzetten).
+Virtueel: `vaatwasser-keuze-weg-aanzetten` en `-lokaal` (de keuzelijst komt pas terug met de stroom: aangezet om 02:01,
+klaar om 05:46, geen kritiek), `vaatwasser-keuze-weg-bewoner-uit` (de bewoner zette hem om 20:10 uit: niet aanzetten, de
+melding) en `vaatwasser-keuze-weg-aanzetten-fout` (de dienst geeft een fout: "Aanzetten op afstand lukte niet").

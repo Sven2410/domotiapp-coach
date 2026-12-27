@@ -1821,6 +1821,28 @@ def _text(hass: HomeAssistant, entity_id: str | None) -> str:
     return "" if state is None else str(state.state).lower()
 
 
+def _stroom_stand(state: Any) -> str | None:
+    """De schakelaar voor de stroom van een apparaat als "on" of "off" (v0.294.0), anders None.
+
+    Een switch zegt on of off; een select van Home Connect zegt het in zijn eigen woorden, zoals "On", "Off",
+    "Standby" of "BSH.Common.EnumType.PowerState.Off". Stand-by telt als uit: dan neemt hij ook geen start aan.
+    """
+    if state is None:
+        return None
+    woord = str(state.state).strip().lower().rsplit(".", 1)[-1]
+    if woord == "on":
+        return "on"
+    if woord in ("off", "standby"):
+        return "off"
+    return None
+
+
+def _stroom_optie_aan(state: Any) -> str | None:
+    """De keuze voor aan in een select voor de stroom (v0.294.0), precies zoals de select hem noemt."""
+    opties = (getattr(state, "attributes", None) or {}).get("options") or []
+    return next((str(o) for o in opties if str(o).strip().lower().rsplit(".", 1)[-1] == "on"), None)
+
+
 def _opsomming(namen: list[tuple[str, str]]) -> str:
     """Stekkers in één zin: de eerste met zijn naam vooraan, de rest zoals hij verderop heet."""
     lijst = [namen[0][0], *(verder for _naam, verder in namen[1:])]
@@ -6514,10 +6536,19 @@ class ChargerCoach:
             self._programma[device_id] = {**sessie, "vrijgegeven": None, "gedrukt": None,
                                           "pogingen": 0, "fouten": 0, "gemeld": set(), "programma": None,
                                           "gevraagd": None, "eind": None, "eind_gezien": None,
-                                          "knop_weg": None}
+                                          "knop_weg": None, "aangezet": None, "stroom_vorig": None}
             sessie = self._programma[device_id]
         if programma is not None:
             sessie["programma"] = programma
+        # De stroom zoals de bewoner hem zet (v0.294.0): gaat hij tijdens de vrijgave van aan naar uit voor er een beurt
+        # liep, dan zette iemand hem uit, en zet de coach hem deze vrijgave niet zelf aan (`_async_stroom_aan`).
+        stroom_id = entities.get("power")
+        if stroom_id and released and sessie["gestart"] is None and not offline:
+            stroom = _stroom_stand(self.hass.states.get(stroom_id))
+            if sessie.get("stroom_vorig") == "on" and stroom == "off":
+                sessie["gemeld"].add("stroom-uit")
+            if stroom is not None:
+                sessie["stroom_vorig"] = stroom
 
         window = resolve_window(now, self._days(settings, device))
         apparaat = Apparaat(
@@ -6786,12 +6817,25 @@ class ChargerCoach:
             knop = _text(self.hass, entities.get("start"))
             afstand = _text(self.hass, entities.get("remote_start")).strip()
             waarom = None
+            if knop == "unavailable" and not deur_open and afstand != "off" and not offline:
+                # Eerst zelf aanzetten (v0.294.0): na sommige beurten komen de keuzelijst en de startknop pas terug als
+                # de machine aangaat. In een klantwoning van 22 tot 25-12-2026 bleven ze drie dagen weg, met de stroom
+                # uit, en draaide de vaatwasser in de nacht van 25-12 niet; om 13:42 op 23-12 zette iemand hem aan, en
+                # in dezelfde seconde stond het programma er weer.
+                if await self._async_stroom_aan(device, naam, sessie, now):
+                    return
             if knop == "unavailable":
                 waarom = (
                     t("De deur staat open.")
                     if deur_open
                     else t("Zet de machine aan en kijk of starten op afstand aan staat.")
                 )
+                if not deur_open and sessie.get("aangezet") is not None:
+                    waarom = t("De coach zette hem op afstand aan, maar de startknop kwam niet terug. "
+                               "Kijk of starten op afstand aan staat.")
+                elif not deur_open and "stroom-fout" in sessie["gemeld"]:
+                    waarom = t("Aanzetten op afstand lukte niet. Zet de machine aan en kijk of starten op afstand aan "
+                               "staat.")
             elif afstand == "off":
                 waarom = t("Zet starten op afstand aan op het apparaat.")
             if waarom is not None:
@@ -6829,6 +6873,41 @@ class ChargerCoach:
             if await self._async_start_druk(device, naam, sessie, now):
                 sessie["gedrukt"] = now
                 sessie["pogingen"] += 1
+
+    async def _async_stroom_aan(self, device: dict[str, Any], naam: str, sessie: dict[str, Any], now: datetime) -> bool:
+        """De machine één keer aanzetten om hem te kunnen starten (v0.294.0); waar als hij dat nu deed.
+
+        Alleen met een schakelaar voor de stroom die uit staat (Home Connect: `power_state`, in het veld Aan/uit), één
+        keer per vrijgave (`aangezet`, ook over een herstart), en niet als iemand hem in deze vrijgave zelf uitzette
+        (`stroom-uit`). Daarna wacht hij `START_WACHT` op de knop, en komt die niet, dan de melding van altijd.
+        """
+        entity_id = (device.get("entities") or {}).get("power")
+        if not entity_id or sessie.get("aangezet") is not None or sessie["gemeld"] & {"stroom-uit", "stroom-fout"}:
+            return False
+        staat = self.hass.states.get(entity_id)
+        if _stroom_stand(staat) != "off":
+            return False
+        domein = entity_id.split(".")[0]
+        try:
+            if domein == "select":
+                optie = _stroom_optie_aan(staat)
+                if optie is None:
+                    sessie["gemeld"].add("stroom-fout")
+                    _LOGGER.warning("%s: geen keuze voor aan in %s", device.get("id"), entity_id)
+                    return False
+                await self.hass.services.async_call("select", "select_option",
+                                                    {"entity_id": entity_id, "option": optie}, blocking=True)
+            else:
+                await self.hass.services.async_call(domein, "turn_on", {"entity_id": entity_id}, blocking=True)
+        except (HomeAssistantError, OSError, TimeoutError) as fout:
+            sessie["gemeld"].add("stroom-fout")
+            _LOGGER.warning("%s: aanzetten met %s lukte niet (%s)", device.get("id"), entity_id, fout)
+            return False
+        sessie["aangezet"] = now
+        sessie["knop_weg"] = now
+        await self._async_tell(t("De coach zette {naam} aan om hem te kunnen starten.", naam=naam),
+                               telefoon=False, plek=self._plek(device))
+        return True
 
     async def _async_start_druk(self, device: dict[str, Any], naam: str, sessie: dict[str, Any], now: datetime) -> bool:
         """Op start drukken; onwaar als de druk niet aankwam (v0.242.0).
@@ -6907,6 +6986,9 @@ class ChargerCoach:
             "knop_weg": None,
             # Sinds wanneer hij niet bereikbaar is (v0.250.0, `OFFLINE_MELDEN`).
             "offline_sinds": None,
+            # Wanneer de coach hem aanzette om hem te kunnen starten, en de stroom van de vorige ronde (v0.294.0).
+            "aangezet": None,
+            "stroom_vorig": None,
             # De vrijgaveknop zoals hij de vorige ronde stond (het tijdstip van
             # de laatste druk), en of er na het besluit een melding moet komen.
             "knop": None,
@@ -20008,7 +20090,7 @@ class ChargerCoach:
     # `hand_uit` en `hand_uit_tot` (v0.279.0): met de hand uit blijft na een herstart uit.
     _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds", "zon_naloop_tot", "hand_uit", "hand_uit_tot")
     # En van een programma dat vrijgegeven is maar nog niet draait.
-    _PROGRAMMA_MOMENTEN = ("vrijgegeven", "gedrukt", "gevraagd", "knop_weg", "offline_sinds")
+    _PROGRAMMA_MOMENTEN = ("vrijgegeven", "gedrukt", "gevraagd", "knop_weg", "offline_sinds", "aangezet")
 
     async def _async_geheugen_laden(self) -> None:
         """Wat er voor de herstart onthouden was, terug in de coach."""

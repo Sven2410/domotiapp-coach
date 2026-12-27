@@ -638,6 +638,12 @@ class Vaatwasser:
     druk_fout: int = 0
     # De keuzelijst van het programma en de startknop zijn weg, de status niet (21 tot 24-11-2026).
     keuze_weg: bool = False
+    # Een schakelaar voor de stroom (v0.294.0, Home Connect `power_state`): uit na een beurt, en met `keuze_weg` komen de
+    # keuzelijst en de startknop pas terug als hij aangaat. Zoals in een klantwoning van 22 tot 25-12-2026.
+    stroom_schakelaar: bool = False
+    stroom_aan: bool = True
+    # Zet de coach de stroom aan, dan geeft de dienst een fout (`HomeAssistantError`).
+    stroom_fout: bool = False
     # Net terug, en nog niet ingevuld (v0.245.0): tot dit moment zegt elke entiteit van de machine `unknown`, zoals
     # Home Connect het een seconde doet na het terugkomen (26-11-2026, 15:07:04). Hier een paar minuten, zodat een
     # ronde erin valt.
@@ -704,6 +710,8 @@ class Vaatwasser:
         verstreken = (nu - self.gestart_op).total_seconds() / 60
         if verstreken >= self.minuten:
             self.status = "finished"
+            if self.stroom_schakelaar:
+                self.stroom_aan = False
             return 0.0
         helft = self.piek_minuten / 2
         if verstreken < helft or verstreken >= self.minuten - helft:
@@ -1494,6 +1502,8 @@ class Verloop:
     # De vaatwasser: wanneer de coach op start drukte, wanneer hij draaide,
     # wanneer hij klaar was, en wat hij aan energie en geld kostte.
     vw_gedrukt: list = field(default_factory=list)
+    # Wat de coach met de stroomschakelaar deed (v0.294.0): (moment, dienst).
+    vw_stroom: list = field(default_factory=list)
     vw_gestart: dt.datetime | None = None
     vw_klaar: dt.datetime | None = None
     vw_kwh: float = 0.0
@@ -1673,6 +1683,7 @@ E = {
     "vw_stop": "button.v_vaatwasser_stop",
     "vw_actief": "sensor.v_vaatwasser_actief",
     "vw_afstand": "binary_sensor.v_vaatwasser_afstand",
+    "vw_stroom": "switch.v_vaatwasser_stroom",
     "vw_vermogen": "sensor.v_vaatwasser_vermogen",
     "vw_teller": "sensor.v_vaatwasser_teller",
     "boiler_vermogen": "sensor.v_boiler_vermogen",
@@ -1802,6 +1813,7 @@ def instellingen(s: Scenario) -> dict:
                     "stop": E["vw_stop"],
                     **({"program_select": E["vw_programma"], "remote_start": E["vw_afstand"]}
                        if s.vaatwasser.lokaal else {}),
+                    **({"power": E["vw_stroom"]} if s.vaatwasser.stroom_schakelaar else {}),
                 },
                 "programs": list(s.vaatwasser_tabel or []),
             })
@@ -2399,6 +2411,8 @@ class Wereld:
                 z(E["vw_rest"], "unknown" if rest is None else w(str(rest), "min"))
             z(E["vw_deur"], "on" if vw.deur_open else "off")
             z(E["vw_vermogen"], w(f"{self.vw_w:.0f}", "W"))
+            if vw.stroom_schakelaar:
+                z(E["vw_stroom"], "on" if vw.stroom_aan else "off")
         if self.vaatwasser is not None and (self.vaatwasser.keuze_weg or (
                 self.vaatwasser.offline_tot is not None and nu < self.vaatwasser.offline_tot)):
             vw = self.vaatwasser
@@ -2696,6 +2710,12 @@ class Wereld:
         if actie == "vaatwasser_druk_fout":
             self.vaatwasser.druk_fout = int(arg)
             return f"de volgende {arg} keer drukken op start gaat mis: de verbinding gaat dicht"
+        if actie == "vaatwasser_stroom":
+            # De bewoner zet de machine aan of uit (v0.294.0); aan brengt de keuzelijst en de knop terug.
+            self.vaatwasser.stroom_aan = bool(arg)
+            if arg:
+                self.vaatwasser.keuze_weg = False
+            return "de bewoner zet de vaatwasser " + ("aan" if arg else "uit")
         if actie == "vaatwasser_keuze_weg":
             self.vaatwasser.keuze_weg = bool(arg)
             return "de keuzelijst en de startknop van de vaatwasser zijn " + ("weg" if arg else "terug")
@@ -2849,6 +2869,15 @@ class Diensten:
                     stand = None
                 self.wereld.airco.opdracht(self.wereld.nu, stand, data.get("temperature"))
                 self.verloop.airco_opdrachten.append((self.wereld.nu, stand, data.get("temperature")))
+        elif data.get("entity_id") == E["vw_stroom"] and dienst in ("turn_on", "turn_off"):
+            vw = self.wereld.vaatwasser
+            if vw is not None and vw.stroom_fout:
+                raise HomeAssistantError("Error setting power state")
+            self.verloop.vw_stroom.append((self.wereld.nu, dienst))
+            if vw is not None:
+                vw.stroom_aan = dienst == "turn_on"
+                if vw.stroom_aan:
+                    vw.keuze_weg = False
         elif data.get("entity_id") == E["boiler_switch"] and dienst in ("turn_on", "turn_off"):
             if self.wereld.boiler is not None:
                 self.wereld.boiler.aan = dienst == "turn_on"

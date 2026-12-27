@@ -1365,6 +1365,27 @@ if (vl := v("vaatwasser-keuze-weg")):
              f"{[m for _, m in vl.meldingen]}")
     controle("keuze weg: met de knop terug draait hij en is hij voor 07:00 klaar",
              len(vl.vw_beurten) == 1 and vl.vw_klaar is not None and vl.vw_klaar.hour < 7, f"{vl.vw_beurten}")
+# De machine zelf aanzetten als de startknop weg is (v0.294.0). Een klantwoning van 22 tot 25-12-2026: de keuzelijst en de
+# startknop kwamen na een beurt pas terug toen de stroom aanging, en de vaatwasser draaide in de nacht van 25-12 niet.
+for naam_vw in ("vaatwasser-keuze-weg-aanzetten", "vaatwasser-keuze-weg-aanzetten-lokaal"):
+    if (vl := v(naam_vw)):
+        aangezet = [g.get("message") for g in vl.geschiedenis if "aan om hem te kunnen starten" in (g.get("message") or "")]
+        print(f"  {naam_vw}: stroom {vl.vw_stroom}, gedrukt {vl.vw_gedrukt}, geschiedenis {aangezet}")
+        controle(f"{naam_vw}: de coach zet hem één keer aan, rond de geplande start",
+                 len(vl.vw_stroom) == 1 and vl.vw_stroom[0][1] == "turn_on" and vl.vw_stroom[0][0].hour < 6, f"{vl.vw_stroom}")
+        controle(f"{naam_vw}: en dan draait hij en is hij voor 07:00 klaar, zonder kritieke melding",
+                 len(vl.vw_beurten) == 1 and vl.vw_klaar is not None and vl.vw_klaar.hour < 7
+                 and not _vw_m(vl, "neemt nu geen start aan")
+                 and not [g for g in vl.geschiedenis if g.get("kind") == "kritiek"], f"{vl.vw_beurten} {vl.meldingen}")
+        controle(f"{naam_vw}: met één regel in de geschiedenis, niet op de telefoon",
+                 len(aangezet) == 1 and not _vw_m(vl, "aan om hem te kunnen starten"), f"{aangezet}")
+if (vl := v("vaatwasser-keuze-weg-bewoner-uit")):
+    controle("bewoner zette hem uit: de coach zet hem niet zelf aan, en zegt één keer dat hij geen start aanneemt",
+             not vl.vw_stroom and len(_vw_m(vl, "neemt nu geen start aan")) == 1, f"{vl.vw_stroom} {vl.meldingen}")
+if (vl := v("vaatwasser-keuze-weg-aanzetten-fout")):
+    controle("schakelaar met een fout: één melding dat aanzetten op afstand niet lukte",
+             len(_vw_m(vl, "Aanzetten op afstand lukte niet")) == 1 and len(_vw_m(vl, "neemt nu geen start aan")) == 1,
+             f"{vl.meldingen}")
 if (vl := v("vaatwasser-keuze-weg-onbekend")):
     gemeld = [t for t, m in vl.meldingen if "laat geen programma zien" in m]
     controle("geen programma te zien: één melding een uur na de vrijgave, ook na een herstart niet nog eens",

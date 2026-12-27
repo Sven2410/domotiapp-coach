@@ -23458,6 +23458,126 @@ finally:
     if helpers320 is not None:
         helpers320.entity_registry = oud_attr320
 
+# 321. De machine zelf aanzetten als de startknop weg is (v0.294.0). Een klantwoning van 22 tot 25-12-2026: na een beurt
+# bleven de keuzelijst en de startknop weg met de stroom uit, en kwamen ze pas terug toen de machine aanging. Hier met een
+# select voor de stroom (On/Off), en een herstart tussen aanzetten en starten.
+print("\n321. de vaatwasser zelf aanzetten als de startknop weg is")
+VW321 = dict(VAATWASSER, entities={
+    "status": "sensor.vw321_status", "program": "sensor.vw321_actief", "program_select": "select.vw321_programma",
+    "remaining": "sensor.vw321_rest", "door": "binary_sensor.vw321_deur", "start": "button.vw321_start",
+    "remote_start": "binary_sensor.vw321_afstand", "power": "select.vw321_stroom",
+})
+PROG321 = {"state": "dishcare_dishwasher_program_eco50",
+           "attributes": {"options": ["dishcare_dishwasher_program_eco50", "dishcare_dishwasher_program_kurz60"]}}
+
+
+def bouw321():
+    inst = instellingen(devices=[LAADPAAL, VW321])
+    inst["contract"] = inst56["contract"]
+    inst["strategy"]["schedules"].append({
+        "device": "dev-vaatwasser", "enabled": True, "priority": "mid", "per_day": False,
+        "window": {"not_before": "", "start_by": "", "done_by": "07:00"}, "days": [],
+    })
+    h = dict(huis56)
+    h.update({
+        "sensor.vw321_status": "inactive", "sensor.vw321_actief": "unknown", "select.vw321_programma": PROG321,
+        "sensor.vw321_rest": {"state": "3.75", "attributes": {"unit_of_measurement": "h"}},
+        "binary_sensor.vw321_deur": "off", "button.vw321_start": "unknown", "binary_sensor.vw321_afstand": "on",
+        "select.vw321_stroom": {"state": "Off", "attributes": {"options": ["On", "Off"]}},
+    })
+    hass, _, coach = bouw(h, inst)
+    return inst, hass, coach
+
+
+async def ronde321(hass, coach, nu):
+    hass.services.verstuurd.clear()
+    await hass.afmaken()
+    await coach._round(nu)
+    await hass.afmaken()
+    v = hass.services.verstuurd
+    return ([d for d in v if d[0] == "select" and d[2].get("entity_id") == "select.vw321_stroom"],
+            [d for d in v if d[0] == "button"],
+            [d[2]["message"] for d in v if d[0] == "notify" and "Vaatwasser" in d[2].get("message", "")])
+
+
+def weg321(hass):
+    hass.states.zet("select.vw321_programma", "unavailable")
+    hass.states.zet("button.vw321_start", "unavailable")
+
+
+def terug321(hass):
+    hass.states.zet("select.vw321_stroom", {"state": "On", "attributes": {"options": ["On", "Off"]}})
+    hass.states.zet("select.vw321_programma", PROG321)
+    hass.states.zet("button.vw321_start", "unknown")
+
+
+T321 = dt.datetime(2026, 12, 25, 20, 0)
+# a. Aanzetten, herstart, en na de herstart starten zonder nog eens aan te zetten.
+inst321, hass321, coach321 = bouw321()
+asyncio.run(ronde321(hass321, coach321, T321 - dt.timedelta(minutes=1)))
+weg321(hass321)
+inst321["ready_devices"] = ["dev-vaatwasser"]
+inst321["ready_now"] = ["dev-vaatwasser"]
+aan321, knop321, m321 = asyncio.run(ronde321(hass321, coach321, T321))
+print(f"  20:00 knop weg, stroom Off: stroom {aan321}, knop {knop321}, telefoon {m321}")
+controle("knop weg en de stroom uit: de coach zet hem met de select op On, en drukt nog niet",
+         len(aan321) == 1 and aan321[0][1] == "select_option" and aan321[0][2].get("option") == "On" and not knop321,
+         f"{aan321} {knop321}")
+controle("en dat gaat niet naar de telefoon", not m321, f"{m321}")
+coach321._programma_onthouden("dev-vaatwasser")
+coach321b = herstart213(hass321)
+asyncio.run(coach321b._async_geheugen_laden())
+aan321, knop321, m321 = asyncio.run(ronde321(hass321, coach321b, T321 + dt.timedelta(minutes=1)))
+controle("na een herstart, de knop nog weg: niet nog eens aanzetten en nog geen melding", not aan321 and not m321,
+         f"{aan321} {m321}")
+terug321(hass321)
+aan321, knop321, m321 = asyncio.run(ronde321(hass321, coach321b, T321 + dt.timedelta(minutes=2)))
+print(f"  20:02 knop terug: stroom {aan321}, knop {knop321}, telefoon {m321}")
+controle("de knop terug: de coach drukt, zonder nog eens aan te zetten en zonder kritieke melding",
+         len(knop321) == 1 and not aan321 and not [x for x in m321 if "neemt nu geen start aan" in x], f"{knop321} {m321}")
+
+# b. Aangezet, en de knop komt niet terug, ook niet na een herstart: de melding na `START_WACHT`, met wat hij deed.
+inst321, hass321, coach321 = bouw321()
+asyncio.run(ronde321(hass321, coach321, T321 - dt.timedelta(minutes=1)))
+weg321(hass321)
+inst321["ready_devices"] = ["dev-vaatwasser"]
+inst321["ready_now"] = ["dev-vaatwasser"]
+asyncio.run(ronde321(hass321, coach321, T321))
+hass321.states.zet("select.vw321_stroom", {"state": "On", "attributes": {"options": ["On", "Off"]}})
+coach321._programma_onthouden("dev-vaatwasser")
+coach321b = herstart213(hass321)
+asyncio.run(coach321b._async_geheugen_laden())
+gemeld321 = []
+for minuut in (1, 2, 3, 4):
+    aan321, knop321, m321 = asyncio.run(ronde321(hass321, coach321b, T321 + dt.timedelta(minutes=minuut)))
+    gemeld321 += [(minuut, x) for x in m321]
+print(f"  de knop komt niet terug: {gemeld321}")
+controle("de knop komt niet terug: na drie minuten één melding dat hij hem aanzette en de knop niet terugkwam",
+         len(gemeld321) == 1 and gemeld321[0][0] == 3 and "op afstand aan" in gemeld321[0][1], f"{gemeld321}")
+
+# c. De stroom staat al aan: niets aanzetten, de melding van altijd.
+inst321, hass321, coach321 = bouw321()
+hass321.states.zet("select.vw321_stroom", {"state": "On", "attributes": {"options": ["On", "Off"]}})
+asyncio.run(ronde321(hass321, coach321, T321 - dt.timedelta(minutes=1)))
+weg321(hass321)
+inst321["ready_devices"] = ["dev-vaatwasser"]
+inst321["ready_now"] = ["dev-vaatwasser"]
+alles321 = []
+for minuut in (0, 1, 2, 3):
+    aan321, knop321, m321 = asyncio.run(ronde321(hass321, coach321, T321 + dt.timedelta(minutes=minuut)))
+    alles321 += aan321
+    gemeld321 = m321 or gemeld321
+controle("de stroom staat al aan: hij zet niets aan, en zegt na drie minuten dat de machine geen start aanneemt",
+         not alles321 and any("neemt nu geen start aan" in x and "Zet de machine aan" in x for x in gemeld321),
+         f"{alles321} {gemeld321}")
+controle("de stroom van een select: On, Off en stand-by zoals Home Connect ze noemt",
+         coachmod._stroom_stand(hass321.states.get("select.vw321_stroom")) == "on"
+         and coachmod._stroom_stand(_types.SimpleNamespace(state="BSH.Common.EnumType.PowerState.Standby")) == "off"
+         and coachmod._stroom_stand(_types.SimpleNamespace(state="unavailable")) is None
+         and coachmod._stroom_optie_aan(_types.SimpleNamespace(
+             state="x", attributes={"options": ["BSH.Common.EnumType.PowerState.Off", "BSH.Common.EnumType.PowerState.On"]}))
+         == "BSH.Common.EnumType.PowerState.On", "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
