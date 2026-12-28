@@ -2111,6 +2111,20 @@ if au := v("vaatwasser-accu-zomer-uit"):
     controle("vaatwasser accu uit: de vooruitblik toont om 22:30 het plan van het net, niets uit de accu",
              len(vb_au) == 1 and vb_au[0] and all(b.get("accu_kw") == 0 for b in vb_au[0])
              and any((b.get("kw") or 0) > 0 for b in vb_au[0]), f"{vb_au}")
+if fm := v("boiler-fase-meten"):
+    # Werkbon fasetest-per-apparaat (v0.301.0): het element op L2; de coach ziet het aan en uit springen en stelt L2 voor.
+    fasen_fm = [w["fase"] for w in fm.fase_gemeten.get("waarnemingen") or []]
+    print(f"  boiler-fase-meten: {fasen_fm}, voorstel {fm.fase_gemeten.get('voorstel')}")
+    controle("boiler fase meten: het voorstel L2, en geen waarneming die iets anders zegt, door een herstart heen",
+             fm.fase_gemeten.get("voorstel") == "l2" and len(fasen_fm) >= 2 and set(fasen_fm) == {"l2"}, f"{fm.fase_gemeten}")
+    regels_fm = [g.get("message") for g in fm.geschiedenis if "volgens de meting" in (g.get("message") or "")]
+    controle("boiler fase meten: één regel in de geschiedenis, niet op de telefoon",
+             regels_fm == ["Boiler hangt volgens de meting op L2. Overnemen kan bij Hangt op fase."]
+             and not [m for _, m in fm.meldingen if "volgens de meting" in m], f"{regels_fm}")
+# En nergens anders een voorstel: daar valt de boiler over de fasen zoals het huis, en zegt geen fase evenveel.
+controle("fasetest: geen voorstel waar de boiler niet op één fase hangt",
+         not [n for n, x in V.items() if n != "boiler-fase-meten" and x is not None and getattr(x, "fase_gemeten", {}).get("voorstel")],
+         f"{[(n, x.fase_gemeten) for n, x in V.items() if n != 'boiler-fase-meten' and x is not None and x.fase_gemeten]}")
 if vg := v("boiler-vol-gemist"):
     # Werkbon boiler-vol-gemist (v0.280.0): elke ochtend minstens een half vat, en het volle vat gezien.
     om_g = {k: round(w, 2) for k, w in sorted(vg.boiler_om.items())}

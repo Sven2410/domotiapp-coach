@@ -4387,5 +4387,39 @@ controle("zonder verbruik geen bronnen (dan is de som een gewicht)",
 controle("zonder prijs van een deel geen bronnen",
          planner.programma_bronnen(dt.datetime(2026, 9, 9, 22, 0), eco, prijzen50(7), Tariff(), Forecast()) is None, "")
 
+print()
+print("=== 91. de fase van een apparaat uit een sprong (v0.301.0) ===")
+# Werkbon fasetest-per-apparaat: in een klantwoning stond Hangt op fase op 28-12-2026 bij alle negen apparaten op Weet ik
+# niet. De coach meet het aan een sprong van het apparaat die op één fase van de netmeter terugkomt.
+_spec91 = importlib.util.spec_from_file_location("fasetest", PAD.parent / "fasetest.py")
+ft91 = importlib.util.module_from_spec(_spec91)
+_spec91.loader.exec_module(ft91)
+controle("de boiler springt 2400 W, L2 springt 2350 en de rest is rustig: L2",
+         ft91.sprong_fase({"l1": 40.0, "l2": 2350.0, "l3": -60.0}, 2400.0) == "l2", "")
+controle("en uit: ook L2", ft91.sprong_fase({"l1": 0.0, "l2": -2300.0, "l3": 30.0}, -2450.0) == "l2", "")
+controle("een sprong van 300 W: te klein", ft91.sprong_fase({"l1": 0.0, "l2": 300.0, "l3": 0.0}, 300.0) is None, "")
+controle("tegelijk iets anders dat de coach ziet (de batterij 3,6 kW, op dezelfde fase gecompenseerd): geen waarneming",
+         ft91.sprong_fase({"l1": 0.0, "l2": 2400.0, "l3": 0.0}, 2400.0, anders_dw=3600.0) is None
+         and ft91.sprong_fase({"l1": 0.0, "l2": 2400.0, "l3": 0.0}, 2400.0, anders_dw=500.0) == "l2", "")
+controle("een tweede apparaat op een andere fase in dezelfde ronde (L1 1200 W erbij): geen waarneming",
+         ft91.sprong_fase({"l1": 1200.0, "l2": 2400.0, "l3": 0.0}, 2400.0) is None, "")
+controle("de fase sprong de andere kant op (een fase die terugleverde): geen waarneming",
+         ft91.sprong_fase({"l1": 0.0, "l2": -2400.0, "l3": 0.0}, 2400.0) is None, "")
+controle("de fase sprong maar half zo veel: geen waarneming",
+         ft91.sprong_fase({"l1": 0.0, "l2": 1200.0, "l3": 0.0}, 2400.0) is None, "")
+controle("drie fasen tegelijk, elk een derde: drie",
+         ft91.sprong_fase({"l1": 2950.0, "l2": 3000.0, "l3": 3050.0}, 9000.0) == "drie", "")
+controle("een fase zonder meting: niets", ft91.sprong_fase({"l1": 0.0, "l2": 2400.0, "l3": None}, 2400.0) is None, "")
+controle("met de bewoner, zonder eigen meter: de fase die minstens 300 W springt terwijl de rest rustig is",
+         ft91.sprong_fase({"l1": 20.0, "l2": 10.0, "l3": 1800.0}, richting=1) == "l3"
+         and ft91.sprong_fase({"l1": 20.0, "l2": 10.0, "l3": -1800.0}, richting=-1) == "l3", "")
+controle("met de bewoner: de verkeerde kant op, te klein, of twee fasen: niets",
+         ft91.sprong_fase({"l1": 0.0, "l2": 0.0, "l3": -1800.0}, richting=1) is None
+         and ft91.sprong_fase({"l1": 0.0, "l2": 250.0, "l3": 0.0}, richting=1) is None
+         and ft91.sprong_fase({"l1": 900.0, "l2": 1800.0, "l3": 0.0}, richting=1) is None, "")
+controle("met de bewoner, drie fasen: drie", ft91.sprong_fase({"l1": 700.0, "l2": 720.0, "l3": 680.0}, richting=1) == "drie", "")
+controle("een voorstel na twee keer dezelfde fase", ft91.voorstel(["l2", "l2"]) == "l2" and ft91.voorstel(["l2"]) is None, "")
+controle("geen voorstel als een waarneming iets anders zegt", ft91.voorstel(["l2", "l2", "l1"]) is None, "")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

@@ -3039,6 +3039,32 @@ proef("Hangt op fase bij elk apparaat, standaard Weet ik niet, niet bij een laad
   assert.equal(el.faseHtml_({ type: "laadpaal" }, 0), "", "een laadpaal laadt op de fasen van de auto");
 });
 
+proef("Hangt op fase: wat de coach mat, met Overnemen, en Meet de fase (v0.301.0)", () => {
+  const Apparaten = geregistreerd.get("dac-view-devices");
+  const el = Object.create(Apparaten.prototype);
+  el.fasetest_ = new Map();
+  const sources = { phases_enabled: true, phases: { l1: { current: "sensor.l1" }, l2: { current: "sensor.l2" }, l3: { power: "sensor.p3" } } };
+  el.draft_ = { installation: { phases: 3 }, sources, phase_measured: [{ device: "b", waarnemingen: [{ fase: "l2" }, { fase: "l2" }], voorstel: "l2" }] };
+  const leeg = el.faseHtml_({ id: "b", type: "boiler" }, 0);
+  assert.ok(leeg.includes("Gemeten: L2.") && leeg.includes('data-fase-over="0" data-fase="l2"') && leeg.includes("Meet de fase"), leeg);
+  const anders = el.faseHtml_({ id: "b", type: "boiler", phase: "l3" }, 0);
+  assert.ok(anders.includes("Gemeten op L2") && !anders.includes("data-fase-over"), "een eigen keuze blijft staan, met wat er gemeten is ernaast");
+  const gelijk = el.faseHtml_({ id: "b", type: "boiler", phase: "l2" }, 0);
+  assert.ok(!gelijk.includes("Gemeten") && gelijk.includes("Meet de fase"), "klopt de keuze, dan alleen de knop");
+  el.fasetest_.set("q", { stap: "aan" });
+  const bezig = el.faseHtml_({ id: "q", type: "overig" }, 1);
+  assert.ok(bezig.includes("Zet hem nu aan.") && /data-fase-test="1" disabled/.test(bezig), bezig);
+  el.fasetest_.set("q", { stap: "klaar", fasen: ["l1", "l1"] });
+  assert.ok(el.faseHtml_({ id: "q", type: "overig" }, 1).includes("Gemeten: L1."));
+  el.fasetest_.set("q", { stap: "mislukt" });
+  assert.ok(el.faseHtml_({ id: "q", type: "overig" }, 1).includes("Geen sprong gezien"));
+  // Zonder de netmeter per fase, of in een huis met één fase: geen meting en geen knop.
+  el.draft_ = { installation: { phases: 3 }, sources: { phases_enabled: true, phases: { l1: { current: "sensor.l1" } } } };
+  assert.ok(!el.faseHtml_({ id: "b", type: "boiler" }, 0).includes("Meet de fase"), "niet zonder alle drie de fasen");
+  el.draft_ = { installation: { phases: 1 }, sources };
+  assert.equal(el.faseHtml_({ id: "b", type: "boiler" }, 0), "", "één fase: geen Hangt op fase");
+});
+
 proef("Op fase bij een groep volgt de apparaten, en zegt het als ze botsen (v0.169.0)", () => {
   const el = Object.create(Installatie.prototype);
   const anker = { id: "anker", kind: "groep", name: "Anker", fuse_amps: 16, phases: 1, parent: "", meter: true, sensors: {} };

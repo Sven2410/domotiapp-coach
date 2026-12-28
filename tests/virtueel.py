@@ -770,6 +770,8 @@ class Boiler:
     speling_kwh: float = 0.5
     # Of de stekker het doet. Uit: er komt nooit stroom, wat de coach ook zegt.
     stekker_werkt: bool = True
+    # Op welke fase het element hangt (0, 1, 2; v0.301.0, de fasetest). None: over de fasen zoals de rest van het huis.
+    fase: int | None = None
 
     # toestand
     aan: bool = False
@@ -1555,6 +1557,8 @@ class Verloop:
     airco_standen: list = field(default_factory=list)
     # Wat de coach van de kamer leerde (v0.207.0), `airco_learned` aan het eind.
     airco_geleerd: dict = field(default_factory=dict)
+    # Wat de coach aan het eind over de fase van de boiler mat (v0.301.0, `phase_measured`).
+    fase_gemeten: dict = field(default_factory=dict)
     # De thuisbatterij: elke opdracht die de coach gaf, het verloop per stap
     # (tijd, meter, batterij, accustand, stand), wat het huis van het net nam en
     # eraan gaf, en wat de dag kostte met en zonder batterij.
@@ -2221,10 +2225,14 @@ class Wereld:
         self.nu += dt.timedelta(seconds=seconden)
 
     def fase_amps(self) -> list[float]:
-        huis = self.huis.per_fase(self.huis_w, self.s.aansluiting_fasen)
+        boiler_fase = self.boiler.fase if self.boiler is not None and self.s.aansluiting_fasen == 3 else None
+        eigen = self.boiler_w if boiler_fase is not None else 0.0
+        huis = self.huis.per_fase(self.huis_w - eigen, self.s.aansluiting_fasen)
         uit = []
         for i, w in enumerate(huis):
             a = w / VOLT
+            if i == boiler_fase:
+                a += eigen / VOLT
             if i < self.paal_fasen:
                 a += self.auto.trekt_amps
             if self.batterij is not None and i == self.batterij.fase:
@@ -3462,6 +3470,10 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                               if isinstance(r, dict) and r.get("device") == "vaatwasser"]
         verloop.boiler_geleerd = next(
             (r for r in inst.get("boiler_learned") or []
+             if isinstance(r, dict) and r.get("device") == "boiler"), {}
+        )
+        verloop.fase_gemeten = next(
+            (r for r in inst.get("phase_measured") or []
              if isinstance(r, dict) and r.get("device") == "boiler"), {}
         )
         verloop.airco_geleerd = next(

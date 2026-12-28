@@ -385,5 +385,7 @@
   "Aanzetten op afstand lukte niet. Zet de machine aan en kijk of starten op afstand aan staat.": "Turning it on remotely did not work. Turn the machine on and check that remote start is on.",
   "verwarmt voor {wanneer}": "heats for {wanneer}",
   "{naam} laadt zelf door boven zijn laadgrens van {pct}%; de coach laat hem dat afmaken.": "{naam} is charging on its own above its charge limit of {pct}%; the coach lets it finish.",
-  "{naam} laadt na het vol laden zelf door; de coach laat hem dat afmaken.": "{naam} keeps charging on its own after the full charge; the coach lets it finish."
+  "{naam} laadt na het vol laden zelf door; de coach laat hem dat afmaken.": "{naam} keeps charging on its own after the full charge; the coach lets it finish.",
+  "drie fasen": "three phases",
+  "{naam} hangt volgens de meting op {fase}. Overnemen kan bij Hangt op fase.": "{naam} is on {fase} according to the measurement. You can apply it under Connected to phase."
 }

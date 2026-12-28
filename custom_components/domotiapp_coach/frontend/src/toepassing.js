@@ -135,3 +135,10 @@ export const klaarTijdTelt = (device) => !(device?.type === "laadpaal" && device
 
 /** Of een fase kiezen iets doet: alleen in een huis met drie fasen. */
 export const drieFasen = (settings) => Number(settings?.installation?.phases ?? 3) === 3;
+
+/**
+ * Of de coach de fase van een apparaat kan meten (v0.301.0, `_fasetest_kan` in coach.py): drie fasen, en de netmeter
+ * per fase (stroom of vermogen) op alle drie.
+ */
+export const fasetestKan = (settings) => drieFasen(settings) && Boolean(settings?.sources?.phases_enabled)
+  && ["l1", "l2", "l3"].every((f) => settings?.sources?.phases?.[f]?.power || settings?.sources?.phases?.[f]?.current);

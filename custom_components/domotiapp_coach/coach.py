@@ -235,6 +235,7 @@ from .storage import (
     async_get_zon, instellingen_gewijzigd,
 )
 from .zon import ZON_DAGEN, zon_dag_terug, zon_uit_opwek
+from .fasetest import BEWAAR as FASETEST_BEWAAR, sprong_fase, voorstel as fase_voorstel
 from .kamer import GENOEG as KAMER_GENOEG, geleerd_bekend, leer_erbij, leer_stap, soort_nu
 from .units import hour_to_watts, to_kwh, to_watts
 
@@ -446,6 +447,12 @@ INTERVAL = timedelta(seconds=60)
 # zwijgt, want die meldt dat niet. Gelijk aan het tempo waarop Home Assistant
 # in de eerste woning de meter kreeg (21-09-2026: om de vijf seconden).
 REGEL_TIK = timedelta(seconds=5)
+# De fasetest met de bewoner (v0.301.0): zo vaak kijkt de coach naar de fasen, en zo lang wacht hij per stap op een
+# sprong. Een sprong telt pas als hij twee tikken achter elkaar dezelfde is (een tik van een seconde is geen apparaat).
+FASETEST_TIK = timedelta(seconds=2)
+FASETEST_WACHT = timedelta(seconds=90)
+# Vanzelf: twee rondes die verder uit elkaar liggen zeggen niets over één sprong (een herstart, een ronde die hing).
+FASETEST_RONDE_MAX = timedelta(seconds=90)
 # Na zoveel ronden met een andere bedrijfsmodus dan de coach zette laat hij de
 # batterij los (iets anders stuurt), en na zoveel tijd probeert hij het weer.
 VREEMD_RONDEN = 2
@@ -1299,6 +1306,11 @@ def _hoofd_marge(settings: dict[str, Any]) -> float:
     )
 
 
+def _fase_naam(fase: str) -> str:
+    """Een fase zoals de bewoner hem leest: L1, L2, L3, of drie fasen (v0.301.0)."""
+    return t("drie fasen") if fase == "drie" else str(fase).upper()
+
+
 def _moment(now: datetime | None = None) -> datetime:
     """De klok waar de coach mee rekent: lokale tijd, zonder tijdzone erbij.
 
@@ -2107,6 +2119,10 @@ class ChargerCoach:
         # groep. Zie `_meter_tempo`.
         self._fase_meter: dict[str, set[str]] = {}
         self._fase_klok: Any = None
+        # De fasetest (v0.301.0): de stand van de vorige ronde, en per apparaat een test met de bewoner die loopt.
+        self._fasetest_vorig: tuple[datetime, dict[str, float | None], dict[str, float], float | None] | None = None
+        self._fasetest_hand: dict[str, dict[str, Any]] = {}
+        self._fasetest_klok: Any = None
         # Wat elke paal in de vorige ronde trok, en wanneer er voor het laatst
         # een paal een stap omlaag deed. Zie `_gladde_fase`.
         self._stroom_vorige: dict[str, float] = {}
@@ -2624,6 +2640,9 @@ class ChargerCoach:
             self._stekker_klok_stop(sleutel)
         if self._fase_klok is not None:
             self._fase_klok()
+        if self._fasetest_klok is not None:
+            self._fasetest_klok()
+            self._fasetest_klok = None
             self._fase_klok = None
         if self._cancel is not None:
             self._cancel()
@@ -5242,6 +5261,178 @@ class ChargerCoach:
             return None
         return sum(waarden)
 
+    # --- de fasetest: op welke fase een apparaat hangt (v0.301.0, fasetest.py) -------------------------------------
+
+    def _fasetest_kan(self, settings: dict[str, Any]) -> bool:
+        """Of de coach een fase kan meten: drie fasen, en de netmeter per fase (stroom of vermogen) op alle drie."""
+        if int((settings.get("installation") or {}).get("phases") or 3) != 3:
+            return False
+        sources = settings.get("sources") or {}
+        if not sources.get("phases_enabled"):
+            return False
+        fasen = sources.get("phases") or {}
+        return all(((fasen.get(f) or {}).get("power") or (fasen.get(f) or {}).get("current")) for f in ("l1", "l2", "l3"))
+
+    def _fasetest_fasen(self, settings: dict[str, Any]) -> dict[str, float | None]:
+        """Wat elke fase van de netmeter nu trekt, in watt: het vermogen, of de stroom maal de spanning."""
+        uit: dict[str, float | None] = {}
+        for f in ("l1", "l2", "l3"):
+            velden = ((settings.get("sources") or {}).get("phases") or {}).get(f) or {}
+            watt = _watts(self.hass, velden.get("power")) if velden.get("power") else None
+            if watt is None and velden.get("current"):
+                amps = _number(self.hass, velden.get("current"))
+                volt = _number(self.hass, velden.get("voltage")) if velden.get("voltage") else None
+                watt = None if amps is None else amps * (volt if volt and volt > 100 else VOLTS)
+            uit[f] = watt
+        return uit
+
+    def _fasetest_apparaten(self, settings: dict[str, Any]) -> dict[str, float]:
+        """Wat elk apparaat met een eigen meting nu trekt, in watt (de batterij: laden positief)."""
+        uit: dict[str, float] = {}
+        for device in settings.get("devices") or []:
+            device_id = device.get("id")
+            if not device_id:
+                continue
+            watt = self._batterij_w(device) if device.get("type") == "thuisbatterij" else _watts(self.hass, device.get("entity"))
+            if watt is not None:
+                uit[device_id] = float(watt)
+        return uit
+
+    def _fasetest_rij(self, settings: dict[str, Any], device_id: str) -> dict[str, Any]:
+        return next((r for r in settings.get("phase_measured") or [] if isinstance(r, dict) and r.get("device") == device_id),
+                    {"device": device_id, "waarnemingen": [], "voorstel": None})
+
+    async def _async_fasetest(self, settings: dict[str, Any], now: datetime) -> None:
+        """Vanzelf: springt één apparaat met een eigen meting, en springt één fase evenveel, dan is dat een waarneming.
+
+        Alleen als alles wat de coach verder ziet rustig was: de zon, de paal, de batterij en de andere apparaten met een
+        meter (`sprong_fase`). Een laadpaal krijgt geen fase (die laadt op de fasen van de auto), maar telt wel mee als
+        wat er verder bewoog. Twee rondes die verder dan `FASETEST_RONDE_MAX` uit elkaar liggen vergelijkt hij niet.
+        """
+        if not self._fasetest_kan(settings):
+            self._fasetest_vorig = None
+            return
+        fasen = self._fasetest_fasen(settings)
+        apparaten = self._fasetest_apparaten(settings)
+        zon = self._zon_w(settings)
+        vorig, self._fasetest_vorig = self._fasetest_vorig, (now, fasen, apparaten, zon)
+        if vorig is None or not timedelta(0) < _tussen(vorig[0], now) <= FASETEST_RONDE_MAX:
+            return
+        _, fasen_oud, apparaten_oud, zon_oud = vorig
+        if any(fasen[f] is None or fasen_oud.get(f) is None for f in fasen):
+            return
+        fasen_dw = {f: float(fasen[f]) - float(fasen_oud[f]) for f in fasen}
+        sprongen = {d: w - apparaten_oud[d] for d, w in apparaten.items() if d in apparaten_oud}
+        zon_dw = abs(zon - zon_oud) if zon is not None and zon_oud is not None else 0.0
+        soorten = {d.get("id"): d for d in settings.get("devices") or []}
+        for device_id, dw in sprongen.items():
+            device = soorten.get(device_id) or {}
+            if device.get("type") == "laadpaal" or abs(dw) < 1:
+                continue
+            anders = zon_dw + sum(abs(w) for d, w in sprongen.items() if d != device_id)
+            fase = sprong_fase(fasen_dw, dw, anders)
+            if fase is not None:
+                await self._async_fasetest_bewaar(settings, device, [fase], "vanzelf", now)
+
+    async def _async_fasetest_bewaar(
+        self, settings: dict[str, Any], device: dict[str, Any], fasen: list[str], bron: str, now: datetime
+    ) -> dict[str, Any]:
+        """Waarnemingen bij een apparaat in de opslag (`phase_measured`), en het voorstel dat eruit volgt.
+
+        De laatste `FASETEST_BEWAAR`. Wordt het een voorstel dat de bewoner nog niet koos, dan één regel in de
+        geschiedenis. De coach zet de fase zelf nooit.
+        """
+        device_id = str(device.get("id"))
+        rij = self._fasetest_rij(settings, device_id)
+        waarnemingen = [w for w in rij.get("waarnemingen") or [] if isinstance(w, dict) and w.get("fase")]
+        # Zeggen de laatste zes al allemaal hetzelfde, dan verandert een zevende niets: niet opnieuw schrijven. In het
+        # virtuele huis (`boiler-fase-meten`) waren het er anders 32 in 58 uur.
+        if len(waarnemingen) >= FASETEST_BEWAAR and {w["fase"] for w in waarnemingen} == set(fasen):
+            return rij
+        waarnemingen += [{"fase": f, "om": now.isoformat(timespec="seconds"), "bron": bron} for f in fasen]
+        waarnemingen = waarnemingen[-FASETEST_BEWAAR:]
+        nieuw = {"device": device_id, "waarnemingen": waarnemingen,
+                 "voorstel": fase_voorstel([w["fase"] for w in waarnemingen])}
+        rijen = [r for r in settings.get("phase_measured") or [] if isinstance(r, dict) and r.get("device") != device_id]
+        try:
+            opgeslagen = await async_get_store(self.hass).async_save({"phase_measured": [*rijen, nieuw]})
+        except Exception:  # noqa: BLE001 - een gemiste waarneming is geen reden om te stoppen
+            _LOGGER.exception("kon de fase van %s niet bewaren", device_id)
+            return nieuw
+        settings["phase_measured"] = opgeslagen.get("phase_measured") or []
+        instellingen_gewijzigd(self.hass)
+        if nieuw["voorstel"] and nieuw["voorstel"] != rij.get("voorstel") and nieuw["voorstel"] != apparaat_fase(device):
+            await self._async_tell(
+                t("{naam} hangt volgens de meting op {fase}. Overnemen kan bij Hangt op fase.",
+                  naam=device.get("name") or device_id, fase=_fase_naam(nieuw["voorstel"])),
+                telefoon=False, plek=self._plek(device),
+            )
+        return nieuw
+
+    async def async_fasetest_start(self, device_id: str) -> dict[str, Any]:
+        """De fasetest met de bewoner: hij zet het apparaat aan en weer uit, de coach kijkt welke fase springt."""
+        settings = await async_get_store(self.hass).async_load()
+        device = next((d for d in settings.get("devices") or [] if d.get("id") == device_id), None)
+        if device is None or device.get("type") == "laadpaal" or not self._fasetest_kan(settings):
+            return {"stap": "kan-niet"}
+        nu = _moment(None)
+        basis = self._fasetest_fasen(settings)
+        if any(w is None for w in basis.values()):
+            return {"stap": "kan-niet"}
+        self._fasetest_hand[device_id] = {"stap": "aan", "sinds": nu, "basis": basis, "kandidaat": None, "fasen": []}
+        if self._fasetest_klok is None:
+            self._fasetest_klok = async_track_time_interval(self.hass, self._async_fasetest_tik, FASETEST_TIK)
+        return self.fasetest_stand(settings, device_id)
+
+    def async_fasetest_stop(self, device_id: str) -> None:
+        self._fasetest_hand.pop(device_id, None)
+        if not self._fasetest_hand and self._fasetest_klok is not None:
+            self._fasetest_klok()
+            self._fasetest_klok = None
+
+    def fasetest_stand(self, settings: dict[str, Any], device_id: str) -> dict[str, Any]:
+        """Hoe de test met de bewoner staat (`aan`, `uit`, `klaar`, `mislukt` of None), met de bewaarde rij."""
+        test = self._fasetest_hand.get(device_id) or {}
+        return {"stap": test.get("stap"), "fasen": list(test.get("fasen") or []),
+                "kan": self._fasetest_kan(settings), "rij": self._fasetest_rij(settings, device_id)}
+
+    async def _async_fasetest_tik(self, _now: datetime | None = None) -> None:
+        """Elke `FASETEST_TIK` tijdens een test met de bewoner: de sprong tegenover het begin van de stap.
+
+        Aan: een fase die minstens `SPRONG_HAND_MIN_W` omhoog gaat terwijl de andere rustig blijven, twee tikken achter
+        elkaar. Daarna uit: dezelfde sprong omlaag. Elke sprong is een waarneming. Na `FASETEST_WACHT`
+        zonder sprong: mislukt.
+        """
+        settings = await async_get_store(self.hass).async_load()
+        nu = _moment(None)
+        fasen = self._fasetest_fasen(settings)
+        for device_id, test in list(self._fasetest_hand.items()):
+            if test["stap"] not in ("aan", "uit"):
+                if _tussen(test["sinds"], nu) > FASETEST_WACHT:
+                    self._fasetest_hand.pop(device_id, None)
+                continue
+            if _tussen(test["sinds"], nu) > FASETEST_WACHT:
+                test.update(stap="mislukt", sinds=nu)
+                continue
+            if any(w is None for w in fasen.values()):
+                continue
+            dw = {f: float(fasen[f]) - float(test["basis"][f]) for f in fasen}
+            fase = sprong_fase(dw, richting=1 if test["stap"] == "aan" else -1)
+            if fase is None or fase != test["kandidaat"]:
+                test["kandidaat"] = fase
+                continue
+            test["fasen"].append(fase)
+            device = next((d for d in settings.get("devices") or [] if d.get("id") == device_id), None)
+            if device is not None:
+                await self._async_fasetest_bewaar(settings, device, [fase], "hand", nu)
+            if test["stap"] == "aan":
+                test.update(stap="uit", sinds=nu, basis=fasen, kandidaat=None)
+            else:
+                test.update(stap="klaar", sinds=nu)
+        if not self._fasetest_hand and self._fasetest_klok is not None:
+            self._fasetest_klok()
+            self._fasetest_klok = None
+
     async def _async_temperatuurwacht(
         self, settings: dict[str, Any], now: datetime, level: str
     ) -> None:
@@ -6180,6 +6371,7 @@ class ChargerCoach:
         await self._async_zonkromme(settings, moment)
         await self._async_opstart_meten(settings, moment)
         self._meter_bijhouden(settings, moment)
+        await self._async_fasetest(settings, moment)
 
         # Een Growatt die een laadschema kan krijgen (v0.150.0) gaat door dezelfde
         # ronde. Zonder het vinkje rekent hij in de schaduw en schrijft hij niets: de

@@ -235,3 +235,33 @@ haar groep, en dan vond de regel van v0.168.0 haar niet.
   fase van de rest. Zo deed de batterij het al.
 - **Nagegaan**: een groepsom telt nergens bij een fase van de kast of de hoofdaansluiting op. De lastbewaking
   (`async_current_load`), `_laadruimte_w` en `ruimten` nemen elke zekering apart, met zijn eigen meting of som.
+
+## De fase gemeten: een sprong die op één fase terugkomt (v0.301.0)
+
+Werkbon fasetest-per-apparaat. In een klantwoning stond "Hangt op fase" op 28-12-2026 bij alle negen apparaten op "Weet
+ik niet": de bewoner wist het niet, en zonder fase telt een apparaat op een groep van drie fasen als de zwaarste fase.
+Nu meet de coach het, en stelt hij het voor. De bewoner kiest; de coach zet `phase` nooit zelf.
+
+- **Vanzelf** (`_async_fasetest` in coach.py, elke ronde): springt een apparaat met een eigen vermogensmeting minstens
+  500 W, en springt in dezelfde ronde één fase van de netmeter evenveel (binnen een kwart) terwijl de andere twee
+  rustig blijven, dan is dat een waarneming. Drie fasen die elk een derde springen: "drie fasen". Wat de coach verder ziet
+  bewegen moet rustig zijn: de zon, de paal, de batterij en de andere apparaten met een meter, samen minder dan een
+  kwart van de sprong. Een fase die terugleverde (de stroom zakt als er iets aangaat) geeft geen waarneming. Twee rondes
+  die verder dan anderhalve minuut uit elkaar liggen vergelijkt hij niet. Een laadpaal krijgt geen fase.
+- **Met de bewoner** (Meet de fase bij Hangt op fase, `domotiapp_coach/phase_test`): voor een apparaat zonder eigen
+  meter. "Zet hem nu aan", dan "En zet hem nu weer uit"; de coach kijkt elke twee seconden welke fase minstens 300 W
+  springt terwijl de andere rustig blijven, twee keer achter elkaar. Na anderhalve minuut zonder sprong: mislukt. Een
+  stekker die de coach stuurt zet hij niet zelf aan en uit.
+- **Het voorstel** (`voorstel` in fasetest.py): minstens twee waarnemingen, en geen enkele die iets anders zegt (van de
+  laatste zes). Bij Hangt op fase: "Gemeten: L2." met Overnemen, dat de fase in het concept zet. Koos de bewoner al
+  iets anders: "Gemeten op L2" ernaast, niet overschrijven. Een nieuw voorstel geeft één regel in de geschiedenis.
+- **Bewaard** in de instellingen (`phase_measured`, zoals `program_measured`): een herstart tussen twee waarnemingen
+  vergeet niets. Zeggen de laatste zes al hetzelfde, dan schrijft hij een zevende niet: in het virtuele huis waren het
+  anders 32 keer schrijven in 58 uur.
+- **Niet** in een huis met één fase, en niet zonder netmeter per fase (stroom of vermogen) op alle drie
+  (`_fasetest_kan` in coach.py, `fasetestKan` in toepassing.js).
+
+Proef 324 in test_coach.py (vanzelf met een herstart ertussen, wat niet telt, met de bewoner), proef 91 in
+test_planner.py, test_rapport.mjs. Virtueel `boiler-fase-meten`: een element van 2400 W op L2, wisselende zon en een
+herstart; het voorstel L2 de eerste ochtend om 09:04, zes waarnemingen, alle zes L2. In de andere scenario's valt de boiler over de fasen zoals
+het huis, en komt er geen voorstel.
