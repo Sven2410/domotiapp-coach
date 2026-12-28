@@ -6339,6 +6339,10 @@ def plan_boiler(
                       if later else t("Met zon die het hele element draagt gaat hij wel aan.")),
                 rule="gasgrens",
                 starts_at=later[0].start.isoformat() if later else None,
+                # Voor de vooruitblik (v0.295.0): de uren onder de grens die hij al koos. Zonder die blokken stond er
+                # niets zolang het uur van nu boven de grens zat, ook als de nacht al gekozen was.
+                blokken=[{"start": s.start.isoformat(), "end": s.end.isoformat(), "kwh": round(kwh, 3)}
+                         for s, kwh in gekozen_grens if s.end > now] or None,
             )
     if not alle:
         return Decision(
@@ -6382,6 +6386,53 @@ def plan_boiler(
         starts_at=eerste.start.isoformat(),
         blokken=blokken,
     )
+
+
+# Hoeveel klaar-tijden na deze de vooruitblik nog vooruit rekent (v0.295.0).
+BOILER_LATER_MAX = 4
+
+
+def boiler_later(
+    prices: list[dict],
+    tariff: Tariff,
+    forecast: Forecast,
+    boiler: Boiler,
+    deadline: datetime,
+    days: dict[int, DayWindow],
+    vol_op_deadline: bool = True,
+) -> list[dict]:
+    """De beurten voor de klaar-tijden na `deadline`, alleen voor de vooruitblik (v0.295.0).
+
+    Het plan van nu loopt tot de eerstvolgende klaar-tijd. Een bewoner met 09:00 en 17:30 zag om 14:00 dus niets van de
+    goedkope nacht, die bij 09:00 hoort. Hier per volgende klaar-tijd dezelfde som als in `plan_boiler`: wat er tot de
+    volgende uit gaat (`boiler_nodig`), op de goedkoopste uren ertussen (`boiler_schijven`, met de grens voor het net).
+    Het vat is op de vorige klaar-tijd vol als daar een beurt voor gepland is (`vol_op_deadline`); zo niet, zoals boven de
+    grens voor het net, dan staat het er zoals nu, en moet er voor de volgende meer bij. Zolang er prijzen zijn, en hooguit `BOILER_LATER_MAX` klaar-tijden.
+    Het besluit van nu verandert hier niet door. Elk blok zegt voor welke klaar-tijd het is (`voor`).
+    """
+    if boiler.vol_kwh is None or not boiler.heat_w or not prices:
+        return []
+    eind_prijzen = max((_echt(r["end"]) for r in prices), default=None)
+    uit: list[dict] = []
+    vorige = deadline
+    for _ in range(BOILER_LATER_MAX):
+        if eind_prijzen is None or _echt(vorige) >= eind_prijzen:
+            break
+        volgend = resolve_window(vorige + timedelta(minutes=1), days)
+        if not volgend.enabled or volgend.deadline is None or volgend.deadline <= vorige:
+            break
+        vol = replace(boiler, full=None, on=False, proef_nodig=False, vergeefs=0, nu_vol=False, zon_draait=False,
+                      zon_naloop_tot=None)
+        if vol_op_deadline or vorige != deadline:
+            vol = replace(vol, vol_sinds=vorige, kwh_sinds_vol=0.0, vat_onbekend=False)
+        nodig = boiler_nodig(vorige, vol, volgend.deadline, vers_telt=False)
+        if nodig is not None and nodig > max(SCHIJF_MINIMUM, BOILER_KRUIMEL * boiler.vol_kwh):
+            alle = boiler_schijven(vorige, prices, tariff, forecast, vol, vanaf=volgend.opens, tot=volgend.deadline)
+            for s, kwh in goedkoopste(alle, nodig * BOILER_RUIM) if alle else []:
+                uit.append({"start": s.start.isoformat(), "end": s.end.isoformat(), "kwh": round(kwh, 3),
+                            "voor": volgend.deadline.isoformat()})
+        vorige = volgend.deadline
+    return uit
 
 
 # --- De airco (v0.119.0) ------------------------------------------------------

@@ -1320,6 +1320,8 @@ class Scenario:
     boiler_klaar_om: str | None = "07:00"
     # Meer klaar-tijden op een dag (v0.269.0, `also_done_by`): warm om 07:00 én om 18:00.
     boiler_ook_klaar_om: list = field(default_factory=list)
+    # Op deze momenten de vooruitblik bewaren (v0.295.0), zoals het paneel hem vraagt: "14:00", "+1 02:00".
+    vooruitblik_om: list = field(default_factory=list)
     # Aan op zonoverschot vanaf een eigen drempel (v0.271.0): `boiler` bij het apparaat, zoals
     # {"sun_from_w": 1000, "sun_hysteresis_w": 200, "sun_overrun_min": 5}.
     boiler_instelling: dict = field(default_factory=dict)
@@ -1504,6 +1506,8 @@ class Verloop:
     vw_gedrukt: list = field(default_factory=list)
     # Wat de coach met de stroomschakelaar deed (v0.294.0): (moment, dienst).
     vw_stroom: list = field(default_factory=list)
+    # De vooruitblik op de momenten van `vooruitblik_om` (v0.295.0): (moment, wat `vooruitblik` gaf).
+    vooruit: list = field(default_factory=list)
     vw_gestart: dt.datetime | None = None
     vw_klaar: dt.datetime | None = None
     vw_kwh: float = 0.0
@@ -3147,6 +3151,7 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
     gebeurtenissen = [
         (_moment_op(wereld.nu, tijd), actie, arg) for tijd, actie, arg in s.gebeurtenissen
     ]
+    vooruit_om = sorted(_moment_op(wereld.nu, tijd) for tijd in s.vooruitblik_om)
     # Een gebeurtenis na het einde gebeurt nooit, en dan beproeft het scenario niet wat het zegt. Tot
     # v0.270.0 stonden er zo zes herstarts "+1 02:00" in scenario's die 's avonds begonnen: "+1" telt
     # vanaf de eerste keer dat de tijd nog komt, dus dat werd de nacht daarna, na het einde. De kabel
@@ -3248,6 +3253,9 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 laatste_ronde = nu
             elif laatste_ronde is None or nu - laatste_ronde >= dt.timedelta(seconds=60):
                 await coach._round(nu)
+                while vooruit_om and nu >= vooruit_om[0]:
+                    vooruit_om.pop(0)
+                    verloop.vooruit.append((nu, coach.vooruitblik(inst, nu)))
                 # Wat `_tick` na elke ronde doet: onthouden voor na een herstart (v0.240.0). Zonder dit verloor een
                 # herstart hier alles sinds het laatste moment dat de coach zelf iets bewaarde, en meer dan in het echt.
                 coach._meldingen_onthouden()

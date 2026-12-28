@@ -2137,6 +2137,26 @@ if (vg := v("boiler-gasgrens")) and (vgn := v("boiler-gasgrens-nacht")) and (vbn
 
 # v0.288.0: met de ronden op xx:59:53 telde het restje van een uur boven de grens als zon (in een klantwoning op
 # 20-12-2026 elk uur een minuut aan). Tot nu 14 keer aan en 0,47 kWh van het net, nu niets.
+# Werkbon boiler-vooruitblik-onder-grens (v0.295.0): om 14:00, met klaar om 17:30 en een grens, toont de vooruitblik
+# de nacht onder de grens, voor de klaar-tijd van 09:00; ook na de herstart van 15:00. Bij de bouw: oud om 14:00 en 15:30
+# niets, nu 00:00 tot 03:00 (7,2 kWh), precies wat hij om 18:00 zelf plant. De beurt zelf blijft gelijk.
+if (vl := v("boiler-vooruitblik-grens")):
+    def _vb(d):
+        b = [x for x in d["apparaten"] if x["type"] == "boiler"]
+        return b[0]["blokken"] if b else []
+    vb = {f"{t:%H:%M}": _vb(d) for t, d in vl.vooruit}
+    print(f"  boiler-vooruitblik-grens: {[(k, [(x['start'][11:16], x['wat']) for x in b]) for k, b in vb.items()]}; "
+          f"boiler {vl.boiler_kwh:.2f} kWh €{vl.boiler_betaald:.2f}")
+
+    def _nacht(b):
+        return [x for x in b if "2026-09-08T00:00:00" <= x["start"] < "2026-09-08T09:00:00"]
+    controle("boiler-vooruitblik-grens: om 14:00 staat de nacht erin, voor de klaar-tijd van 09:00",
+             _nacht(vb.get("14:00", [])) and all("09:00" in x["wat"] for x in _nacht(vb["14:00"])), f"{vb.get('14:00')}")
+    controle("boiler-vooruitblik-grens: ook na de herstart, en dezelfde uren als hij om 18:00 zelf plant",
+             _nacht(vb.get("18:00", []))
+             and [x["start"] for x in _nacht(vb.get("15:30", []))] == [x["start"] for x in _nacht(vb["18:00"])], f"{vb}")
+    controle("boiler-vooruitblik-grens: alleen uren onder de grens",
+             all(scenarios.NACHT_ONDER_GRENS[int(x["start"][11:13])] <= 0.16 for b in vb.values() for x in b), f"{vb}")
 if (vr := v("boiler-gasgrens-restje")):
     print(f"  boiler-gasgrens-restje: {vr.boiler_kwh:.2f} kWh, {sum(1 for _, a in vr.boiler_schakels if a)}x aan, "
           f"regels {sorted({r for _, r, _o in vr.boiler_regels})}")

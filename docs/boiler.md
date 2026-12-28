@@ -450,3 +450,28 @@ Proef 88 in test_planner.py (19:59:53 en 13:59:52 boven de grens zonder zon: de 
 vast contract om 18:59:53 en 19:59:53: niet aan; geen zonschijf voor het restje). Het scenario `boiler-gasgrens-restje`
 in het virtuele huis, met de ronden op xx:59:53: tot nu 14 keer aan en 0,47 kWh van het net (€ 0,13), nu niets.
 
+## De vooruitblik toont de geplande uren, ook boven de grens en voor latere klaar-tijden (v0.295.0)
+
+Een klantwoning op 26-12-2026: grens voor het net € 0,16, klaar om 09:00 en 17:30, overdag elk uur € 0,23 tot € 0,25 en
+de nacht vanaf 23:00 onder de grens (03:00 tot 05:00 € 0,138). De bewoner: "Toch zie ik in de planning van komende dag niet
+dat de boiler geladen gaat worden." De vooruitblik had voor de boiler geen blokken, om twee redenen.
+
+- **`gasgrens` gaf geen blokken.** Het besluit koos de uren onder de grens wel (`gekozen_grens`), maar gaf ze alleen als
+  `starts_at` door. Nu staan ze als `blokken` in het besluit, in dezelfde vorm als bij `wait-for-cheap`. Zonder uur onder
+  de grens blijft het leeg.
+- **Het plan loopt tot de volgende klaar-tijd.** Om 14:00 hoorde de nacht bij 09:00, niet bij 17:30. Nu rekent
+  `boiler_later` (planner.py) per klaar-tijd daarna dezelfde som: wat er tot die klaar-tijd uit het vat gaat
+  (`boiler_nodig`), op de goedkoopste uren ertussen (`boiler_schijven`, met de grens). Zolang er prijzen zijn, en hooguit
+  `BOILER_LATER_MAX` (4) klaar-tijden. Het vat is op de vorige klaar-tijd vol als daar een beurt voor gepland is; zo niet
+  (boven de grens, of genoeg), dan staat het er zoals nu. Met alleen "vol op de klaar-tijd" toonde hij om 15:30 4,65 kWh
+  voor de nacht, en plande hij om 18:00 zelf 7,2.
+- Die blokken staan in de toestand als `blokken_later`, met `voor` (de klaar-tijd), en alleen in de vooruitblik: "verwarmt
+  voor morgen 09:00". **Het besluit van nu verandert er niet door**; de beurt hoort bij zijn klaar-tijd.
+
+Proeven in test_planner.py (de nacht onder de grens als blokken; om 14:00 met 17:30 de nacht voor 09:00, alleen onder de
+grens; zonder prijzen niets). Virtueel `boiler-vooruitblik-grens` (met een herstart om 15:00): oud om 14:00, 15:30 en 18:00
+niets in de vooruitblik; nu 00:00 tot 03:00 voor 09:00, om 14:00 al dezelfde uren als hij om 18:00 zelf plant. De beurt
+zelf is gelijk: 5,60 kWh voor € 0,77, oud en nieuw.
+
+Niet gebouwd: hetzelfde voor een laadpaal met meer klaar-tijden.
+

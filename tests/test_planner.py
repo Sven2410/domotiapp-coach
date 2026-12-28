@@ -4324,5 +4324,45 @@ schijf88 = planner.boiler_schijven(D88.replace(hour=19, minute=59, second=53), P
 controle("boiler_schijven: geen zonschijf voor het restje van 19:00 zonder zon",
          not [x for x in schijf88 if x.start.hour == 19 and x.start.day == 20], f"{schijf88[:2]}")
 
+
+# Werkbon boiler-vooruitblik-onder-grens (v0.295.0). Een klantwoning op 26-12-2026: grens € 0,16, klaar om 09:00 en
+# 17:30, overdag € 0,23 tot € 0,25 en de nacht vanaf 23:00 onder de grens. De vooruitblik had voor de boiler geen blokken.
+controle("gasgrens: de uren onder de grens die hij koos staan als blokken in het besluit",
+         met86.blokken and all(b["start"] >= "2026-12-17T03:00:00" for b in met86.blokken)
+         and {b["start"][11:16] for b in met86.blokken} <= {"03:00", "04:00"}, f"{met86.blokken}")
+controle("gasgrens zonder uur onder de grens: geen blokken", b86(laag86).blokken is None, f"{b86(laag86).blokken}")
+N89 = dt.datetime(2026, 12, 26, 14, 0)
+NACHT89 = {23: 0.154, 0: 0.151, 1: 0.149, 2: 0.144, 3: 0.138, 4: 0.138, 5: 0.138, 6: 0.140, 7: 0.154}
+PRIJZEN89 = [{"start": N89 + dt.timedelta(hours=u), "end": N89 + dt.timedelta(hours=u + 1),
+              "price": NACHT89.get((14 + u) % 24, 0.24)} for u in range(0, 23)]
+DAGEN89 = {d: planner.DayWindow(done_by=dt.time(9, 0), also_done_by=(dt.time(17, 30),)) for d in range(7)}
+BOIL89 = planner.Boiler(heat_w=2400.0, vol_kwh=6.673, verbruik_kwh_h=0.2, vol_sinds=dt.datetime(2026, 12, 26, 6, 0),
+                        net_grens=0.16)
+V89 = planner.resolve_window(N89, DAGEN89)
+nu89 = planner.plan_boiler(N89, PRIJZEN89, planner.Tariff(), planner.Forecast(), V89, BOIL89)
+later89 = planner.boiler_later(PRIJZEN89, planner.Tariff(), planner.Forecast(), BOIL89, V89.deadline, DAGEN89)
+print(f"  14:00, klaar om {V89.deadline:%H:%M}: {nu89.rule}, blokken {nu89.blokken}; later {later89}")
+controle("om 14:00 met klaar om 17:30: het besluit blijft de ketel, zonder blokken voor 17:30",
+         V89.deadline == dt.datetime(2026, 12, 26, 17, 30) and nu89.rule == "gasgrens" and not nu89.charge
+         and nu89.blokken is None, f"{nu89}")
+controle("en de nacht staat er voor 09:00: alleen uren onder de grens, tussen 17:30 en 09:00",
+         later89 and all(b["voor"] == "2026-12-27T09:00:00" for b in later89)
+         and all("2026-12-26T23:00:00" <= b["start"] < "2026-12-27T08:00:00" for b in later89)
+         and all(NACHT89[int(b["start"][11:13])] <= 0.16 for b in later89), f"{later89}")
+controle("zoveel als er tot 09:00 uit het vat gaat, met wat speling",
+         abs(sum(b["kwh"] for b in later89) - 15.5 * 0.2 * planner.BOILER_RUIM) < 2.4, f"{sum(b['kwh'] for b in later89)}")
+controle("de goedkoopste uren eerst: 03:00 tot 05:00",
+         {b["start"][11:16] for b in later89} <= {"02:00", "03:00", "04:00", "05:00", "06:00"}, f"{later89}")
+zelf89 = planner.boiler_later(PRIJZEN89, planner.Tariff(), planner.Forecast(), BOIL89, V89.deadline, DAGEN89,
+                              vol_op_deadline=False)
+controle("niets gepland voor 17:30 (boven de grens): het vat zoals nu, dus voor 09:00 meer dan met een vol vat",
+         sum(b["kwh"] for b in zelf89) > sum(b["kwh"] for b in later89) + 1.0, f"{zelf89}")
+controle("zonder prijzen na de klaar-tijd: niets later",
+         planner.boiler_later([r for r in PRIJZEN89 if r["end"] <= V89.deadline], planner.Tariff(), planner.Forecast(),
+                              BOIL89, V89.deadline, DAGEN89) == [], "")
+controle("zonder vol vat of vermogen: niets later",
+         planner.boiler_later(PRIJZEN89, planner.Tariff(), planner.Forecast(), dataclasses.replace(BOIL89, vol_kwh=None),
+                              V89.deadline, DAGEN89) == [], "")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

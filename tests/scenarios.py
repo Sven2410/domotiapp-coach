@@ -1258,6 +1258,21 @@ boiler_gasgrens_nacht = boiler_gasgrens.kopie(
     boiler_instelling={"grid_below": 0.24, "grid_below_gas": 1.18},
 )
 
+# Werkbon boiler-vooruitblik-onder-grens (v0.295.0). Een klantwoning op 26-12-2026: grens € 0,16, klaar om 09:00 en 17:30,
+# overdag € 0,23 tot € 0,25 en de nacht onder de grens. Om 14:00 hoort de nacht bij 09:00 en niet bij 17:30, en de
+# vooruitblik liet voor de boiler niets zien. Met een herstart om 15:00.
+NACHT_ONDER_GRENS = [0.138, 0.138, 0.138, 0.138, 0.138, 0.138, 0.140, 0.154, 0.24, 0.24, 0.24, 0.24,
+                     0.24, 0.24, 0.24, 0.24, 0.24, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.154]
+boiler_vooruitblik_grens = boiler_gasgrens.kopie(
+    naam="boiler-vooruitblik-grens",
+    uitleg="grens € 0,16, klaar om 09:00 en 17:30, overdag duur en de nacht eronder: om 14:00 toont de vooruitblik de nacht",
+    boiler_instelling={"grid_below": 0.16, "grid_below_gas": 1.18},
+    boiler_klaar_om="09:00", boiler_ook_klaar_om=["17:30"],
+    prijzen=Prijzen(per_dag={"2026-09-07": NACHT_ONDER_GRENS, "2026-09-08": NACHT_ONDER_GRENS}),
+    begin="2026-09-07 12:00", duur_uren=24, vooruitblik_om=["14:00", "15:30", "18:00"],
+    gebeurtenissen=[("15:00", "herstart", None)],
+)
+
 # Dezelfde dag met de ronden op xx:59:53, zoals in een klantwoning op 20-12-2026 (v0.288.0): met zeven seconden over
 # van een uur boven de grens telde dat restje als zon, en ging de boiler elk uur een minuut aan van het net.
 boiler_gasgrens_restje = boiler_gasgrens.kopie(
@@ -2903,7 +2918,7 @@ ALLE = [
     boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
     vaatwasser_accu_zomer, vaatwasser_accu_zomer_uit, vaatwasser_accu_uitloop, vaatwasser_accu_hard,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
-    boiler_gasgrens, boiler_gasgrens_nacht, boiler_gasgrens_restje,
+    boiler_gasgrens, boiler_gasgrens_nacht, boiler_gasgrens_restje, boiler_vooruitblik_grens,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
     boiler_zon_drempel_accu_zonder,
