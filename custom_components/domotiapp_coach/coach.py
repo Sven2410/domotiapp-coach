@@ -132,6 +132,7 @@ from .planner import (
     echte_uren,
     echt_verder,
     piek_dicht,
+    _dag_klok,
     _dag_om,
     DAGNAMEN,
     MODI_ZONDER_SOM,
@@ -163,6 +164,7 @@ from .planner import (
     BOILER_VERGEEFS,
     DRAAIT,
     KLAAR,
+    boiler_later,
     boiler_nodig,
     legionella_voor,
     plan_boiler,
@@ -9026,6 +9028,14 @@ class ChargerCoach:
             },
             # De grens voor het net die nu geldt (v0.277.0), of None.
             "grid_below": boiler.net_grens,
+            # De beurten voor de klaar-tijden hierna, alleen voor de vooruitblik (v0.295.0, `boiler_later`).
+            "blokken_later": boiler_later(
+                self._prices(settings), self._tarief(settings),
+                Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh, estimated=self._zon_geschat,
+                         solar_factor=self._zon_gemeten(now), solar_day=now.date()),
+                boiler, window.deadline, self._days(settings, device),
+                vol_op_deadline=decision.charge or bool(decision.blokken),
+            ) if window.enabled and window.deadline is not None else [],
             # Nu opwarmen (v0.276.0), zoals Snelladen bij de auto.
             "boost": device_id in self._boost,
             "needed_kwh": None if nodig is None else round(nodig, 2),
@@ -14392,6 +14402,12 @@ class ChargerCoach:
             elif soort == "boiler":
                 for b in st.get("blokken") or []:
                     blokken.append(blok(b.get("start"), b.get("end"), float(b.get("kwh") or 0), wat=t("verwarmt")))
+                # En voor de klaar-tijden daarna (v0.295.0): een uur dat bij een latere klaar-tijd hoort zegt dat.
+                for b in st.get("blokken_later") or []:
+                    voor = lees(b.get("voor"))
+                    blokken.append(blok(b.get("start"), b.get("end"), float(b.get("kwh") or 0),
+                                        wat=t("verwarmt voor {wanneer}", wanneer=_dag_klok(voor, nu)) if voor
+                                        else t("verwarmt")))
             elif soort in PROGRAMMA_TYPES:
                 programma = (self._programma.get(device_id) or {}).get("programma")
                 kwh = programma.kwh if programma is not None and programma.kwh_bekend else None
