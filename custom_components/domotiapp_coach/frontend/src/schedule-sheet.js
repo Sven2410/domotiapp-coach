@@ -334,7 +334,7 @@ const css = /* css */ `
     .time-field input[type="time"] { font-size: 16px; }
   }
   .time-field .wipe {
-    flex: 0 0 auto;
+    flex: 0 0 auto; position: relative;
     width: 36px; height: 36px; padding: 0;
     display: grid; place-items: center;
     border-radius: 50%;
@@ -343,6 +343,8 @@ const css = /* css */ `
     color: var(--dac-ink-3);
     cursor: pointer;
   }
+  /* Het tikvlak 44 bij 44 px (v0.300.0), het rondje blijft 36. */
+  .time-field .wipe::before { content: ""; position: absolute; inset: -4px; }
   .time-field .wipe:hover { color: var(--dac-ink); border-color: var(--dac-border-hi); }
   .time-field .wipe .icon { width: 14px; height: 14px; }
 
@@ -351,7 +353,7 @@ const css = /* css */ `
   .meer-lijst:empty { display: none; }
   button.meer {
     justify-self: start; display: inline-flex; align-items: center; gap: 6px;
-    min-height: 36px; padding: 6px 12px;
+    min-height: 44px; padding: 6px 12px;
     border-radius: var(--dac-radius-sm); border: 1px dashed var(--dac-border-hi);
     background: transparent; color: var(--dac-ink-2);
     font: inherit; font-size: 13px; cursor: pointer;
@@ -360,13 +362,22 @@ const css = /* css */ `
   button.meer .icon { width: 14px; height: 14px; }
   /* Reken uit bij de grens van de boiler (v0.277.0). */
   details.rekenhulp { display: grid; gap: 12px; }
+  /* Een vlak om op te tikken, minstens 44 px hoog (v0.300.0): een kale regel van 16 px werd op een telefoon gemist,
+     en een tik ernaast deed niets ("Reken uit deed het een paar keer niet", in een klantwoning op 26-12-2026). */
   details.rekenhulp > summary {
-    cursor: pointer; font-size: 13px; color: var(--dac-ink-2); width: max-content; max-width: 100%;
+    display: flex; align-items: center; gap: 8px; box-sizing: border-box;
+    min-height: 44px; padding: 6px 14px; width: max-content; max-width: 100%;
+    border-radius: var(--dac-radius-sm); border: 1px solid var(--dac-border-hi);
+    list-style: none; cursor: pointer; font-size: 13px; color: var(--dac-ink);
   }
+  details.rekenhulp > summary::-webkit-details-marker { display: none; }
+  details.rekenhulp > summary::after { content: "›"; color: var(--dac-ink-3); transition: transform 150ms ease; }
+  details.rekenhulp[open] > summary::after { transform: rotate(90deg); }
+  details.rekenhulp > summary:hover { border-color: var(--dac-ink-3); }
   details.rekenhulp[open] > summary { margin-bottom: 10px; }
   details.rekenhulp .row + .row, details.rekenhulp .row + .sub { margin-top: 10px; }
   button.knop {
-    justify-self: start; min-height: 36px; padding: 6px 14px; margin-top: 10px;
+    justify-self: start; min-height: 44px; padding: 6px 14px; margin-top: 10px;
     border-radius: var(--dac-radius-sm); border: 1px solid var(--dac-border-hi);
     background: var(--dac-surface-2, transparent); color: var(--dac-ink);
     font: inherit; font-size: 13px; cursor: pointer;

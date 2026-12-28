@@ -729,3 +729,12 @@ en dus naast het logo.
   breder), COACH staat 10 px naast het logo, en het etiket valt binnen de kop. Op een telefoon wordt de kop 14 px hoger
   (110 naar 124), want het etiket heeft nu een eigen regel. Op 800 px en breder blijft de kop 64 px. Zonder abonnement
   verandert er niets. In de ruime standen staat het etiket gewoon naast COACH.
+
+## Tikvlakken in Instellen: minstens 44 px (v0.300.0)
+
+In een klantwoning deed Reken uit bij de grens van de boiler "het een paar keer niet" (26-12-2026). In de code zat geen
+fout: de uitklapper was een kale regel van 13 px zonder ruimte, een tikvlak van zo'n 16 bij 60 px, en een tik er net
+naast doet niets. Nu is het een vlak met een rand, een pijltje zoals de andere uitklappers en minstens 44 px hoog (de
+richtlijn voor tikvlakken). Ook de knoppen voor een extra klaar-tijd (`button.meer`) en Overnemen (`button.knop`) gaan
+van 36 naar 44 px; het rondje om een tijd te wissen blijft 36 px, met een tikvlak van 44 eromheen (`::before`). Proef in
+test_rapport.mjs; in Chrome gemeten 97 bij 44 px, zonder horizontaal schuiven.

@@ -6283,6 +6283,26 @@ proef("batterij: Nagekeken, gisteren tegenover de batterij uit zichzelf (v0.283.
   assert.deepEqual(regel({ dag: "2026-11-09" }), [], "zonder getallen niets");
 });
 
+// --- Tikvlakken in Instellen: minstens 44 px (v0.300.0) ----------
+// In een klantwoning deed Reken uit "het een paar keer niet" (26-12-2026): de uitklapper was een kale regel van 13 px.
+proef("Instellen: Reken uit en de kleine knoppen hebben een tikvlak van minstens 44 px (v0.300.0)", async () => {
+  const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  const regel = (kiezer) => {
+    const i = bron.indexOf(`${kiezer} {`);
+    assert.ok(i >= 0, `geen regel voor ${kiezer}`);
+    return bron.slice(i, bron.indexOf("}", i));
+  };
+  const hoogte = (tekst) => Number((tekst.match(/(?:^|[\s;{])(?:min-)?height:\s*(\d+)px/) ?? [])[1] ?? 0);
+  const summary = regel("details.rekenhulp > summary");
+  assert.ok(hoogte(summary) >= 44, `Reken uit: ${summary}`);
+  assert.ok(/padding:\s*\d+px \d+px/.test(summary) && /border:/.test(summary), "met ruimte en een rand, zodat het een vlak is");
+  assert.ok(bron.includes("details.rekenhulp > summary::after"), "met een pijltje zoals de andere uitklappers");
+  for (const k of ["button.meer", "button.knop"]) assert.ok(hoogte(regel(k)) >= 44, `${k}: ${regel(k)}`);
+  // Het rondje om te wissen blijft 36 px, met een tikvlak eromheen van 44.
+  const wipe = regel(".time-field .wipe::before");
+  assert.ok(/inset:\s*-4px/.test(wipe) && hoogte(regel(".time-field .wipe")) === 36 && /position:\s*relative/.test(regel(".time-field .wipe")), wipe);
+});
+
 // --- De boiler: de grens voor het net met de rekenhulp, en het stilstandverlies (v0.277.0) ----------
 proef("boiler: van het net alleen onder een grens, Reken uit, Overnemen en het stilstandverlies (v0.277.0)", async () => {
   const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");
