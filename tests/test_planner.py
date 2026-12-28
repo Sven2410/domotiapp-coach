@@ -4364,5 +4364,28 @@ controle("zonder vol vat of vermogen: niets later",
          planner.boiler_later(PRIJZEN89, planner.Tariff(), planner.Forecast(), dataclasses.replace(BOIL89, vol_kwh=None),
                               V89.deadline, DAGEN89) == [], "")
 
+print()
+print("=== 90. waar een programma vandaan komt, voor de vooruitblik (v0.299.0) ===")
+# Werkbon accu-als-bron, stap 3: de vooruitblik laat zien welk deel uit de accu komt, met dezelfde som als de kosten.
+weinig90 = (planner.AccuUur(dt.datetime(2026, 9, 8, 2, 0), dt.datetime(2026, 9, 8, 3, 0), 0.3, 0.05),)
+br90 = planner.programma_bronnen(start82, eco, prijzen50(7), Tariff(), Forecast(accu=weinig90))
+print(f"  {[(b['start'].strftime('%H:%M'), round(b['kwh'], 3), round(b['accu_kwh'], 3)) for b in br90 or []]}")
+controle("de stukken samen: het hele verbruik, 0,3 kWh uit de accu, de rest van het net",
+         br90 is not None and abs(sum(b["kwh"] for b in br90) - eco.kwh) < 1e-9
+         and abs(sum(b["accu_kwh"] for b in br90) - 0.3) < 1e-9 and all(b["zon_kwh"] == 0 for b in br90), f"{br90}")
+controle("dezelfde som als de kosten", abs(sum(b["accu_kwh"] * 0.05 + (b["kwh"] - b["accu_kwh"]) * (net82 / eco.kwh)
+                                               for b in br90) - deels82) < 1e-9, "")
+controle("een accu die duurder is dan het net: niets uit de accu",
+         sum(b["accu_kwh"] for b in planner.programma_bronnen(start82, eco, prijzen50(7), Tariff(),
+                                                              Forecast(accu=duur82))) == 0, "")
+zon90 = Forecast(solar_kwh={dt.datetime(2026, 9, 7, 12, 0): 3.0}, house_kwh={12: 0.3})
+br90z = planner.programma_bronnen(dt.datetime(2026, 9, 7, 12, 0), eco, prijzen50(7), Tariff(), zon90)
+controle("zon die het draagt: uit de zon", br90z is not None and sum(b["zon_kwh"] for b in br90z) > 0.5 * eco.kwh, f"{br90z}")
+controle("zonder verbruik geen bronnen (dan is de som een gewicht)",
+         planner.programma_bronnen(start82, dataclasses.replace(eco, kwh_bekend=False), prijzen50(7), Tariff(),
+                                   Forecast(accu=weinig90)) is None, "")
+controle("zonder prijs van een deel geen bronnen",
+         planner.programma_bronnen(dt.datetime(2026, 9, 9, 22, 0), eco, prijzen50(7), Tariff(), Forecast()) is None, "")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

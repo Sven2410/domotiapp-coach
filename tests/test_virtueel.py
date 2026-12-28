@@ -2093,6 +2093,24 @@ if (ul := v("vaatwasser-accu-uitloop")) and (hd := v("vaatwasser-accu-hard")):
              and hd.vw_klaar <= dt.datetime(2026, 9, 8, 7, 0), f"{hd.vw_klaar}")
     controle("vaatwasser uitloop: de auto haalt zijn klaar-tijd net zo goed (eis 2)",
              ul.geladen_kwh >= hd.geladen_kwh - 0.5, f"{ul.geladen_kwh} {hd.geladen_kwh}")
+    # Werkbon accu-als-bron stap 3 (v0.299.0): de vooruitblik zegt welk deel uit de accu komt, om 03:00 (de paal laadt
+    # nog) en om 04:30, met dezelfde som als het plan.
+    def _vw_blokken(vl):
+        return [[b for a in d["apparaten"] if a["type"] == "vaatwasser" for b in a["blokken"]] for _t, d in vl.vooruit]
+    def _vw_kwh(blokken, sleutel):
+        return sum(float(b.get(sleutel) or 0) * (dt.datetime.fromisoformat(b["end"])
+                                                  - dt.datetime.fromisoformat(b["start"])).total_seconds() / 3600
+                   for b in blokken)
+    vb_ul = _vw_blokken(ul)
+    print(f"  vaatwasser uitloop, vooruitblik: {[(round(_vw_kwh(b, 'kw'), 2), round(_vw_kwh(b, 'accu_kw'), 2)) for b in vb_ul]}")
+    controle("vaatwasser uitloop: de vooruitblik toont om 03:00 en 04:30 het hele programma uit de accu, na de paal",
+             len(vb_ul) == 2 and all(b and _vw_kwh(b, "kw") > 0.5 and abs(_vw_kwh(b, "accu_kw") - _vw_kwh(b, "kw")) < 0.01
+                                     and b[0]["start"] >= "2026-09-08T04:30" for b in vb_ul), f"{vb_ul}")
+if au := v("vaatwasser-accu-zomer-uit"):
+    vb_au = [[b for a in d["apparaten"] if a["type"] == "vaatwasser" for b in a["blokken"]] for _t, d in au.vooruit]
+    controle("vaatwasser accu uit: de vooruitblik toont om 22:30 het plan van het net, niets uit de accu",
+             len(vb_au) == 1 and vb_au[0] and all(b.get("accu_kw") == 0 for b in vb_au[0])
+             and any((b.get("kw") or 0) > 0 for b in vb_au[0]), f"{vb_au}")
 if vg := v("boiler-vol-gemist"):
     # Werkbon boiler-vol-gemist (v0.280.0): elke ochtend minstens een half vat, en het volle vat gezien.
     om_g = {k: round(w, 2) for k, w in sorted(vg.boiler_om.items())}

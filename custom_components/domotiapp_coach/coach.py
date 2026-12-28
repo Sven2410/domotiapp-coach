@@ -169,6 +169,7 @@ from .planner import (
     legionella_voor,
     plan_boiler,
     plan_programma,
+    programma_bronnen,
     price_now,
     programma_van,
     tabel_van,
@@ -6562,12 +6563,7 @@ class ChargerCoach:
             vrijgave=VRIJGAVE_WOORD.get(soort, ""), offline=offline and status not in DRAAIT,
         )
         decision = plan_programma(
-            now, self._prices(settings), self._tarief(settings),
-            Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh,
-                     estimated=self._zon_geschat, solar_factor=self._zon_gemeten(now),
-                     solar_day=now.date(),
-                     # De accu als derde bron (v0.281.0).
-                     accu=self._accu_uren(settings, device)),
+            now, self._prices(settings), self._tarief(settings), self._programma_verwachting(settings, device, now),
             window, apparaat,
             # Wat er werkelijk naar het net gaat: in het lopende uur wint de
             # meter van de verwachting (de eigenaar op 07-09-2026, zie
@@ -10392,6 +10388,14 @@ class ChargerCoach:
         if any(stand.get("from_grid") for stand in standen):
             return "net"
         return None
+
+    def _programma_verwachting(self, settings: dict[str, Any], device: dict[str, Any], now: datetime) -> Forecast:
+        """De zon, het huis en de accu waarmee een programma plant; de vooruitblik rekent met dezelfde (v0.299.0)."""
+        return Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh,
+                        estimated=self._zon_geschat, solar_factor=self._zon_gemeten(now),
+                        solar_day=now.date(),
+                        # De accu als derde bron (v0.281.0).
+                        accu=self._accu_uren(settings, device))
 
     def _accu_uren(self, settings: dict[str, Any], device: dict[str, Any]) -> tuple[AccuUur, ...]:
         """De thuisbatterij als derde bron voor een programma (v0.281.0), per blok van haar plan, of leeg.
@@ -14454,9 +14458,32 @@ class ChargerCoach:
                 elif st.get("starts_at") and programma is not None:
                     begin = lees(st["starts_at"])
                     if begin is not None:
-                        blokken.append(blok(begin, begin + timedelta(minutes=programma.minutes), kwh,
-                                            wat=t("start, {programma}", programma=t(programma.label))
-                                            if programma.label else t("start")))
+                        wat = t("start, {programma}", programma=t(programma.label)) if programma.label else t("start")
+                        # Waar het vandaan komt, met dezelfde som als het plan (v0.299.0, werkbon accu-als-bron stap 3):
+                        # per stuk de zon en de accu, zoals bij de laadpaal. Zonder verbruik of prijs één blok, zoals
+                        # het was.
+                        bronnen = programma_bronnen(begin, programma, prijzen, self._tarief(settings),
+                                                    self._programma_verwachting(settings, device, nu),
+                                                    now=nu, surplus_w=self._meter_zeker(nu))
+                        if bronnen:
+                            # Per uur samen: de stukken vallen al binnen één uur (`_programma_stukken`).
+                            per_uur: dict[datetime, dict] = {}
+                            for stuk in bronnen:
+                                uur_van = stuk["start"].replace(minute=0, second=0, microsecond=0)
+                                samen = per_uur.setdefault(uur_van, {"start": stuk["start"], "kwh": 0.0,
+                                                                     "zon_kwh": 0.0, "accu_kwh": 0.0})
+                                samen["end"] = stuk["end"]
+                                for sleutel in ("kwh", "zon_kwh", "accu_kwh"):
+                                    samen[sleutel] += stuk[sleutel]
+                            for samen in per_uur.values():
+                                duur = (samen["end"] - samen["start"]).total_seconds() / 3600
+                                if duur <= 0:
+                                    continue
+                                blokken.append(blok(samen["start"], samen["end"], samen["kwh"], wat=wat,
+                                                    zon_kw=round(samen["zon_kwh"] / duur, 3),
+                                                    accu_kw=round(samen["accu_kwh"] / duur, 3)))
+                        else:
+                            blokken.append(blok(begin, begin + timedelta(minutes=programma.minutes), kwh, wat=wat))
             elif soort == "airco":
                 if st.get("on"):
                     vermogen = st.get("power_w") or st.get("vermogen_w")

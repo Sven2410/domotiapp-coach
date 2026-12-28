@@ -779,6 +779,22 @@ Proeven: 87 in test_planner.py (de som, te weinig vrij, een dure accu, met en zo
 alleen bij een programma; een kaart zonder uitloop), test_rapport.mjs (het vinkje en het veld), en de scenario's.
 Nog niet: de boiler (stap 2) en de accu als kleur in de vooruitblik (stap 3). Niet in het echt beproefd.
 
+### De accu in de vooruitblik (v0.299.0)
+
+Werkbon accu-als-bron, stap 3: de vooruitblik op het overzicht liet een geplande vaatwasser zien als één blok met het
+gemiddelde vermogen, en niet dat hij uit de accu zou draaien. De keuze werd dus wel gemaakt (v0.281.0), maar was niet te
+zien. Nu rekent de vooruitblik het plan na met dezelfde som als de kosten (`programma_bronnen` in planner.py, met
+`_programma_som` onder `programma_kosten`), met dezelfde zon, hetzelfde huis en dezelfde accu als het plan
+(`_programma_verwachting` in coach.py). Per uur staat erbij hoeveel uit de zon en uit de accu komt (`zon_kw`, `accu_kw`,
+zoals bij de laadpaal), en het paneel zegt het in dezelfde woorden: "Vaatwasser: start, Eco 50 °C, 0,8 kW (0,8 uit de
+batterij)". Een uur waarin het programma volgens de som niets trekt (de staart na de piek) zegt geen "0,0 kW". Zonder
+verbruik of zonder prijs blijft het één blok zoals het was. Alleen tonen: het besluit is gelijk.
+
+Virtueel `vaatwasser-accu-uitloop`, om 03:00 en 04:30 (de paal laadt tot 04:48): 0,8 kWh van 05:00, alles uit de accu.
+`vaatwasser-accu-zomer-uit` om 22:30: het plan om 02:45 van het net, niets uit de accu.
+
+De boiler (stap 2) wacht tot een bewoner 'helpt de boiler' aanzet: zonder dat vinkje mag de accu de boiler niet helpen.
+
 ## De machine zelf aanzetten als de startknop weg is (v0.294.0)
 
 Een klantwoning, 22 tot 25-12-2026, met Home Connect Local. Na een beurt om 12:49 op 22-12 ging de stroom uit, en de
