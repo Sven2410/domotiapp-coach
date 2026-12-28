@@ -1356,6 +1356,18 @@ if (vl := v("vaatwasser-onbekend-midden")):
              and len(_vw_m(vl, "is klaar")) == 1, f"{vl.vw_gedrukt} {[m for _, m in vl.meldingen]}")
     controle("en tijdens het unknown blijft het besluit 'draait'",
              not [r for t, r in vl.vw_regels if t.hour == 22 and t.minute < 5 and r != "running"], f"{vl.vw_regels}")
+# Een herstart vóór het ijkpunt (v0.298.0): het verslag en het geld tellen de hele beurt. Bij de bouw: oud 15,1 kWh en
+# € 4,22 waar 15,3 kWh in ging (€ 4,29, zoals zonder herstart), nu 15,3 en € 4,29.
+if (vl := v("vast-avond-herstart-vroeg")):
+    laden = [b for b in vl.beurten if b.get("kind", "laden") == "laden"]
+    vol = [m for m in meldingen(vl, "is vol") if " kWh, " in m]
+    getal = re.search(r"(\d+(?:,\d+)?) kWh, ", vol[0]) if vol else None
+    gezegd = float(getal.group(1).replace(",", ".")) if getal else None
+    print(f"  vast-avond-herstart-vroeg: verslag {gezegd}, beurt {[round(b['kwh'], 3) for b in laden]}, geladen {vl.geladen_kwh:.3f}")
+    controle("vast-avond-herstart-vroeg: met twee herstarts in het eerste uur telt de beurt alles wat er in ging",
+             len(laden) == 1 and abs(laden[0]["kwh"] - vl.geladen_kwh) <= 0.05, f"{laden} {vl.geladen_kwh}")
+    controle("vast-avond-herstart-vroeg: en het verslag zegt het ook",
+             gezegd is not None and abs(gezegd - vl.geladen_kwh) <= 0.05, f"{gezegd} {vl.geladen_kwh}")
 if (vl := v("vaatwasser-keuze-weg")):
     regels = [r for _, r in vl.vw_regels]
     controle("keuze weg: plant met het laatst bekende programma, geen 'kies een programma'",

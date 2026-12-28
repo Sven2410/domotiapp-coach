@@ -2480,3 +2480,22 @@ Proef 319 in test_coach.py: een integratie die verder meldt en een die helemaal 
 temperatuur), twee integraties helemaal stil (het internet, zoals altijd), de rest van de integratie met een waarde van
 voor de storing (het internet), alles weg sinds de herstart (niet het internet, en dat zegt hij), en wat de coach herlaadt
 (geen kritiek). Met de oude code drie keer fout: twee keer het internet, en kritiek tijdens het herladen.
+
+## Een herstart vóór het ijkpunt raakt de stap van de teller niet kwijt (v0.298.0)
+
+Gevonden in het virtuele huis bij v0.284.0 (`vast-avond-erin` met een herstart om 20:30): het verslag zei 15,2 kWh en
+€ 4,25, waar er 15,3 kWh in ging en zonder herstart € 4,29 stond. Met een tweede herstart om 20:50 was het 15,0.
+
+- **Waarom**: de beurt begon om 20:02, de teller van de paal stapte om 20:25 (eens per uur), en de coach bewaarde de beurt
+  om 20:25 vlak daarvoor (elke vijf minuten). Na de herstart van 20:30 zag de nieuwe coach als eerste stand 100,705, al na
+  die stap. Bij de volgende stap (21:25) nam hij die als de eerste stap na het begin (het ijkpunt, `_geladen`), en viel de
+  stap van 100,0 naar 100,705 weg. Het geld miste 20:25 tot 20:30 (de laatste opslag), en `gat_vullen` zag dat niet,
+  omdat het tellerdeel net zo kort was.
+- **Nu**: bij het ijkpunt telt ook het stuk van de teller tussen het begin van de beurt en de eerste stand na de herstart,
+  hooguit zoveel als de coach er zelf van telde tot de laatste opslag (`staart_voor_herstart`). Dat getal gaat mee in de
+  bewaarde beurt (`staart_voor`), zodat het ook een tweede en derde herstart vóór het ijkpunt overleeft. Het geld vult
+  daarna het gat bij de eerste stap, zoals sinds v0.98.0.
+
+Virtueel `vast-avond-herstart-vroeg` (herstarts om 20:30 en 20:50): oud 15,0 kWh in het verslag, nu 15,3 en € 4,29, gelijk
+aan zonder herstart. Ook nagerekend met één herstart (20:30), drie (20:30, 20:50, 21:20), en twee later in de beurt.
+

@@ -59,6 +59,13 @@ vast_avond = vast_zonnig.kopie(
     naam="vast-avond-erin", uitleg="vast contract, kabel om 18:30 erin, klaar om 06:00",
     begin="2026-09-07 18:25", kabel_erin="18:30", duur_uren=13,
 )
+# Een herstart in het eerste uur van een beurt, vóór het ijkpunt (v0.298.0). De beurt begint om 20:02, de teller van de
+# paal stapt om 20:25, en Home Assistant herstart om 20:30 en 20:50. Tot v0.298.0 miste het verslag 0,1 tot 0,25 kWh: de
+# stap van 20:25 viel tussen de laatste opslag en de herstart, en telde daarna niet meer mee.
+vast_avond_herstart_vroeg = vast_avond.kopie(
+    naam="vast-avond-herstart-vroeg", uitleg="vast contract, kabel om 18:30 erin, herstart om 20:30 en 20:50: het verslag telt de hele beurt",
+    gebeurtenissen=[("20:30", "herstart", None), ("20:50", "herstart", None)],
+)
 # Een prijs vanaf een datum (v0.272.0): de energiebelasting van 2027 bij een vast contract, met de
 # prijzen van de leverancier op 14-12-2026. De coach start om 01:10 opnieuw op. Sinds v0.284.0 (`Tariff.later`) ziet
 # hij de goedkopere uren na middernacht al op oudjaarsavond, en laadt hij de bus vanaf 00:02.
@@ -2921,7 +2928,7 @@ ALLE = [
     vaatwasser_offline_midden_herstart, vaatwasser_offline_nacht, vaatwasser_offline_nacht_herstart, vaatwasser_onbekend_midden, vaatwasser_keuze_weg, vaatwasser_keuze_weg_onbekend,
     vaatwasser_keuze_weg_aanzetten, vaatwasser_keuze_weg_aanzetten_lokaal, vaatwasser_keuze_weg_bewoner_uit,
     vaatwasser_keuze_weg_aanzetten_fout,
-    vast_zonnig, vast_bewolkt, vast_geen_zon, vast_wisselend, vast_salderen, vast_avond,
+    vast_zonnig, vast_bewolkt, vast_geen_zon, vast_wisselend, vast_salderen, vast_avond, vast_avond_herstart_vroeg,
     vast_grote_auto, vast_zonder_voorspelling, vast_sensoren, vast_voorspelling_mis,
     vast_geen_klaar_tijd, vast_krap, vast_onhaalbaar,
     dyn_zonnig, dyn_bewolkt, dyn_geen_zon, dyn_markt, dyn_salderen, dyn_avond, dyn_grote_auto,

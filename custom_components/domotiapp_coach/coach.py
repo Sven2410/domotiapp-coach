@@ -17715,6 +17715,12 @@ class ChargerCoach:
             # Wat de coach zelf telde sinds de laatste stap van de teller (v0.112.0).
             # Zie `_staart`.
             "staart_kwh": round(self._staart(device_id, sessie), 4),
+            # Wat de coach van deze beurt zelf telde vóór het ijkpunt, ook over meer herstarts heen (v0.298.0): wat er
+            # van voor de vorige herstart was, plus wat hij sindsdien zelf telde. Voor het ijkpunt, zie `staart_voor_herstart`.
+            "staart_voor": None if sessie.get("geijkt") else round(
+                float(sessie.get("staart_voor_herstart") or 0.0)
+                + max(0.0, float((self._eigen.get(device_id) or {}).get("kwh", 0.0))
+                      - float(sessie.get("eigen_bij_begin") or 0.0)), 4),
             # En de stand van de teller waar die staart op volgt (v0.234.0, `_typed_staart`). In de eerste ronde na
             # een herstart kent de coach de teller nog niet: dan die van de staart van voor de herstart (v0.252.0).
             "staart_teller": (
@@ -18448,6 +18454,7 @@ class ChargerCoach:
             "geijkt": bool(bewaard.get("geijkt")),
             "ijk_kwh": float(bewaard.get("ijk_kwh") or 0.0),
             "staart_kwh": float(bewaard.get("staart_kwh") or 0.0),
+            "staart_voor": None if bewaard.get("staart_voor") is None else float(bewaard["staart_voor"]),
             "staart_teller": bewaard.get("staart_teller"),
             "soc_ijk": bewaard.get("soc_ijk"),
             "soc_stap": bewaard.get("soc_stap"),
@@ -18659,6 +18666,9 @@ class ChargerCoach:
                     eigen_bij_begin=0.0,
                     staart_hervat=hervat.get("staart_kwh", 0.0),
                     staart_teller=hervat.get("staart_teller"),
+                    # Wat de coach van deze beurt zelf telde tot de laatste opslag, voor het ijkpunt (v0.298.0).
+                    staart_voor_herstart=(hervat["staart_voor"] if hervat.get("staart_voor") is not None
+                                          else hervat.get("staart_kwh", 0.0)),
                     ingestapt=hervat["ingestapt"],
                 )
                 # Wat er tussen de laatste opslag en nu geladen werd staat nog
@@ -18842,6 +18852,13 @@ class ChargerCoach:
                     if heel > 1e-9
                     else stap_kwh
                 )
+                # Na een herstart vóór het ijkpunt (v0.298.0): stapte de teller al tussen het begin van de beurt en de
+                # eerste stand die deze coach zag, dan hoort die stap ook bij deze beurt, hooguit zoveel als de coach
+                # er zelf van telde tot de laatste opslag. In het virtuele huis (een beurt vanaf 20:02, de teller stapte
+                # om 20:25, een herstart om 20:30) viel die stap weg, en zei het verslag 15,2 kWh waar 15,3 in ging.
+                voor = sessie.pop("staart_voor_herstart", None)
+                if voor and sessie.get("meter") is not None and float(vorige_stand) > float(sessie["meter"]) + 1e-9:
+                    sessie["ijk_kwh"] += min(float(vorige_stand) - float(sessie["meter"]), float(voor))
                 sessie["meter"] = meter
                 sessie["geijkt"] = True
 
