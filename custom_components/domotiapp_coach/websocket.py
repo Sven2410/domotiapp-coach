@@ -1573,6 +1573,36 @@ async def async_battery_recalculate(
     connection.send_result(msg["id"], uit)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "domotiapp_coach/phase_test",
+        vol.Required("device_id"): str,
+        # start: de test met de bewoner begint; stop: hij houdt op; zonder: alleen de stand.
+        vol.Optional("action"): vol.In(["start", "stop"]),
+    }
+)
+@websocket_api.async_response
+async def async_phase_test(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """De fasetest bij Hangt op fase (v0.301.0): de stand, of de test met de bewoner starten of stoppen.
+
+    Zie `async_fasetest_start` en `fasetest_stand` in coach.py. De coach zet de fase nooit zelf; Overnemen doet het
+    paneel, in het concept van de bewoner.
+    """
+    from .coach import async_get_coach
+
+    coach = async_get_coach(hass)
+    if msg.get("action") == "start":
+        await coach.async_fasetest_start(msg["device_id"])
+    elif msg.get("action") == "stop":
+        coach.async_fasetest_stop(msg["device_id"])
+    settings = await async_get_store(hass).async_load()
+    connection.send_result(msg["id"], coach.fasetest_stand(settings, msg["device_id"]))
+
+
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
@@ -2339,6 +2369,7 @@ async def async_tickets_set_plan(
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register the panel's websocket commands."""
+    websocket_api.async_register_command(hass, async_phase_test)
     websocket_api.async_register_command(hass, async_tickets_list)
     websocket_api.async_register_command(hass, async_tickets_subscribe)
     websocket_api.async_register_command(hass, async_tickets_new)

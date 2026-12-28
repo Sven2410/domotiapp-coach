@@ -1115,6 +1115,13 @@ boiler_zon_wolken = boiler_zon.kopie(
                     "getrokken_op": "2026-09-07T06:00:00", "runs": 5},
     duur_uren=58, gebeurtenissen=[("+1 12:30", "herstart", None)],
 )
+# De fasetest (v0.301.0, werkbon fasetest-per-apparaat): het element op L2, drie dagen wisselende zon en een herstart. De
+# coach ziet de boiler aan en uit springen, en L2 van de netmeter evenveel: na twee keer stelt hij L2 voor.
+boiler_fase_meten = boiler_zon_wolken.kopie(
+    naam="boiler-fase-meten",
+    uitleg="een element van 2400 W op L2, wisselende zon, een herstart: de coach stelt L2 voor bij Hangt op fase",
+    boiler=Boiler(inhoud_kwh=3.0, element_w=2400.0, fase=1),
+)
 # En een stekker die het niet doet: er staat stroom op volgens Home Assistant,
 # maar er loopt niets. Dat hoort niemand pas onder de douche te merken.
 boiler_stekker_stuk = boiler_nacht.kopie(
@@ -2955,7 +2962,7 @@ ALLE = [
     vaatwasser_lokaal, vaatwasser_lokaal_deur, vaatwasser_lokaal_afstand_uit, vaatwasser_klep_dicht,
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
-    boiler_leert, boiler_nacht, boiler_zon, boiler_zon_wolken, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
+    boiler_leert, boiler_nacht, boiler_zon, boiler_zon_wolken, boiler_fase_meten, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
     vaatwasser_accu_zomer, vaatwasser_accu_zomer_uit, vaatwasser_accu_uitloop, vaatwasser_accu_hard,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,

@@ -567,6 +567,13 @@ export const APPARATEN = {
   "bijvoorbeeld {n}": "for example {n}",
   "Hoogste ontlaadvermogen (W)": "Maximum discharging power (W)",
   "Hangt op fase": "Connected to phase",
+  "drie fasen": "three phases",
+  "Gemeten: {fase}.": "Measured: {fase}.",
+  "Gemeten op {fase}": "Measured on {fase}",
+  "Zet hem nu aan.": "Switch it on now.",
+  "En zet hem nu weer uit.": "Now switch it off again.",
+  "Geen sprong gezien. Probeer het nog eens, en zet intussen niets anders aan of uit.": "No jump seen. Try again, and don't switch anything else on or off meanwhile.",
+  "Meet de fase": "Measure the phase",
   "Weet ik niet": "Don't know",
   "Voor de zekeringbewaking: laadt de auto tegelijk, dan blijft de batterij onder wat die fase nog overlaat. Weet je het niet, dan telt de zwaarste fase.":
     "For the fuse monitoring: if the car charges at the same time, the battery stays below what that phase has left. If you don't know, the heaviest phase counts.",

@@ -23684,6 +23684,129 @@ for m in range(1, 16):
 controle("op 94% zonder Nu vol laden vlak ervoor: de kritiek zoals altijd",
          [k for k, x in meld323(e323) if k == "kritiek" and "volgt de coach niet" in x], f"{meld323(e323)}")
 
+# --- Proef 324: de fase van een apparaat uit een sprong (v0.301.0) ---------------------------------------------------
+# Werkbon fasetest-per-apparaat. In een klantwoning stond Hangt op fase op 28-12-2026 bij alle negen apparaten op Weet ik
+# niet. De coach ziet de boiler 2400 W springen, en L2 van de netmeter evenveel: twee keer, en hij stelt L2 voor.
+print("\nProef 324: de fase van een apparaat uit een sprong (v0.301.0)")
+BOILER324 = {"id": "dev-boiler", "type": "boiler", "name": "Boiler", "entity": "sensor.boiler_vermogen",
+             "controllable": False}
+NU324 = dt.datetime(2026, 12, 28, 10, 0)
+
+
+def zet324(**extra):
+    hass, store, coach = bouw(huis(), instellingen(**{"devices": [LAADPAAL, BOILER324], **extra}))
+    hass.states.zet("sensor.boiler_vermogen", {"state": "0", "attributes": {"unit_of_measurement": "W"}})
+    return {"hass": hass, "store": store, "coach": coach}
+
+
+def stap324(geval, minuten, boiler_w, l2_a, paal_w=0.0, l1_a=3.0):
+    hass = geval["hass"]
+    hass.states.zet("sensor.boiler_vermogen", {"state": str(boiler_w), "attributes": {"unit_of_measurement": "W"}})
+    hass.states.zet("sensor.laadpaal_vermogen", str(paal_w))
+    hass.states.zet("sensor.l1", str(l1_a))
+    hass.states.zet("sensor.l2", str(l2_a))
+    asyncio.run(geval["coach"]._async_fasetest(geval["store"].instellingen, NU324 + dt.timedelta(minutes=minuten)))
+
+
+def rij324(geval, device_id="dev-boiler"):
+    return next((r for r in geval["store"].instellingen.get("phase_measured") or [] if r.get("device") == device_id), {})
+
+
+def gemeten324(geval):
+    return [g.get("message") or "" for g in meldingen216(geval["hass"]) if "volgens de meting" in (g.get("message") or "")]
+
+
+a324 = zet324()
+stap324(a324, 0, 0, 2.0)
+stap324(a324, 1, 2400, 2.0 + 2350 / 230)
+eerst324 = dict(rij324(a324))
+# Een herstart tussen twee waarnemingen: wat hij zag staat in de opslag, de vorige ronde niet.
+a324["coach"] = herstart213(a324["hass"])
+stap324(a324, 5, 2400, 2.0 + 2350 / 230)
+stap324(a324, 6, 0, 2.1)
+r324 = rij324(a324)
+print(f"  na de eerste sprong: {eerst324}; na de herstart en de tweede: {r324}; geschiedenis: {gemeten324(a324)}")
+controle("één sprong van 2400 W op L2 is een waarneming, nog geen voorstel",
+         [w["fase"] for w in eerst324.get("waarnemingen", [])] == ["l2"] and eerst324.get("voorstel") is None, f"{eerst324}")
+controle("na een herstart en een tweede sprong (uit) op L2: het voorstel L2, en de bewoner koos nog niets",
+         [w["fase"] for w in r324.get("waarnemingen", [])] == ["l2", "l2"] and r324.get("voorstel") == "l2"
+         and not BOILER324.get("phase"), f"{r324}")
+controle("en één regel in de geschiedenis, niet op de telefoon",
+         gemeten324(a324) == ["Boiler hangt volgens de meting op L2. Overnemen kan bij Hangt op fase."], f"{gemeten324(a324)}")
+
+# Wat niet telt: een paal die tegelijk begint, een sprong van 300 W, een fase die maar half zo veel springt.
+b324 = zet324()
+stap324(b324, 0, 0, 2.0, paal_w=0.0)
+stap324(b324, 1, 2400, 2.0 + 2350 / 230 + 16.0, paal_w=11000.0, l1_a=3.0 + 16.0)
+stap324(b324, 2, 2100, 2.0 + 2050 / 230 + 16.0, paal_w=11000.0, l1_a=3.0 + 16.0)
+stap324(b324, 3, 2400, 2.0 + 2350 / 230 + 16.0 + 300 / 230, paal_w=11000.0, l1_a=3.0 + 16.0)
+stap324(b324, 4, 0, 2.0 + 16.0 + 1200 / 230, paal_w=11000.0, l1_a=3.0 + 16.0)
+controle("een paal die tegelijk begint, een sprong van 300 W, en een fase die maar half zo veel zakt: niets",
+         not rij324(b324).get("waarnemingen"), f"{rij324(b324)}")
+# Twee rondes die ver uit elkaar liggen (de coach hing): niets.
+stap324(b324, 30, 2400, 2.0 + 16.0 + 1200 / 230 + 2400 / 230, paal_w=11000.0, l1_a=3.0 + 16.0)
+controle("twee rondes een half uur uit elkaar: geen waarneming", not rij324(b324).get("waarnemingen"), f"{rij324(b324)}")
+
+# Een batterij die nul op de meter doet, vangt de boiler op zijn eigen fase op (L1: 0), en tegelijk gaat er op L2 iets
+# aan dat de coach niet kent. Zonder te letten op wat de batterij deed zou dat L2 zijn: fout.
+h324 = zet324(devices=[LAADPAAL, BOILER324, {"id": "dev-bat", "type": "thuisbatterij", "name": "Batterij",
+                                             "entity": "sensor.bat_w", "battery": {}}])
+for m, (w, bat, a2) in enumerate([(0, 0.0, 2.0), (2400, -2400.0, 2.0 + 2400 / 230)]):
+    h324["hass"].states.zet("sensor.bat_w", {"state": str(bat), "attributes": {"unit_of_measurement": "W"}})
+    stap324(h324, m, w, a2)
+controle("de batterij ving de boiler op terwijl iets anders op L2 aanging: geen waarneming",
+         not rij324(h324).get("waarnemingen"), f"{rij324(h324)}")
+
+# Een fase die de bewoner al koos en die klopt: geen regel. Een huis met één fase: geen meting.
+c324 = zet324(devices=[LAADPAAL, {**BOILER324, "phase": "l2"}])
+for m, (w, a) in enumerate([(0, 2.0), (2400, 12.2), (0, 2.0)]):
+    stap324(c324, m, w, a)
+controle("de bewoner koos L2 al: het voorstel staat er, zonder regel in de geschiedenis",
+         rij324(c324).get("voorstel") == "l2" and not gemeten324(c324), f"{rij324(c324)} {gemeten324(c324)}")
+d324 = zet324(installation={"phases": 1, "fuse_amps": 35})
+for m, (w, a) in enumerate([(0, 2.0), (2400, 12.2), (0, 2.0)]):
+    stap324(d324, m, w, a)
+controle("een huis met één fase: niets gemeten", not rij324(d324), f"{rij324(d324)}")
+
+# Een meter met een vermogen per fase met een teken (negatief bij teruglevering): L2 gaat van -1000 W naar +1400 W als
+# de boiler aangaat. Met alleen de stroom (zonder teken) zou dat 4,3 A naar 6,1 A zijn, en dat zegt niets.
+fasen324 = {"l1": {"power": "sensor.p1"}, "l2": {"power": "sensor.p2"}, "l3": {"power": "sensor.p3"}}
+f324 = zet324(sources={**instellingen()["sources"], "phases": fasen324})
+for m, (w, p2) in enumerate([(0, -1000.0), (2400, 1400.0), (0, -1000.0)]):
+    for f, waarde in (("sensor.p1", 300.0), ("sensor.p2", p2), ("sensor.p3", 200.0)):
+        f324["hass"].states.zet(f, {"state": str(waarde), "attributes": {"unit_of_measurement": "W"}})
+    stap324(f324, m, w, 2.0)
+controle("een vermogen per fase met een teken, terwijl L2 terugleverde: ook L2",
+         rij324(f324).get("voorstel") == "l2", f"{rij324(f324)}")
+g324 = zet324()
+for m, (w, a) in enumerate([(0, 1000 / 230), (2400, 1400 / 230), (0, 1000 / 230)]):
+    stap324(g324, m, w, a)
+controle("met alleen de stroom (zonder teken) en dezelfde teruglevering: geen waarneming",
+         not rij324(g324).get("waarnemingen"), f"{rij324(g324)}")
+
+# Met de bewoner: Meet de fase bij een apparaat zonder eigen meter. Aan: L3 springt 1800 W; uit: weer terug.
+e324 = zet324(devices=[LAADPAAL, {"id": "dev-stekker", "type": "smart_plug", "name": "Stekker"}])
+start324 = asyncio.run(e324["coach"].async_fasetest_start("dev-stekker"))
+e324["hass"].states.zet("sensor.l3", str(2.0 + 1800 / 230))
+asyncio.run(e324["coach"]._async_fasetest_tik())
+na_een324 = e324["coach"].fasetest_stand(e324["store"].instellingen, "dev-stekker")["stap"]
+asyncio.run(e324["coach"]._async_fasetest_tik())
+na_aan324 = e324["coach"].fasetest_stand(e324["store"].instellingen, "dev-stekker")
+e324["hass"].states.zet("sensor.l3", "2.0")
+for _ in range(2):
+    asyncio.run(e324["coach"]._async_fasetest_tik())
+klaar324 = e324["coach"].fasetest_stand(e324["store"].instellingen, "dev-stekker")
+print(f"  met de bewoner: {start324['stap']} -> {na_een324} -> {na_aan324['stap']} -> {klaar324['stap']} {klaar324['fasen']}, "
+      f"voorstel {klaar324['rij'].get('voorstel')}")
+controle("Meet de fase: eerst aan, één tik is nog geen sprong, dan uit, dan klaar op L3, met het voorstel L3",
+         start324["stap"] == "aan" and na_een324 == "aan" and na_aan324["stap"] == "uit" and klaar324["stap"] == "klaar"
+         and klaar324["fasen"] == ["l3", "l3"] and klaar324["rij"].get("voorstel") == "l3", f"{klaar324}")
+controle("Meet de fase bij een laadpaal of in een huis met één fase: kan niet",
+         asyncio.run(e324["coach"].async_fasetest_start("dev-laadpaal"))["stap"] == "kan-niet"
+         and asyncio.run(d324["coach"].async_fasetest_start("dev-boiler"))["stap"] == "kan-niet", "")
+e324["coach"].async_fasetest_stop("dev-stekker")
+controle("na de test staat er geen klok meer", e324["coach"]._fasetest_klok is None, "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

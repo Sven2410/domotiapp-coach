@@ -806,6 +806,9 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
     # 06-09-2026: "dat gaan meten en dan die waardes in kunnen vullen." Zie
     # `_async_meting_bewaren` in coach.py en `met_metingen` in planner.py.
     "program_measured": [],
+    # Op welke fase een apparaat hangt, gemeten (v0.301.0, fasetest.py): per apparaat de laatste waarnemingen en het
+    # voorstel. Van de coach, niet van de bewoner: die kiest zelf bij Hangt op fase.
+    "phase_measured": [],
     # Wat de coach van een boiler leerde door hem aan te zetten en te kijken:
     # het vermogen van het element, hoeveel er in een vol vat gaat, wat er per
     # uur uit gaat, wanneer hij voor het laatst vol was en wat er sindsdien in

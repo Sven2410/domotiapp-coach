@@ -62,7 +62,7 @@ import {
   typeMeta,
 } from "../devices.js";
 import { duration } from "../format.js";
-import { drieFasen, vasteGoedkopeTijden } from "../toepassing.js";
+import { drieFasen, fasetestKan, vasteGoedkopeTijden } from "../toepassing.js";
 import { datum, getal, locale, t } from "../i18n.js";
 import {
   DacEditorElement,
@@ -134,6 +134,9 @@ class DacViewDevices extends DacEditorElement {
     // Opgeleverd opnieuw uitrekenen (v0.130.1): per batterij de gekozen dag en
     // wat het gaf, zodat het een nieuwe tekening overleeft.
     this.herrekend_ = new Map();
+    // De fasetest met de bewoner per apparaat (v0.301.0): de stand van de coach, en de klok die hem opvraagt.
+    this.fasetest_ = new Map();
+    this.fasetestKlok_ = null;
   }
 
   render() {
@@ -922,7 +925,58 @@ class DacViewDevices extends DacEditorElement {
         <span class="sub">${isBattery(device)
           ? t("Voor de zekeringbewaking: laadt de auto tegelijk, dan blijft de batterij onder wat die fase nog overlaat. Weet je het niet, dan telt de zwaarste fase.")
           : t("Voor de zekeringbewaking, en op de kaart Belastingen in je huis. Weet je het niet, dan telt de zwaarste fase.")}</span>
+        ${this.fasetestHtml_(device, index, fase)}
       </div>`;
+  }
+
+  /**
+   * De fasetest (v0.301.0): wat de coach mat, met Overnemen, en Meet de fase met de bewoner. De coach zet de fase
+   * nooit zelf: Overnemen zet hem in het concept, en Opslaan doet de bewoner.
+   */
+  fasetestHtml_(device, index, fase) {
+    if (!fasetestKan(this.draft_)) return "";
+    const rij = (this.draft_.phase_measured ?? []).find((r) => r?.device === device.id);
+    const stand = this.fasetest_.get(device.id) ?? {};
+    const naam = (f) => (f === "drie" ? t("drie fasen") : String(f).toUpperCase());
+    const delen = [];
+    if (rij?.voorstel && !fase) {
+      delen.push(`<span class="sub" data-fase-voorstel="${index}">${t("Gemeten: {fase}.", { fase: naam(rij.voorstel) })}</span>
+        <button type="button" class="add" data-fase-over="${index}" data-fase="${rij.voorstel}">${t("Overnemen")}</button>`);
+    } else if (rij?.voorstel && rij.voorstel !== fase) {
+      delen.push(`<span class="sub" data-fase-voorstel="${index}">${t("Gemeten op {fase}", { fase: naam(rij.voorstel) })}</span>`);
+    }
+    const tekst = {
+      aan: t("Zet hem nu aan."),
+      uit: t("En zet hem nu weer uit."),
+      klaar: stand.fasen?.length ? t("Gemeten: {fase}.", { fase: naam(stand.fasen[stand.fasen.length - 1]) }) : "",
+      mislukt: t("Geen sprong gezien. Probeer het nog eens, en zet intussen niets anders aan of uit."),
+    }[stand.stap];
+    const bezig = stand.stap === "aan" || stand.stap === "uit";
+    delen.push(`<button type="button" class="add" data-fase-test="${index}"${bezig ? " disabled" : ""}>${bezig ? t("Bezig…") : t("Meet de fase")}</button>`);
+    if (tekst) delen.push(`<span class="sub" data-fase-stand="${index}">${tekst}</span>`);
+    return `<div class="fasetest">${delen.join("")}</div>`;
+  }
+
+  /** De fasetest met de bewoner: starten, en elke seconde de stand opvragen tot hij klaar of mislukt is. */
+  async fasetest_(index, start) {
+    const device = this.draft_?.devices?.[index];
+    if (!device || !this.hass_) return;
+    try {
+      const stand = await this.hass_.callWS({ type: "domotiapp_coach/phase_test", device_id: device.id, ...(start ? { action: "start" } : {}) });
+      this.fasetest_.set(device.id, stand ?? {});
+      if (stand?.rij) {
+        const rijen = (this.draft_.phase_measured ?? []).filter((r) => r?.device !== device.id);
+        this.draft_.phase_measured = [...rijen, stand.rij];
+        if (this.saved_) this.saved_.phase_measured = this.draft_.phase_measured;
+      }
+      this.paintDevices_();
+      clearTimeout(this.fasetestKlok_);
+      if (stand?.stap === "aan" || stand?.stap === "uit") {
+        this.fasetestKlok_ = setTimeout(() => this.fasetest_(index, false), 1000);
+      }
+    } catch (error) {
+      console.warn("[COACH] fasetest", error);
+    }
   }
 
   controlHtml_(device, index) {
@@ -1771,6 +1825,20 @@ class DacViewDevices extends DacEditorElement {
     for (const knop of list.querySelectorAll("[data-herreken-over]")) {
       knop.addEventListener("click", () => this.herreken_(Number(knop.dataset.herrekenOver), true));
     }
+    for (const knop of list.querySelectorAll("[data-fase-test]")) {
+      knop.addEventListener("click", () => this.fasetest_(Number(knop.dataset.faseTest), true));
+    }
+    for (const knop of list.querySelectorAll("[data-fase-over]")) {
+      knop.addEventListener("click", () => {
+        const device = devices[Number(knop.dataset.faseOver)];
+        device.phase = knop.dataset.fase;
+        if (device.battery) {
+          device.battery = { ...device.battery, phase: ["l1", "l2", "l3"].includes(device.phase) ? device.phase : "" };
+        }
+        this.paintDevices_();
+        this.syncSaveBar_();
+      });
+    }
 
     for (const toggle of list.querySelectorAll("[data-toggle]")) {
       toggle.addEventListener("click", () => {
@@ -2148,6 +2216,9 @@ DacViewDevices.css = /* css */ `
   /* Het blok zelf staat in editorCss (editor-base.js), voor elk scherm. */
   .block button.add { margin-top: 4px; }
   .herreken-knoppen { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* De fasetest bij Hangt op fase (v0.301.0): wat de coach mat, Overnemen en Meet de fase op een regel. */
+  .fasetest { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  .fasetest .sub { margin: 0; }
   .herreken-uit { color: var(--dac-ink-2) !important; }
 
   /* ---- auto's bij een laadpaal ----
