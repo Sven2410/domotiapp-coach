@@ -495,3 +495,62 @@ Proef 322 in test_coach.py (1,0 kWh in 25 minuten met een laatste aanzetting van
 binnen een kwart gemiddeld): oud 1526,8 W. Virtueel `boiler-zon-wolken` (element 2400 W, geleerd 1745,8, drie dagen
 wisselende zon, een herstart): oud zakte het naar 1468,3 W, nu 2400,0 W, en de boiler kost € 0,36 in plaats van € 0,39.
 
+
+## Na tappen niet drie uur wachten, op de zon beslist de thermostaat, en geen start op één ronde (v0.302.0)
+
+Werkbon boiler-zon-na-tappen. Een klantwoning op 27-12-2026: de thermostaat sloeg om 10:46 af, om 10:58 ging er 50 liter
+door de watermeter (een douche), en van 11:25 tot 13:40 ging er 2,5 tot 3,6 kW naar het net terwijl de boiler uit bleef.
+De bewoner: "Toch heb ik net gedoucht, maar laadt de boiler nog niet bij." En: "Niet 3 uur wachten." Om 13:54 en 14:03
+ging hij wel aan, op een opklaring van twintig seconden, en dan vulde de batterij het gat. Op 28-12 om 09:16 telde het plan
+één ronde overschot (een batterij die na een piek in huis terugging) als zon, en koos het blok van nu boven de grens voor
+het net.
+
+- **Tappen beëindigt de wachttijd** (`boiler_vers_vol`, `BOILER_TAP_L`). Met een watermeter bij Contract bewaart de coach
+  bij elk vol vat de stand (`water_vol_l` in `boiler_learned`). Is er sindsdien 10 liter of meer getapt, dan telt het vat
+  niet meer vers vol (`BOILER_KIJKEN`), en rekent `boiler_nodig` gewoon. De som zelf is gelijk: wat er per liter uit het
+  vat gaat leert hij (nog) niet.
+- **Op de zon beslist de thermostaat** (`_boiler_zon_poging`, regel `zon-poging`). Zegt de som "genoeg", maar draagt het
+  overschot het hele element, dan krijgt de boiler toch stroom. Vraagt hij niets, dan meet de coach een vol vat en gaat de
+  stroom eraf; vraagt hij wel, dan gaat er zon in die anders naar het net ging. Hooguit eens per half uur, en
+  niet in het half uur na een vol vat (`BOILER_ZON_POGING`, `zon_poging` in de sessie en in het geheugen), niet in de avondpiek van een vast contract, en niet
+  als de bewoner hem met de hand uitzette. Een poging die niets oplevert telt niet als vergeefs: dat zegt niets over de
+  stekker. Een poging die loopt gaat door zolang de zon het element draagt, en na een herstart tot de meter er weer is.
+- **Geen start op één ronde** (`_meter_vast`, `BOILER_ZON_VAST`). Met een eigen drempel, hysterese of naloop ging de
+  boiler aan op de meting van deze ronde (`_meter_nu`, v0.271.0). Nu pas als het overschot twee minuten bleef (drie
+  rondes): het laagste daarvan, over de tijd en niet over een aantal rondes. Draait hij al op de zon, dan telt deze ronde, voor de hysterese en de naloop. Het blok
+  van nu in het plan (`boiler_schijven`) krijgt dezelfde meting. Zonder eigen instelling was het al het laagste van tien
+  minuten (`_meter_zeker`).
+
+Proef 92 in test_planner.py en proef 325 in test_coach.py (één en twee rondes 3 kW niets, de derde een poging; een vol vat
+dat niets vraagt is na zes minuten weer uit, zonder vergeefs en zonder melding, ook als de som veel zegt; de volgende pas
+een half uur na het volle vat, ook na een herstart; 50 liter getapt laat de som rekenen, 6 liter niet; op 0,19 boven de grens van 0,16
+één ronde 2,4 kW na een piek: de ketel, drie rondes: het blok van nu is zon). Virtueel `boiler-zon-na-douche` (vol om
+10:25, om 11:00 2 kWh gedoucht, zon tot 13:00 en een opklaring van een minuut om 14:00, drempel 1000 W, een watermeter
+en een herstart om 11:40 midden in de beurt): oud uit tot 13:25 en dan van het net, 2,32 kWh waarvan 0,97 uit de zon,
+€ 0,38; nu om 11:00 aan, 2,12 kWh, alles uit de zon. `-salderen` is dezelfde dag zonder watermeter: daar doet de poging
+het, om 11:29, een half uur na het volle vat van 10:59, en ook dan alles uit de zon (2,16 kWh). `boiler-accu-zomer`
+gaat twee minuten later aan, en de batterij zet daardoor drie keer eerst 0 W voor ze omdraait (21 wissels werden 24;
+van richting wisselt ze even vaak, 18 keer).
+
+## Het plan rekent niet op zon die een batterij of paal hoger in de voorrang krijgt (v0.302.0)
+
+Werkbon boiler-zon-na-voorrang. Een bewoner van een klantwoning op 28-12-2026: "Ik zie dat je de boiler morgen om 12u
+ingepland hebt, wanneer er veel zonopwek is. Toch gaat dan ook de accu laden." De vooruitblik gaf om 12:00 dezelfde 2,2 kWh
+aan de batterij (hoger in de voorrang bij zon) en aan de boiler. In het echt krijgt de batterij hem (`_zon_correctie`), en
+dan gaat de boiler niet aan; boven de grens voor het net haalt hij zijn klaar-tijd dan niet op stroom.
+
+- `Forecast.zon_bezet` (planner.py) is per blok de zon die een apparaat hoger in de voorrang al krijgt, en
+  `overschot_tussen` haalt die eraf (`_bezet_tussen`, naar rato van de tijd). Leeg is zoals het was.
+- `_zon_bezet` (coach.py) vult het voor de boiler: een batterij die hoger staat en die de coach stuurt, neemt per blok van
+  haar plan wat ze op zon laadt (`kwh` min `net_kwh`), tot de grens van haar regel (die staat per blok op de accustand
+  aan het begin; haalt ze hem halverwege, dan naar rato). Een paal die hoger staat neemt de zon van zijn plan
+  (`solar_kwh`). Hetzelfde als `_zon_correctie`, maar vooruit.
+- Het plan, de beurten voor latere klaar-tijden (`boiler_later`) en dus de vooruitblik rekenen ermee. Het blok van nu
+  blijft de meter, die de batterij al meeneemt.
+
+Proef 92 in test_planner.py (2,6 kWh overschot min 2,2: geen zonuur maar de nacht onder de grens; een batterij die om
+11:00 vol is laat 12:00; `boiler_later` net zo) en proef 325 in test_coach.py (`_zon_bezet`: een batterij boven de boiler,
+eronder, met een grens van 40% en een paal erboven). Virtueel `boiler-accu-voorrang` (dynamisch, grens € 0,16, morgen 3 kW
+zon die een batterij op 30% krijgt, en een herstart om 03:30): oud om 17:00 11:00 tot 13:00 op de zon, 1,30 kWh in de
+nacht en een leeg vat om 18:00; nu 00:00 tot 03:11 onder de grens, 6,33 kWh voor € 0,88, en om 18:00 nog 2,6 kWh na de
+douche van 07:20.

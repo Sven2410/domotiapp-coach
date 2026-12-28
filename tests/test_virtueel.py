@@ -2201,6 +2201,53 @@ if (vl := v("boiler-vooruitblik-grens")):
              and [x["start"] for x in _nacht(vb.get("15:30", []))] == [x["start"] for x in _nacht(vb["18:00"])], f"{vb}")
     controle("boiler-vooruitblik-grens: alleen uren onder de grens",
              all(scenarios.NACHT_ONDER_GRENS[int(x["start"][11:13])] <= 0.16 for b in vb.values() for x in b), f"{vb}")
+# Werkbonnen boiler-zon-na-tappen en boiler-zon-na-voorrang (v0.302.0). Bij de bouw, oud tegen nieuw:
+# boiler-zon-na-douche: oud uit tot 13:25 en dan van het net, 2,32 kWh (0,97 zon) voor € 0,38; nu 2,12 kWh, alles zon.
+# boiler-accu-voorrang: oud om 17:00 11:00 tot 13:00 op de zon van de batterij, 1,30 kWh, het vat leeg om 18:00; nu de nacht.
+for _n in ("boiler-zon-na-douche", "boiler-zon-na-douche-salderen"):
+    if (vd := v(_n)):
+        aan_d = [t for t, a in vd.boiler_schakels if a]
+        print(f"  {_n}: aan om {[f'{t:%H:%M}' for t in aan_d]}, {vd.boiler_kwh:.2f} kWh (zon {vd.boiler_zon_kwh:.2f}) "
+              f"€{vd.boiler_betaald:.2f}, regels {[(f'{t:%H:%M}', r) for t, r, _o in vd.boiler_regels][:8]}")
+        # Met een watermeter binnen een paar minuten; zonder weet de coach niets van de douche, en dan is het de
+        # volgende poging, een half uur na het laatste volle vat (10:59).
+        laatst_d = dt.time(11, 5) if _n == "boiler-zon-na-douche" else dt.time(11, 31)
+        controle(f"{_n}: na de douche van 11:00 aan op de zon, niet pas na drie uur",
+                 any(dt.time(11, 0) <= t.time() <= laatst_d for t in aan_d), f"{aan_d}")
+        controle(f"{_n}: wat er na het douchen bij moest komt uit de zon", vd.boiler_zon_kwh >= 1.8
+                 and vd.boiler_zon_kwh >= vd.boiler_kwh - 0.05 and vd.boiler_betaald < 0.01,
+                 f"{vd.boiler_kwh} {vd.boiler_zon_kwh} {vd.boiler_betaald}")
+        controle(f"{_n}: niet aan op de opklaring van een minuut om 14:00",
+                 not any(dt.time(13, 59) <= t.time() <= dt.time(14, 5) for t in aan_d), f"{aan_d}")
+        # Een poging komt pas een half uur na de vorige, en na het laatste volle vat.
+        poging_d = sorted({t for t, r, _o in vd.boiler_regels if r == "zon-poging" and any(abs((t - a).total_seconds()) < 5
+                                                                                           for a in aan_d)})
+        vol_d = [t for t, r, _o in vd.boiler_regels if r == "full"]
+        controle(f"{_n}: een poging op een vol vat hooguit eens per half uur, en niet vlak na een vol vat",
+                 all((b - a) >= dt.timedelta(minutes=29) for a, b in zip(poging_d, poging_d[1:]))
+                 and not [p for p in poging_d if any(dt.timedelta(0) <= p - f < dt.timedelta(minutes=29) for f in vol_d)],
+                 f"{[f'{t:%H:%M}' for t in poging_d]} vol {[f'{t:%H:%M}' for t in vol_d]}")
+        controle(f"{_n}: geen kritieke melding", not [g for g in vd.geschiedenis if g.get("kind") == "kritiek"],
+                 f"{vd.meldingen}")
+if (vd := v("boiler-zon-na-douche")):
+    controle("boiler-zon-na-douche: met de watermeter beëindigt de douche de wachttijd (om 11:00 de regel zon, geen poging)",
+             any(f"{t:%H:%M}" == "11:00" and r == "zon" for t, r, _o in vd.boiler_regels), f"{vd.boiler_regels}")
+    controle("boiler-zon-na-douche: de herstart om 11:40 midden in de beurt breekt hem niet af",
+             not any(dt.time(11, 39) <= t.time() <= dt.time(11, 45) and not a for t, a in vd.boiler_schakels),
+             f"{vd.boiler_schakels}")
+if (va := v("boiler-accu-voorrang")):
+    def _blok_a(d):
+        b = [x for x in d["apparaten"] if x["type"] == "boiler"]
+        return [x["start"][11:16] for x in (b[0]["blokken"] if b else []) if x["start"].startswith("2026-09-08")]
+    vb_a = {f"{t:%H:%M}": _blok_a(d) for t, d in va.vooruit}
+    print(f"  boiler-accu-voorrang: vooruitblik {vb_a}; {va.boiler_kwh:.2f} kWh €{va.boiler_betaald:.2f}, "
+          f"vat om 18:00 {va.boiler_om}")
+    controle("boiler-accu-voorrang: de vooruitblik van 17:00 zet de boiler niet op de zon die de batterij krijgt",
+             vb_a.get("17:00") and not [u for u in vb_a["17:00"] if "09:00" <= u < "16:00"], f"{vb_a}")
+    controle("boiler-accu-voorrang: hij warmt in de nacht onder de grens, ook met een herstart om 03:30",
+             va.boiler_kwh >= 5.0 and all(t.hour < 7 for t, a in va.boiler_schakels if a and t.day == 8), f"{va.boiler_schakels}")
+    controle("boiler-accu-voorrang: om 18:00 zit er warm water in", (va.boiler_om.get("2026-09-08 18:00") or 0) >= 2.0,
+             f"{va.boiler_om}")
 # Werkbon boiler-vermogen-zakt (v0.296.0): drie dagen wisselende zon met een element van 2400 W en een geleerd 1745,8 W.
 # Bij de bouw: oud zakte het naar 1468,3 W, nu 2400,0 W (en € 0,36 tegen € 0,39 voor de boiler).
 if (vl := v("boiler-zon-wolken")):
@@ -2238,8 +2285,12 @@ if (vs := v("boiler-accu-standby")) and (vh := v("boiler-accu-helpt")):
 if (vz := v("boiler-accu-zomer")):
     print(f"  boiler-accu-zomer: boiler {vz.boiler_kwh:.2f} kWh €{vz.boiler_betaald:.2f}, {vz.bat_richtingen()} "
           f"richtingwissels, accu op 18:00 {min(vz.bat_verloop, key=lambda r: abs((r[0] - dt.datetime(2026, 9, 7, 18)).total_seconds()))[3]:.1f}%")
-    controle("boiler accu zomer: met wolkjes hooguit 21 richtingwissels in twaalf uur (zonder het vinkje 8)",
-             vz.bat_wissels() <= 21, f"{vz.bat_wissels()}")
+    # Sinds v0.302.0 gaat de boiler pas aan als het overschot twee minuten bleef (`_meter_vast`): in deze dag twee minuten
+    # later, en dan zet de batterij drie keer eerst 0 W voor ze omdraait (21 werd 24). Van richting wisselt ze even vaak.
+    controle("boiler accu zomer: met wolkjes hooguit 24 wissels in twaalf uur (zonder het vinkje 8)",
+             vz.bat_wissels() <= 24, f"{vz.bat_wissels()}")
+    controle("boiler accu zomer: en hooguit 18 keer van laden naar ontladen of terug", vz.bat_richtingen() <= 18,
+             f"{vz.bat_richtingen()}")
     controle("boiler accu zomer: boven 50% helpt de batterij ook op de drempel, en zakt niet onder haar grens",
              any("helpt hij de boiler" in r for _, r in vz.bat_redenen) and min(r[3] for r in vz.bat_verloop) >= 49.0,
              f"{min(r[3] for r in vz.bat_verloop)}")

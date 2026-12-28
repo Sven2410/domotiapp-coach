@@ -23807,6 +23807,176 @@ controle("Meet de fase bij een laadpaal of in een huis met één fase: kan niet"
 e324["coach"].async_fasetest_stop("dev-stekker")
 controle("na de test staat er geen klok meer", e324["coach"]._fasetest_klok is None, "")
 
+# --- Proef 325: de boiler na tappen en op de zon, en de zon die een batterij hoger in de voorrang krijgt (v0.302.0) ------
+# Werkbonnen boiler-zon-na-tappen en boiler-zon-na-voorrang. Een klantwoning op 27-12-2026: vol om 10:50, gedoucht, en
+# tot 13:50 "genoeg" bij 3 kW teruglevering; op 28-12 om 09:16 een start op één ronde overschot van een batterij die na een
+# piek in huis terugging; en een vooruitblik die dezelfde zon aan de batterij en aan de boiler gaf.
+print("\nProef 325: de boiler na tappen en op de zon, en de zon die de batterij krijgt (v0.302.0)")
+logging.disable(logging.CRITICAL)
+N325 = dt.datetime(2026, 12, 27, 11, 20)
+BOILER325 = {**BOILER, "boiler": {"sun_from_w": 1000}}
+inst325 = instellingen(devices=[BOILER325])
+inst325["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": "17:30"}, "days": [],
+}]
+inst325["sources"]["meters"] = {"water_enabled": True, "water": "sensor.water"}
+inst325["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.3, "verbruik_uren": 50.0,
+    "kwh_sinds_vol": 0.0, "kwh_sinds_echt": 0.0, "vol_sinds": "2026-12-27T10:50:00", "vol_echt": "2026-12-27T10:50:00",
+    "heet_op": "2026-12-27T10:50:00", "getrokken_op": "2026-12-25T10:50:00", "runs": 5,
+}]
+hass325, store325, coach325 = bouw({**huis73, "sensor.water": {"state": "75.274", "attributes": {"unit_of_measurement": "m³"}}},
+                                   inst325)
+gezet325: list = []
+
+
+def ronde325(minuten, export=0.0, watt=0.0):
+    nu = N325 + dt.timedelta(minutes=minuten)
+    hass325.services.verstuurd.clear()
+    hass325.states.zet("sensor.teruglevering", str(export))
+    hass325.states.zet("sensor.afname", "0" if export else "300")
+    hass325.states.zet("sensor.boiler_vermogen", str(watt))
+    asyncio.run(coach325._round(nu))
+    asyncio.run(hass325.afmaken())
+    for _domein, dienst, gegevens in hass325.services.verstuurd:
+        if gegevens.get("entity_id") == "switch.boiler":
+            hass325.states.zet("switch.boiler", "on" if dienst == "turn_on" else "off")
+            gezet325.append((f"{nu:%H:%M}", dienst))
+    return coach325.state.get("dev-boiler") or {}
+
+
+# 1. Een wolkengat van één ronde is geen zon (eigen drempel): pas na drie rondes, en dan beslist de thermostaat.
+for m in range(0, 3):
+    ronde325(m)
+een325 = ronde325(3, export=3000.0)
+twee325 = ronde325(4, export=3000.0)
+drie325 = ronde325(5, export=3000.0)
+print(f"  11:23 {een325.get('rule')}, 11:24 {twee325.get('rule')}, 11:25 {drie325.get('rule')}; geschakeld {gezet325}")
+controle("één en twee rondes 3 kW na een vol vat: nog niets", een325.get("rule") == "genoeg" and twee325.get("rule") == "genoeg"
+         and not [g for g in gezet325 if g[0] in ("11:23", "11:24")], f"{een325.get('rule')} {twee325.get('rule')}")
+controle("de derde ronde: een poging op de zon, ook al is het vat vers vol", drie325.get("rule") == "zon-poging"
+         and ("11:25", "turn_on") in gezet325, f"{drie325.get('rule')} {gezet325}")
+# Het vat is vol: de thermostaat vraagt niets. Na de aanloop meet de coach "vol" en gaat de stroom eraf.
+for m in range(6, 12):
+    st325 = ronde325(m, export=3000.0)
+uit325 = [g for g in gezet325 if g[1] == "turn_off"]
+geleerd325 = (store325.instellingen.get("boiler_learned") or [{}])[0]
+sessie325 = coach325._boiler.get("dev-boiler") or {}
+kritiek325 = [g for g in meldingen216(hass325) if g.get("kind") == "kritiek"]
+print(f"  uit om {uit325}, vol_sinds {geleerd325.get('vol_sinds')}, water bij vol {geleerd325.get('water_vol_l')}, "
+      f"vergeefs {sessie325.get('vergeefs')}, kritiek {len(kritiek325)}")
+controle("een vol vat dat niets vraagt: na een paar minuten weer uit", uit325 and uit325[0][0] <= "11:31", f"{gezet325}")
+controle("en dat is geen vergeefse poging en geen melding over de stekker, ook al zegt de som dat er veel uit moet",
+         not sessie325.get("vergeefs") and not kritiek325, f"{sessie325.get('vergeefs')} {kritiek325}")
+controle("de watermeter bij het volle vat staat in de opslag", geleerd325.get("water_vol_l") == 75274.0, f"{geleerd325}")
+controle("geen verslag over een beurt die er niet was",
+         not [g for g in meldingen216(hass325) if "weer warm" in (g.get("message") or "")], "")
+
+# 2. De volgende poging pas na een half uur, ook over een herstart heen.
+voor325 = ronde325(20, export=3000.0)
+coach325 = herstart213(hass325)
+asyncio.run(coach325._async_geheugen_laden())
+for m in range(26, 39):
+    na325 = ronde325(m, export=3000.0)
+weer325 = ronde325(39, export=3000.0)
+print(f"  11:40 {voor325.get('rule')}, herstart, 11:58 {na325.get('rule')}, 11:59 {weer325.get('rule')}")
+# De vorige poging was om 11:25, het volle vat om 11:29: de volgende om 11:59.
+tussen325 = [g for g in gezet325 if "11:32" <= g[0] <= "11:58"]
+controle("binnen het half uur geen nieuwe poging, ook niet na een herstart",
+         voor325.get("rule") == "genoeg" and na325.get("rule") == "genoeg" and not tussen325,
+         f"{voor325.get('rule')} {na325.get('rule')} {tussen325}")
+controle("een half uur na het volle vat de volgende", weer325.get("rule") == "zon-poging", f"{weer325.get('rule')}")
+for m in range(40, 45):
+    ronde325(m, export=3000.0)
+
+# 3. Tappen beëindigt de wachttijd: met 50 liter door de watermeter rekent de som weer.
+vers325 = ronde325(45)
+hass325.states.zet("sensor.water", {"state": "75.324", "attributes": {"unit_of_measurement": "m³"}})
+getapt325 = ronde325(46)
+hass325.states.zet("sensor.water", {"state": "75.280", "attributes": {"unit_of_measurement": "m³"}})
+weinig325 = ronde325(47)
+print(f"  12:05 nodig {vers325.get('needed_kwh')} ({vers325.get('rule')}), na 50 liter {getapt325.get('needed_kwh')} "
+      f"({getapt325.get('rule')}), na 6 liter {weinig325.get('needed_kwh')}")
+controle("vers vol: niets nodig", vers325.get("needed_kwh") == 0.0, f"{vers325.get('needed_kwh')}")
+controle("na 50 liter rekent hij weer: wat er tot 17:30 uit gaat", (getapt325.get("needed_kwh") or 0) > 1.0
+         and getapt325.get("rule") != "genoeg", f"{getapt325.get('needed_kwh')} {getapt325.get('rule')}")
+controle("na 6 liter (een handenwasser) blijft het vers vol", weinig325.get("needed_kwh") == 0.0, f"{weinig325.get('needed_kwh')}")
+
+# 4. Het blok van nu in het plan: één ronde overschot na een piek in huis is geen zon (28-12-2026, 09:16).
+N325b = dt.datetime(2026, 12, 28, 9, 13)
+inst325b = instellingen(devices=[{**BOILER, "boiler": {"sun_from_w": 1000, "grid_below": 0.16}}])
+inst325b["contract"]["gas"] = {"type": "fixed", "price": 1.18}
+inst325b["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": "18:00"}, "days": [],
+}]
+inst325b["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.3, "verbruik_uren": 50.0,
+    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-12-28T05:53:00", "vol_echt": "2026-12-28T05:53:00",
+    "heet_op": "2026-12-28T05:53:00", "getrokken_op": "2026-12-28T05:53:00", "runs": 5,
+}]
+P325 = [{"start": dt.datetime(2026, 12, 28) + dt.timedelta(minutes=15 * k),
+         "end": dt.datetime(2026, 12, 28) + dt.timedelta(minutes=15 * (k + 1)), "price": 0.19, "feed_in": 0.05}
+        for k in range(96)]
+
+
+def plan325(rondes):
+    hass, _store, coach = bouw(dict(huis73), inst325b)
+    coach._prices = lambda settings, now=None: P325
+    st = {}
+    for i, export in enumerate(rondes):
+        nu = N325b + dt.timedelta(minutes=i, seconds=49)
+        hass.states.zet("sensor.teruglevering", str(export))
+        hass.states.zet("sensor.afname", "0" if export else "2235")
+        hass.services.verstuurd.clear()
+        asyncio.run(coach._round(nu))
+        asyncio.run(hass.afmaken())
+        st = coach.state.get("dev-boiler") or {}
+    return st, [d for _dm, d, g in hass.services.verstuurd if g.get("entity_id") == "switch.boiler"]
+
+
+piek325, aan325 = plan325([0.0, 0.0, 0.0, 2390.0])
+vast325, _ = plan325([2390.0, 2390.0, 2390.0, 2390.0])
+print(f"  één ronde 2390 W na een piek: {piek325.get('rule')} {aan325}; vier rondes: {vast325.get('rule')}")
+controle("prijs 0,19 boven de grens van 0,16, één ronde 2,4 kW overschot na een piek in huis: geen cheapest-hour, de ketel",
+         piek325.get("rule") == "gasgrens" and "turn_on" not in aan325, f"{piek325.get('rule')} {aan325}")
+controle("blijft het overschot drie rondes, dan is het blok van nu zon", vast325.get("rule") == "cheapest-hour", f"{vast325.get('rule')}")
+
+# 5. De zon die een batterij of paal hoger in de voorrang volgens zijn plan krijgt (`_zon_bezet`).
+D325 = dt.datetime(2026, 12, 29)
+
+
+def bezet325(voorrang, soc="30", uren=None, paal_blokken=None):
+    inst = instellingen(devices=[LAADPAAL, BATTERIJ, BOILER])
+    inst["strategy"]["solar_priority"] = voorrang
+    hass, _store, coach = bouw({**huis(), "sensor.batterij_soc": soc}, inst)
+    coach._batterij["dev-batterij"] = {"stuurt": True, "besluit": coachmod.Besluit(coachmod.NUL), "uren": uren or [
+        coachmod.Uur(D325.replace(hour=11), D325.replace(hour=12), coachmod.NUL, 1.0, 0.0, 35.0, 0.19),
+        coachmod.Uur(D325.replace(hour=12), D325.replace(hour=13), coachmod.NUL, 2.2, 0.0, 50.0, 0.19),
+        coachmod.Uur(D325.replace(hour=13), D325.replace(hour=14), coachmod.NUL, 1.6, 0.6, 60.0, 0.19),
+        coachmod.Uur(D325.replace(hour=18), D325.replace(hour=19), coachmod.NUL, -0.5, 0.0, 55.0, 0.30),
+    ]}
+    if paal_blokken is not None:
+        coach.state["dev-laadpaal"] = {"plan_ahead": {"blocks": paal_blokken}}
+    return coach._zon_bezet(inst, BOILER)
+
+
+boven325 = bezet325([{"device": "dev-batterij"}, {"device": "dev-boiler"}])
+print(f"  batterij boven de boiler: {boven325}")
+controle("een batterij boven de boiler: per blok wat ze op zon laadt (13:00 zonder het deel van het net, ontladen telt niet)",
+         [(a.hour, k) for a, _b, k in boven325] == [(11, 1.0), (12, 2.2), (13, 1.0)], f"{boven325}")
+controle("een batterij onder de boiler: niets",
+         bezet325([{"device": "dev-boiler"}, {"device": "dev-batterij"}]) == (), "")
+grens325 = bezet325([{"device": "dev-batterij", "limit": 40}, {"device": "dev-boiler"}])
+controle("een batterij die tot 40% voorgaat: tot die grens (12:00 een derde, 13:00 niets meer)",
+         [(a.hour, round(k, 3)) for a, _b, k in grens325] == [(11, 1.0), (12, 0.733)], f"{grens325}")
+paal325 = bezet325([{"device": "dev-laadpaal"}, {"device": "dev-boiler"}, {"device": "dev-batterij"}], paal_blokken=[
+    {"start": "2026-12-29T12:00:00", "end": "2026-12-29T13:00:00", "charging": True, "kwh": 3.0, "solar_kwh": 1.5},
+    {"start": "2026-12-29T03:00:00", "end": "2026-12-29T04:00:00", "charging": True, "kwh": 7.0, "solar_kwh": 0.0}])
+controle("een paal boven de boiler: de zon uit zijn plan, de batterij eronder niet",
+         [(a.hour, k) for a, _b, k in paal325] == [(12, 1.5)], f"{paal325}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

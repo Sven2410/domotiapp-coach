@@ -240,5 +240,7 @@
   "De paal houdt de stroom zelf tegen. Kijk in de app van de paal of daar iets het laden tegenhoudt; helpt dat niet, herstart de paal.": "The charger itself is holding the power back. Check the charger's app for anything blocking charging; if that does not help, restart the charger.",
   "Hij is even niet bereikbaar.": "It is briefly unreachable.",
   "De coach start hem zodra hij terug is.": "The coach starts it as soon as it is back.",
-  "Hij is even niet bereikbaar. De coach plant hem zodra hij terug is.": "It is briefly unreachable. The coach plans it as soon as it is back."
+  "Hij is even niet bereikbaar. De coach plant hem zodra hij terug is.": "It is briefly unreachable. The coach plans it as soon as it is back.",
+  "Er is {kw} zon over, genoeg voor het hele element. Wat de boiler nog aanneemt, komt uit de zon.": "There is {kw} of solar to spare, enough for the whole element. Whatever the boiler still takes comes from the sun.",
+  "Hij warmt op de zon; na de herstart wacht de coach op de meter.": "It is heating on solar; after the restart the coach is waiting for the meter."
 }

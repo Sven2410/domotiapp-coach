@@ -154,6 +154,7 @@ from .planner import (
     Boiler,
     BOILER_KIJKEN,
     BOILER_STIL_MIN,
+    BOILER_ZON_POGING,
     LEGIONELLA_C,
     BOILER_ZON_REGELS,
     boiler_legionella_aan,
@@ -883,6 +884,11 @@ BOILER_STIL = timedelta(minutes=3)
 # getal als waarmee de planner een gemeten vol vat gelooft: het is dezelfde
 # vraag.
 BOILER_PROEF_ELKE = BOILER_KIJKEN
+# Hoe lang het overschot er moet zijn voordat een boiler met een eigen drempel erop aangaat: drie rondes (v0.302.0).
+# In een klantwoning op 27-12-2026 ging hij twee keer aan op een wolkengat van twintig seconden, en daarna vulde de
+# batterij het gat; op 28-12-2026 om 09:16 schoot een batterij na een piek in huis door, telde dat één ronde als
+# 1,8 kW zon, en koos het plan het blok van nu boven de grens voor het net.
+BOILER_ZON_VAST = timedelta(minutes=2)
 # Hoeveel er in een beurt gegaan moet zijn voordat het een beurt heet. Minder
 # dan dit is een proefmoment of een thermostaat die even aantikte, en daar valt
 # niets uit te leren.
@@ -7389,6 +7395,20 @@ class ChargerCoach:
             return None
         return self._meter[-1][1]
 
+    def _meter_vast(self, now: datetime) -> float | None:
+        """Het laagste van de afgelopen `BOILER_ZON_VAST` (v0.302.0), of None zolang die tijd niet gemeten is.
+
+        Voor een boiler met een eigen drempel die nog niet op de zon draait: een overschot van één ronde is geen zon.
+        Over een tijd en niet over een aantal rondes, zodat een extra ronde tussendoor het venster niet korter maakt.
+        """
+        if not self._meter or now - self._meter[-1][0] > timedelta(minutes=2):
+            return None
+        van = now - BOILER_ZON_VAST
+        if self._meter[0][0] > van + timedelta(seconds=10):
+            return None
+        binnen = [w for t, w in self._meter if van - timedelta(seconds=10) <= t <= now]
+        return min(binnen) if binnen else None
+
     def _meter_zeker(self, now: datetime) -> float | None:
         """Wat de meter de afgelopen METER_VENSTER ten minste naar het net zag
         gaan, of None zolang er nog geen METER_DEKKING gemeten is."""
@@ -9061,6 +9081,12 @@ class ChargerCoach:
             net_grens=self._boiler_net_grens(settings, device, geleerd, now),
             # De som klopte niet: een heel vat tot het weer vol is (v0.280.0).
             vat_onbekend=geleerd.get("vat_onbekend") is not None,
+            # Getapt sinds het laatste volle vat, met een watermeter (v0.302.0): dan telt het vat niet meer vers vol.
+            getapt_l=self._boiler_getapt(settings, geleerd),
+            # Een vol vat op de zon laten proberen, hooguit eens per half uur (v0.302.0): na de vorige poging, en na het
+            # laatste volle vat, want dat weet hij dan net.
+            zon_poging_mag=all(m is None or now - m >= BOILER_ZON_POGING
+                               for m in (sessie.get("zon_poging"), geleerd.get("vol_sinds"))),
         )
         # Wat er naar het net zou gaan als deze boiler níet liep. Zonder die
         # correctie zou hij zichzelf uitzetten zodra hij aangaat: hij eet zijn
@@ -9071,7 +9097,12 @@ class ChargerCoach:
         # wolk tien minuten niets, en dan deden de hysterese en de naloop niets: in `boiler-zon-drempel` ging hij
         # na drie minuten uit. Zonder eigen instelling blijft het zoals het was.
         eigen_zon = bool(zon_instelling["drempel_w"] or zon_instelling["hysterese_w"] or zon_instelling["naloop"])
-        gemeten = self._meter_nu(now) if eigen_zon else self._meter_zeker(now)
+        # Aan pas als het overschot drie rondes bleef (v0.302.0, `_meter_vast`); draait hij al op de zon, dan deze
+        # ronde, voor de hysterese en de naloop. Het plan rekent het blok van nu met dezelfde meting.
+        if eigen_zon:
+            gemeten = self._meter_nu(now) if boiler.zon_draait else self._meter_vast(now)
+        else:
+            gemeten = self._meter_zeker(now)
         eigen = (watts or 0.0) if draait else 0.0
         # Net aangezet en de meetstekker zegt nog niets: dan telt het element als zijn eigen verbruik, anders
         # ziet hij zichzelf als een wolk.
@@ -9085,11 +9116,15 @@ class ChargerCoach:
             kaal = gemeten - self._batterijen_w(settings)
             gemeten = kaal + self._zon_correctie(settings, device, kaal)
         surplus = None if gemeten is None else gemeten + eigen
+        # Zonder de zon die een batterij of paal hoger in de voorrang al krijgt (v0.302.0, `_zon_bezet`).
+        verwachting = replace(
+            Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh, estimated=self._zon_geschat,
+                     solar_factor=self._zon_gemeten(now), solar_day=now.date()),
+            zon_bezet=self._zon_bezet(settings, device),
+        )
         decision = plan_boiler(
             now, self._prices(settings), self._tarief(settings),
-            Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh,
-                     estimated=self._zon_geschat, solar_factor=self._zon_gemeten(now),
-                     solar_day=now.date()),
+            verwachting,
             window, boiler,
             surplus_w=surplus,
         )
@@ -9103,9 +9138,7 @@ class ChargerCoach:
             boiler = replace(boiler, vat_onbekend=True, kwh_sinds_vol=sessie["beurt_kwh"])
             decision = plan_boiler(
                 now, self._prices(settings), self._tarief(settings),
-                Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh,
-                         estimated=self._zon_geschat, solar_factor=self._zon_gemeten(now),
-                         solar_day=now.date()),
+                verwachting,
                 window, boiler,
                 surplus_w=surplus,
             )
@@ -9222,8 +9255,7 @@ class ChargerCoach:
             # De beurten voor de klaar-tijden hierna, alleen voor de vooruitblik (v0.295.0, `boiler_later`).
             "blokken_later": boiler_later(
                 self._prices(settings), self._tarief(settings),
-                Forecast(solar_kwh=self._zon_kwh, house_kwh=self._huis_kwh, estimated=self._zon_geschat,
-                         solar_factor=self._zon_gemeten(now), solar_day=now.date()),
+                verwachting,
                 boiler, window.deadline, self._days(settings, device),
                 vol_op_deadline=decision.charge or bool(decision.blokken),
             ) if window.enabled and window.deadline is not None else [],
@@ -9297,6 +9329,10 @@ class ChargerCoach:
         sessie["niet_afmaken"] = False
         if decision.rule == "proef":
             sessie["proef_sinds"] = now
+        if decision.rule == "zon-poging":
+            # De volgende poging pas na een half uur (v0.302.0), ook na een herstart.
+            sessie["zon_poging"] = now
+            self._boiler_onthouden(device_id, meteen=True)
 
     def _water_l(self, settings: dict[str, Any]) -> float | None:
         """De stand van de watermeter in liters, of None (v0.277.0): de meter bij Contract, in m³ of in liters."""
@@ -9312,6 +9348,83 @@ class ChargerCoach:
         if eenheid in ("gal", "gallon", "gallons"):
             return waarde * 3.785
         return waarde * 1000.0
+
+    def _boiler_getapt(self, settings: dict[str, Any], geleerd: dict[str, Any]) -> float | None:
+        """Hoeveel liter er sinds het laatste volle vat door de watermeter ging (v0.302.0), of None.
+
+        None zonder watermeter, zonder stand bij dat vat, of als de meter terugliep (een nieuwe meter).
+        """
+        oud = geleerd.get("water_vol_l")
+        if oud is None or geleerd.get("vol_sinds") is None:
+            return None
+        nu = self._water_l(settings)
+        if nu is None or nu < float(oud):
+            return None
+        return nu - float(oud)
+
+    def _zon_bezet(self, settings: dict[str, Any], device: dict[str, Any]) -> tuple[tuple[datetime, datetime, float], ...]:
+        """De zon die een batterij of paal hoger in de voorrang volgens zijn eigen plan krijgt (v0.302.0), per blok.
+
+        Werkbon boiler-zon-na-voorrang. Dezelfde regel als `_zon_correctie`, maar vooruit: een batterij die hoger staat
+        en de coach stuurt, neemt per blok wat ze volgens haar plan op zon laadt (`kwh` min `net_kwh`), tot de grens
+        van haar regel; daarboven staat ze lager en wijkt ze. Een paal die hoger staat, neemt de zon van zijn plan
+        (`solar_kwh`). In een klantwoning op 28-12-2026 gaf de vooruitblik dezelfde 2,2 kWh om 12:00 aan de batterij
+        en aan de boiler, en in het echt kreeg de batterij hem.
+        """
+        apparaten = settings.get("devices") or []
+        regels = zon_regels((settings.get("strategy") or {}).get("solar_priority"), apparaten)
+        mijn_id = device.get("id", "")
+        stand: dict[str, float | None] = {}
+        for apparaat in apparaten:
+            if apparaat.get("type") == "laadpaal":
+                stand[apparaat.get("id", "")] = self._auto_soc.get(apparaat.get("id", ""))
+            elif apparaat.get("type") == "thuisbatterij":
+                stand[apparaat.get("id", "")] = _number(self.hass, (apparaat.get("entities") or {}).get("soc"))
+        rang = zon_rang(regels, stand)
+        if mijn_id not in rang:
+            return ()
+        uit: list[tuple[datetime, datetime, float]] = []
+        for apparaat in apparaten:
+            apparaat_id = apparaat.get("id", "")
+            if apparaat is device or apparaat_id not in rang:
+                continue
+            if apparaat.get("type") == "laadpaal":
+                if rang[apparaat_id] >= rang[mijn_id]:
+                    continue
+                for blok in ((self.state.get(apparaat_id) or {}).get("plan_ahead") or {}).get("blocks") or []:
+                    zon = float(blok.get("solar_kwh") or 0.0)
+                    if not blok.get("charging") or zon <= 0:
+                        continue
+                    try:
+                        van = datetime.fromisoformat(str(blok["start"])).replace(tzinfo=None)
+                        tot = datetime.fromisoformat(str(blok["end"])).replace(tzinfo=None)
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    uit.append((van, tot, zon))
+                continue
+            if apparaat.get("type") != "thuisbatterij":
+                continue
+            sessie = self._batterij.get(apparaat_id) or {}
+            besluit = sessie.get("besluit")
+            if not sessie.get("stuurt") or besluit is None:
+                continue
+            soc = stand.get(apparaat_id)
+            for uur in sessie.get("uren") or []:
+                begin_soc = soc
+                soc = uur.soc
+                zon = max(0.0, uur.kwh - max(0.0, uur.net_kwh))
+                if zon <= 0:
+                    continue
+                # Op welke regel ze aan het begin van dit blok staat; staat ze daar niet boven de boiler, dan wijkt ze.
+                rang_blok = zon_rang(regels, {**stand, apparaat_id: begin_soc})
+                if rang_blok.get(apparaat_id, len(regels)) >= rang_blok.get(mijn_id, len(regels)):
+                    continue
+                grens = zon_grens(regels, rang_blok, apparaat_id)
+                if grens is not None and begin_soc is not None and uur.soc > grens > begin_soc:
+                    # Ze haalt haar grens in dit blok: alleen het stuk eronder is van haar.
+                    zon *= (grens - begin_soc) / (uur.soc - begin_soc)
+                uit.append((uur.start, uur.end, round(zon, 3)))
+        return tuple(uit)
 
     def _gas_nu(self, settings: dict[str, Any], now: datetime) -> tuple[float | None, bool]:
         """De gasprijs per m³ van vandaag en of het dynamisch is, of (None, False) zonder gascontract (v0.277.0).
@@ -9537,6 +9650,8 @@ class ChargerCoach:
             nieuw["getrokken_op"] = now
         verdacht = (
             leeg
+            # Een poging op de zon op een vol vat zegt niets over de stekker (v0.302.0): die hoort niets te vragen.
+            and sessie.get("reden_aan") != "zon-poging"
             and zou_nodig is not None
             and geleerd.get("vol_kwh")
             and zou_nodig >= BOILER_VERDACHT * float(geleerd["vol_kwh"])
@@ -9577,6 +9692,9 @@ class ChargerCoach:
                 await self._async_tell(tekst, kritiek=True, plek=self._plek(device))
 
         if "vol_sinds" in nieuw:
+            # De watermeter bij dit volle vat (v0.302.0): wat er daarna getapt wordt, beëindigt "vers vol".
+            water_nu = self._water_l(settings)
+            nieuw["water_vol_l"] = None if water_nu is None else round(water_nu, 1)
             # Helemaal heet (v0.276.0): de thermostaat nam niets meer aan. Met een temperatuursensor pas vanaf
             # `LEGIONELLA_C`; haalt een beurt tegen legionella dat niet, dan één melding, en volgende week opnieuw.
             temp = _number(self.hass, (device.get("entities") or {}).get("temperature"))
@@ -9602,6 +9720,7 @@ class ChargerCoach:
             "gekeken": now,
             "opdracht": sessie.get("opdracht"),
             "gezien": sessie.get("gezien"),
+            "zon_poging": sessie.get("zon_poging"),
             "vergeefs": sessie.get("vergeefs") or 0,
             # Een melding die gedaan is blijft gedaan: anders komt "er loopt
             # geen stroom" bij elke volgende vergeefse poging opnieuw.
@@ -9699,6 +9818,7 @@ class ChargerCoach:
             "gezien": None,         # de stand van de stekker in de vorige ronde: aan, uit, of None (weg)
             "hand_uit": None,       # sinds wanneer de bewoner hem zelf uitzette
             "hand_uit_tot": None,   # de klaar-tijd van toen: een nieuwe klaar-tijd is een nieuw blok
+            "zon_poging": None,     # wanneer hij een vol vat voor het laatst op de zon liet proberen (v0.302.0)
             "niet_afmaken": False,  # de bewoner tikte Nu opwarmen uit: deze beurt niet afmaken
             "trok": False,          # of hij in deze aanzetting stroom trok (v0.280.0)
             "nodig_sinds": None,    # wanneer er warmte bij moest: het ijkpunt
@@ -9726,7 +9846,7 @@ class ChargerCoach:
                 continue
             uit: dict[str, Any] = {}
             for sleutel in ("heat_w", "vol_kwh", "verbruik_kwh_h", "verbruik_uren", "kwh_sinds_vol", "kwh_sinds_echt",
-                            "stil_kwh_h", "stil_uren", "water_l"):
+                            "stil_kwh_h", "stil_uren", "water_l", "water_vol_l"):
                 try:
                     waarde = rij.get(sleutel)
                     uit[sleutel] = None if waarde is None else float(waarde)
@@ -9779,6 +9899,8 @@ class ChargerCoach:
             "stil_kwh_h": samen.get("stil_kwh_h"),
             "stil_uren": samen.get("stil_uren"),
             "water_l": samen.get("water_l"),
+            # En bij het laatste volle vat, ook zonder beurt (v0.302.0): wat er daarna getapt is.
+            "water_vol_l": samen.get("water_vol_l"),
             # Sinds wanneer de som niet klopt, en of `vol_kwh` uit één beurt komt (v0.280.0).
             "vat_onbekend": samen["vat_onbekend"].isoformat() if samen.get("vat_onbekend") else None,
             "vol_uit_beurt": bool(samen.get("vol_uit_beurt")),
@@ -20378,7 +20500,8 @@ class ChargerCoach:
                         "accu_kwh", "net_eur")
     # `zon_naloop_tot` (v0.271.0): een naloop die loopt maakt hij na een herstart af.
     # `hand_uit` en `hand_uit_tot` (v0.279.0): met de hand uit blijft na een herstart uit.
-    _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds", "zon_naloop_tot", "hand_uit", "hand_uit_tot")
+    # `zon_poging` (v0.302.0): de volgende poging op de zon pas na een half uur, ook na een herstart.
+    _BOILER_MOMENTEN = ("gestart", "gekeken", "nodig_sinds", "zon_naloop_tot", "hand_uit", "hand_uit_tot", "zon_poging")
     # En van een programma dat vrijgegeven is maar nog niet draait.
     _PROGRAMMA_MOMENTEN = ("vrijgegeven", "gedrukt", "gevraagd", "knop_weg", "offline_sinds", "aangezet")
 
