@@ -1095,6 +1095,19 @@ boiler_zon = vast_zonnig.kopie(
                     "getrokken_op": "2026-09-07T06:00:00", "runs": 3},
     begin="2026-09-07 07:55", duur_uren=12,
 )
+# Werkbon boiler-vermogen-zakt (v0.296.0): een klantwoning met een element van 2,4 tot 2,6 kW, waar het geleerde vermogen
+# in december zakte tot 1745,8 W. Elke beurt die de coach onderbrak (zon die wegvalt) deelde de kWh van de laatste
+# aanzetting door de tijd van allemaal. Hier drie dagen wisselende zon met een element van 2400 W, en dat te lage getal
+# als begin.
+boiler_zon_wolken = boiler_zon.kopie(
+    naam="boiler-zon-wolken",
+    uitleg="een element van 2400 W, geleerd 1745,8 W, drie dagen wisselende zon: het geleerde vermogen komt terug bij het element",
+    zon=Zon(wolken="wisselend"), boiler=Boiler(inhoud_kwh=3.0, element_w=2400.0),
+    boiler_geleerd={"heat_w": 1745.8, "vol_kwh": 6.0, "verbruik_kwh_h": 0.25,
+                    "kwh_sinds_vol": 0.0, "vol_sinds": "2026-09-07T06:00:00",
+                    "getrokken_op": "2026-09-07T06:00:00", "runs": 5},
+    duur_uren=58, gebeurtenissen=[("+1 12:30", "herstart", None)],
+)
 # En een stekker die het niet doet: er staat stroom op volgens Home Assistant,
 # maar er loopt niets. Dat hoort niemand pas onder de douche te merken.
 boiler_stekker_stuk = boiler_nacht.kopie(
@@ -2914,7 +2927,7 @@ ALLE = [
     vaatwasser_lokaal, vaatwasser_lokaal_deur, vaatwasser_lokaal_afstand_uit, vaatwasser_klep_dicht,
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
-    boiler_leert, boiler_nacht, boiler_zon, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
+    boiler_leert, boiler_nacht, boiler_zon, boiler_zon_wolken, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
     vaatwasser_accu_zomer, vaatwasser_accu_zomer_uit, vaatwasser_accu_uitloop, vaatwasser_accu_hard,
     boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,

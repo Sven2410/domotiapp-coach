@@ -2157,6 +2157,14 @@ if (vl := v("boiler-vooruitblik-grens")):
              and [x["start"] for x in _nacht(vb.get("15:30", []))] == [x["start"] for x in _nacht(vb["18:00"])], f"{vb}")
     controle("boiler-vooruitblik-grens: alleen uren onder de grens",
              all(scenarios.NACHT_ONDER_GRENS[int(x["start"][11:13])] <= 0.16 for b in vb.values() for x in b), f"{vb}")
+# Werkbon boiler-vermogen-zakt (v0.296.0): drie dagen wisselende zon met een element van 2400 W en een geleerd 1745,8 W.
+# Bij de bouw: oud zakte het naar 1468,3 W, nu 2400,0 W (en € 0,36 tegen € 0,39 voor de boiler).
+if (vl := v("boiler-zon-wolken")):
+    w = float(vl.boiler_geleerd.get("heat_w") or 0)
+    print(f"  boiler-zon-wolken: geleerd {w:.1f} W, {sum(1 for _, a in vl.boiler_schakels if a)}x aan, "
+          f"{vl.boiler_kwh:.2f} kWh (zon {vl.boiler_zon_kwh:.2f}) €{vl.boiler_betaald:.2f}")
+    controle("boiler-zon-wolken: het geleerde vermogen komt terug bij het element, ook met onderbroken beurten en een herstart",
+             abs(w - 2400.0) <= 0.05 * 2400.0, f"{w}")
 if (vr := v("boiler-gasgrens-restje")):
     print(f"  boiler-gasgrens-restje: {vr.boiler_kwh:.2f} kWh, {sum(1 for _, a in vr.boiler_schakels if a)}x aan, "
           f"regels {sorted({r for _, r, _o in vr.boiler_regels})}")

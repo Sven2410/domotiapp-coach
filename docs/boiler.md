@@ -475,3 +475,23 @@ zelf is gelijk: 5,60 kWh voor € 0,77, oud en nieuw.
 
 Niet gebouwd: hetzelfde voor een laadpaal met meer klaar-tijden.
 
+## Het geleerde vermogen uit dezelfde aanzettingen als de seconden (v0.296.0)
+
+Een klantwoning, december 2026: het geleerde vermogen van de boiler (`heat_w`) zakte van 2187,5 via 2024,8 en 1980,8 naar
+1745,8 W, terwijl het element 2,4 tot 2,6 kW trekt. Op 27-12 ging hij om 10:32 aan op zon, om 10:41 uit (de zon zakte
+onder `heat_w`), om 10:42 weer aan, en om 10:46 sloeg de thermostaat af.
+
+- **Waarom**: zet de coach een beurt halverwege uit, dan gaat `beurt_kwh` naar `kwh_sinds_vol` en weer op 0, maar
+  `draai_seconden` bleef staan. Bij het volle vat deelde `_async_boiler_vol` dus de kWh van de laatste aanzetting door de
+  tijd van allemaal: 0,18 kWh over 13 minuten, ongeveer 0,8 kW. Dat versterkt zichzelf: een lager vermogen laat
+  `boiler_zon` eerder aangaan, dan zakt de zon sneller onder het vermogen, en dan breekt de coach vaker af.
+- **Nu**: het vermogen is `kwh` (alles wat hij in deze beurt trok, dat niet verhuist) gedeeld door `draai_seconden`.
+  `draai_seconden` blijft doortellen, want de maat (wat meteen verwarmen gekost had) rekent ermee. `beurt_kwh` blijft
+  voor `vol_kwh`.
+- **Herstel**: wijkt het geleerde meer dan `BOILER_VERMOGEN_AFWIJKING` (een kwart) af van wat een volle beurt mat, dan
+  vervangt de meting het in plaats van een zesde mee te tellen. Anders duurde het vijf schone beurten.
+
+Proef 322 in test_coach.py (1,0 kWh in 25 minuten met een laatste aanzetting van 0,18 kWh: 2400 W, ook vanaf 1745,8;
+binnen een kwart gemiddeld): oud 1526,8 W. Virtueel `boiler-zon-wolken` (element 2400 W, geleerd 1745,8, drie dagen
+wisselende zon, een herstart): oud zakte het naar 1468,3 W, nu 2400,0 W, en de boiler kost € 0,36 in plaats van € 0,39.
+

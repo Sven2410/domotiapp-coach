@@ -773,6 +773,9 @@ AUTO_STORING = ("fault", "error", "storing")
 # zegt dat het niet lukte, hoe vaak hij het probeert, en hoe lang daartussen.
 # Home Connect doet er soms een minuut over om de nieuwe toestand te melden.
 START_WACHT = timedelta(minutes=3)
+# Wijkt het geleerde vermogen van een boiler meer dan dit deel af van wat een volle beurt mat, dan vervangt die meting
+# het (v0.296.0): het is dan een getal van vóór die versie, toen een onderbroken beurt het liet zakken.
+BOILER_VERMOGEN_AFWIJKING = 0.25
 START_POGINGEN = 2
 START_OPNIEUW = timedelta(minutes=5)
 # Zo vaak mag een druk op start niet aankomen (de verbinding dicht) voor de bewoner het hoort (v0.242.0).
@@ -9243,8 +9246,19 @@ class ChargerCoach:
             # wordt geteld of stilte nog te verklaren is; zie BOILER_VERDACHT.
             nieuw["getrokken_op"] = now
             n = max(0, min(METING_MAX_N, int(geleerd.get("runs") or 0)))
-            vermogen = sessie["beurt_kwh"] / (sessie["draai_seconden"] / 3600.0) * 1000.0
+            # Het vermogen uit dezelfde aanzettingen als de seconden (v0.296.0): alles wat hij in deze beurt trok
+            # (`kwh`), niet `beurt_kwh`. Dat laatste gaat naar `kwh_sinds_vol` als de coach de beurt onderbreekt, en de
+            # seconden bleven staan: dan deelde hij de kWh van de laatste aanzetting door de tijd van allemaal. In een
+            # klantwoning zakte het zo van 2187,5 naar 1745,8 W, met een element dat 2,4 tot 2,6 kW trekt; met een
+            # lager vermogen ging hij eerder aan op zon, brak de coach de beurt vaker af, en zakte het weer.
+            vermogen = sessie["kwh"] / (sessie["draai_seconden"] / 3600.0) * 1000.0
             oud_w = geleerd.get("heat_w")
+            # Wijkt het geleerde meer dan `BOILER_VERMOGEN_AFWIJKING` af van deze meting, dan vervangen in plaats van
+            # middelen: dat is een getal van de oude som, en anders duurde het vijf schone beurten.
+            if oud_w and abs(float(oud_w) - vermogen) > BOILER_VERMOGEN_AFWIJKING * vermogen:
+                _LOGGER.info("%s: geleerd vermogen %.0f W wijkt af van de beurt (%.0f W); vervangen",
+                             device_id, float(oud_w), vermogen)
+                oud_w = None
             nieuw["heat_w"] = round(
                 (oud_w * n + vermogen) / (n + 1) if oud_w and n else vermogen, 1
             )
