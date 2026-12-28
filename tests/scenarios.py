@@ -1953,6 +1953,22 @@ batterij_volle_beurt_laatste = batterij_volle_beurt_zelf.kopie(
                       meter=False, rte_opgegeven=0.736, eigen_nul=True, zelf_nul=True, knop_weg=True,
                       knop_terug_s=14.0, wekelijks_vol_dag=3, laatste_zelf=(98.0, 1000.0), **ANKER_SENSOR),
 )
+# Boven zijn eigen laadgrens laadt de batterij zelf (v0.297.0). Een klantwoning op 27-12-2026: Nu vol laden tot 95%, klaar op
+# 94%, en daarna laadde de Anker zelf met 2,5 kW door tot 100%, wat de coach ook zei. Om 08:26 op 96% kwam de kritieke
+# melding "volgt de coach niet". Geen volle beurt deze week.
+batterij_laadt_zelf_door = batterij_volle_beurt_zelf.kopie(
+    naam="batterij-laadt-zelf-door",
+    uitleg="Nu vol laden tot de laadgrens van 95, en daarna laadt de batterij zelf met 2,5 kW door tot 100%: geen kritiek",
+    batterij=Batterij(soc=80.0, capaciteit_kwh=14.5, max_laden_w=3500.0, max_ontladen_w=3500.0, soc_max=95.0,
+                      meter=False, rte_opgegeven=0.736, eigen_nul=True, zelf_nul=True, knop_weg=True,
+                      knop_terug_s=14.0, laatste_zelf=(94.0, 2500.0), **ANKER_SENSOR),
+    begin="2026-10-25 09:30:40", duur_uren=2.0, gebeurtenissen=[("09:35", "batterij_vol_laden", True)],
+)
+batterij_laadt_zelf_door_herstart = batterij_laadt_zelf_door.kopie(
+    naam="batterij-laadt-zelf-door-herstart",
+    uitleg="hetzelfde, met een herstart van Home Assistant terwijl hij boven zijn laadgrens zelf doorlaadt",
+    gebeurtenissen=[("09:35", "batterij_vol_laden", True), ("10:25", "herstart", None)],
+)
 batterij_volle_beurt_laatste_herstart = batterij_volle_beurt_laatste.kopie(
     naam="batterij-volle-beurt-laatste-herstart",
     uitleg="hetzelfde, met een herstart van Home Assistant midden in die laatste procent",
@@ -2174,6 +2190,7 @@ BATTERIJ = [
     batterij_reserve, batterij_negatief, batterij_volle_beurt, batterij_volle_beurt_schuift, batterij_volle_beurt_vast,
     batterij_volle_beurt_donker, batterij_volle_beurt_zelf, batterij_volle_beurt_zonder_net,
     batterij_volle_beurt_zonder_net_herstart, batterij_volle_beurt_laatste, batterij_volle_beurt_laatste_herstart,
+    batterij_laadt_zelf_door, batterij_laadt_zelf_door_herstart,
     batterij_volle_beurt_zonder_net_zaterdag, batterij_volle_beurt_te_traag, batterij_paal, batterij_paal_stopt, batterij_sprong,
     batterij_meter_weg, batterij_herstart, batterij_anker_sensor, batterij_uurlast,
     batterij_klapperlast, batterij_wisselende_last, batterij_zonder_rendement,

@@ -3495,3 +3495,25 @@ poging en om 17:07:43 de kritieke melding; nu geen van beide, en één regel in 
 op 99% nog zelf, dus de beurt sluit op 99% zoals altijd; het vol op 100% staat in proef 318 in test_coach.py (op 99% met
 2 kW en het plan stand-by blijft de laadgrens op 100 tot de accustand 100 zegt; met 200 W, of met netladen van de coach,
 vol op 99%; na een half uur toch vol, ook met een herstart na twintig minuten).
+
+### Boven zijn eigen laadgrens, en na Nu vol laden (v0.297.0)
+
+Een klantwoning op 27-12-2026. De bewoner tikte om 21:51 op Nu vol laden (tot 95%, de laadgrens van de Anker). Om 08:16 op
+94% was dat klaar, en daarna laadde de Anker zelf door, 2,5 kW van het net, boven zijn eigen laadgrens, tot hij om 08:32 op
+100% stond. De coach probeerde het om 08:19 opnieuw en gaf om 08:26 op 96% de kritieke melding "volgt de coach niet". Pas op
+99% greep `VOL_ZELF`. Het was de derde keer in drie maanden (27-10, 24-11, 27-12). Waarom de Anker dat doet is niet gemeten.
+
+- **Boven zijn eigen laadgrens is het de batterij zelf.** Staat de accu boven de laadgrens die de klant opgaf
+  (`charge_limit`, `soc_max` onder 100), en laadt hij van het net terwijl de coach geen netladen of maximaal laden vraagt,
+  dan is dat `VOL_ZELF`: geen nieuwe poging, geen kritiek, één regel in de geschiedenis ("laadt zelf door boven zijn
+  laadgrens van 95%"). Hooguit `VOL_ZELF_MAX`; duurt het langer, dan de kritiek zoals altijd.
+- **Na Nu vol laden** (`vol_eind`, in het geheugen): Nu vol laden stopt op de laadgrens min `VOL_MARGE` (94%). Een half uur
+  daarna telt ook `VOL_ZELF` onder de laadgrens, net als na een volle beurt (`full_at`). De regel zegt dan "laadt na het
+  vol laden zelf door".
+- Zonder opgegeven laadgrens blijft het zoals het was. Een batterij die midden in de accu niet volgt (60%, of 94% zonder Nu
+  vol laden vlak ervoor) krijgt de kritiek zoals altijd.
+
+Proef 323 in test_coach.py (op 96% met een herstart; op 60%; op 97% langer dan een half uur; na Nu vol laden op 94%, en
+94% zonder). Virtueel `batterij-laadt-zelf-door` en `-herstart` (een Anker met laadgrens 95 die na Nu vol laden zelf met
+2,5 kW doorlaadt tot 100%): oud de kritiek om 10:39, nu één regel om 10:30; van het net evenveel.
+

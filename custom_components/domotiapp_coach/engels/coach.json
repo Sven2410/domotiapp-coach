@@ -383,5 +383,7 @@
   "De coach zette {naam} aan om hem te kunnen starten.": "The coach turned {naam} on so it could start it.",
   "De coach zette hem op afstand aan, maar de startknop kwam niet terug. Kijk of starten op afstand aan staat.": "The coach turned it on remotely, but the start button did not come back. Check that remote start is on.",
   "Aanzetten op afstand lukte niet. Zet de machine aan en kijk of starten op afstand aan staat.": "Turning it on remotely did not work. Turn the machine on and check that remote start is on.",
-  "verwarmt voor {wanneer}": "heats for {wanneer}"
+  "verwarmt voor {wanneer}": "heats for {wanneer}",
+  "{naam} laadt zelf door boven zijn laadgrens van {pct}%; de coach laat hem dat afmaken.": "{naam} is charging on its own above its charge limit of {pct}%; the coach lets it finish.",
+  "{naam} laadt na het vol laden zelf door; de coach laat hem dat afmaken.": "{naam} keeps charging on its own after the full charge; the coach lets it finish."
 }

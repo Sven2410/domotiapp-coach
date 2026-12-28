@@ -23602,6 +23602,88 @@ w322b = vol322(2300.0).get("heat_w")
 controle("een geleerd vermogen binnen een kwart van de meting wordt gemiddeld, zoals altijd",
          w322b is not None and abs(float(w322b) - (2300.0 * 5 + 2400.0) / 6) < 1.0, f"{w322b}")
 
+
+# --- Proef 323: boven zijn eigen laadgrens laadt de batterij zelf (v0.297.0) ---------------------------------------------
+# Een klantwoning op 27-12-2026: na Nu vol laden tot 95% (klaar op 94%) laadde de Anker zelf door tot 100%, met 2,5 kW van
+# het net, en om 08:26 op 96% kwam de kritieke melding "volgt de coach niet". De derde keer in drie maanden.
+print("\nProef 323: boven zijn eigen laadgrens laadt de batterij zelf (v0.297.0)")
+logging.disable(logging.CRITICAL)
+
+
+def zet323(soc, watt=2500):
+    hass, store, coach = bouw(huis75(soc="90", afname=3000.0), instellingen(devices=[LAADPAAL, BATTERIJ]))
+    asyncio.run(ronde75(hass, coach, NU79))
+    hass.states.zet("number.batterij_laadgrens", "95")
+    hass.states.zet("sensor.batterij_soc", str(soc))
+    hass.states.zet("sensor.batterij_vermogen", {"state": str(watt), "attributes": {"unit_of_measurement": "W"}})
+    return {"hass": hass, "store": store, "coach": coach}
+
+
+def ronde323(geval, minuten, stand=coachmod.NUL):
+    geval["coach"]._batterij_sessie("dev-batterij")["besluit"] = coachmod.Besluit(stand)
+    return asyncio.run(ronde75(geval["hass"], geval["coach"], NU79 + dt.timedelta(minutes=minuten)))
+
+
+def meld323(geval):
+    return [(g.get("kind"), g.get("message") or "") for g in meldingen216(geval["hass"])
+            if any(w in (g.get("message") or "") for w in ("volgt de coach niet", "laadgrens van", "zelf door"))]
+
+
+# a. Op 96%, boven zijn laadgrens van 95, met 2,5 kW van het net terwijl de coach nul wil; een herstart na 15 minuten.
+a323 = zet323(96)
+redenen323 = [ronde323(a323, m).get("reason") or "" for m in range(1, 15)]
+coach323 = herstart213(a323["hass"])
+asyncio.run(coach323._async_geheugen_laden())
+a323["coach"] = coach323
+redenen323 += [ronde323(a323, m).get("reason") or "" for m in range(16, 27)]
+m323 = meld323(a323)
+print(f"  op 96% boven de laadgrens van 95, 25 minuten: {m323}")
+controle("boven zijn eigen laadgrens: geen kritiek en geen nieuwe poging, ook niet na een herstart",
+         not [k for k, _ in m323 if k == "kritiek"] and not [r for r in redenen323 if "probeert het opnieuw" in r],
+         f"{m323} {redenen323[-2:]}")
+controle("en één regel in de geschiedenis: hij laadt zelf door boven zijn laadgrens",
+         len([x for _, x in m323 if "boven zijn laadgrens van 95%" in x]) == 1, f"{m323}")
+
+# b. Dezelfde batterij op 60%: dat is niet volgen, en dan de kritiek zoals altijd.
+b323 = zet323(60)
+for m in range(1, 16):
+    ronde323(b323, m)
+mb323 = meld323(b323)
+controle("op 60% van het net terwijl de coach nul wil: de kritiek zoals altijd",
+         [k for k, x in mb323 if k == "kritiek" and "volgt de coach niet" in x], f"{mb323}")
+
+# c. Op 97% langer dan `VOL_ZELF_MAX`: dan toch de kritiek.
+c323 = zet323(97)
+eerst323 = []
+for m in range(1, 46):
+    ronde323(c323, m)
+    if m == 30:
+        eerst323 = [k for k, _ in meld323(c323) if k == "kritiek"]
+mc323 = meld323(c323)
+controle("op 97% langer dan een half uur: na dat half uur toch de kritiek",
+         not eerst323 and [k for k, x in mc323 if k == "kritiek" and "volgt de coach niet" in x], f"{eerst323} {mc323}")
+
+# d. Nu vol laden tot 95% eindigt op 94%, en daarna laadt hij zelf door: ook dat stuk onder de laadgrens.
+d323 = zet323(94)
+d323["coach"]._boost.add("dev-batterij")
+ronde323(d323, 1, coachmod.MAX_LADEN)
+eind323 = d323["coach"]._batterij_sessie("dev-batterij").get("vol_eind")
+redenen323d = [ronde323(d323, m).get("reason") or "" for m in range(2, 16)]
+md323 = meldingen323d = meld323(d323)
+print(f"  Nu vol laden klaar op 94% om {eind323}, daarna zelf door: {md323}")
+controle("na Nu vol laden op 94% en zelf door: geen kritiek en geen nieuwe poging",
+         eind323 is not None and not [k for k, _ in md323 if k == "kritiek"]
+         and not [r for r in redenen323d if "probeert het opnieuw" in r], f"{eind323} {md323}")
+controle("en de regel zegt dat hij na het vol laden zelf doorlaadt, niet dat hij boven zijn laadgrens zit",
+         [x for _, x in meldingen323d if "na het vol laden zelf door" in x]
+         and not [x for _, x in meldingen323d if "boven zijn laadgrens" in x], f"{meldingen323d}")
+# Zonder Nu vol laden vlak ervoor telt 94% niet: dat is onder de laadgrens.
+e323 = zet323(94)
+for m in range(1, 16):
+    ronde323(e323, m)
+controle("op 94% zonder Nu vol laden vlak ervoor: de kritiek zoals altijd",
+         [k for k, x in meld323(e323) if k == "kritiek" and "volgt de coach niet" in x], f"{meld323(e323)}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
