@@ -2452,6 +2452,10 @@ for naam, vl in V.items():
                  wissels_b <= max(6, uren / 2), f"{wissels_b} in {uren:.0f} uur")
     # De laadgrens mag hoger staan als de coach hem voor de volle beurt schreef.
     hoogste = max([bat.soc_max] + [g for _, g in vl.bat_grenzen])
+    # Een batterij die zelf doorlaadt tot 100% (`laatste_zelf`, v0.297.0) gaat over zijn eigen laadgrens heen: dat is de
+    # batterij, niet de coach.
+    if bat.laatste_zelf and naam.startswith("batterij-laadt-zelf-door"):
+        hoogste = 100.0
     # Een batterij die zelf iets gebruikt dat in geen sensor staat (`eigen_w`, v0.255.0) zakt stil onder zijn vloer; dat
     # is wat die scenario's laten zien. De coach ziet het niet, dus ook het kasboek, de vergelijking zonder batterij en
     # de optimizer rekenen zonder die 130 W (in 30 uur 3,9 kWh, met de coach van v0.254.0 net zo duur: € 7,08).
@@ -2472,6 +2476,8 @@ for naam, vl in V.items():
     # 's nachts tot 76% voor een ochtend die maar 400 W vraagt (€ 21,90 tegen € 19,64; met de code van voor v0.221.0
     # € 21,77): elke puls wekt een ronde die hem ziet. Dat staat open; zonder de puls klopt het (€ 19,49 tegen 19,56).
     zon_fout = zon_fout or naam == "uitschieter-hele-amps"
+    # Nu vol laden (v0.297.0, `batterij-laadt-zelf-door`): de bewoner vraagt hem nu vol, wat de prijs ook is.
+    zon_fout = zon_fout or naam.startswith("batterij-laadt-zelf-door")
     if bat.wekelijks_vol_dag is None and not nalopen and not zon_fout and not eigen:
         controle(f"{naam}: de batterij maakt de dag niet duurder",
                  vl.bat_kosten_met <= vl.bat_kosten_zonder + 0.02,
@@ -3053,6 +3059,18 @@ for naam in ("batterij-volle-beurt-zonder-net", "batterij-volle-beurt-zonder-net
                  f"{[m for _, m in vl.meldingen]}")
 # De laatste procent maakt de batterij zelf af (v0.290.0). De eigen woning op 23-12-2026: de coach rekende 99% als vol,
 # probeerde het opnieuw en gaf om 14:30:36 een kritieke melding, 23 seconden voor de Anker zelf op 100% stond.
+# Boven zijn eigen laadgrens laadt de batterij zelf (v0.297.0). Bij de bouw: oud om 10:39 de kritieke melding "volgt de coach
+# niet", nu één regel om 10:30 en geen kritiek; van het net evenveel (€ 0,958).
+for naam in ("batterij-laadt-zelf-door", "batterij-laadt-zelf-door-herstart"):
+    if (vl := v(naam)):
+        regels = [(str(g.get("at"))[11:16], g.get("kind"), g.get("message") or "") for g in vl.geschiedenis
+                  if "Thuisbatterij" in (g.get("message") or "") and g.get("kind") in ("kritiek", "melding")]
+        boven = max((r[3] for r in vl.bat_verloop), default=0.0)
+        print(f"  {naam}: tot {boven:.1f}%, {regels}")
+        controle(f"{naam}: de batterij laadt zelf door tot 100%, en daar komt geen kritiek over",
+                 boven >= 99.5 and not [r for r in regels if r[1] == "kritiek"], f"{boven} {regels}")
+        controle(f"{naam}: wel één regel in de geschiedenis dat hij zelf doorlaadt",
+                 len([r for r in regels if "zelf door" in r[2]]) == 1, f"{regels}")
 for naam in ("batterij-volle-beurt-laatste", "batterij-volle-beurt-laatste-herstart"):
     if (vl := v(naam)):
         terug = next((t_ for t_, g in vl.bat_grenzen if g < 100.0

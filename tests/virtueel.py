@@ -2652,6 +2652,10 @@ class Wereld:
             # De bewoner zet de stekker van de boiler zelf om, met de knop of de app, buiten de coach om (v0.279.0).
             self.boiler.aan = bool(arg)
             return "de boiler met de hand aan" if arg else "de boiler met de hand uit"
+        if actie == "batterij_vol_laden":
+            # Nu vol laden op de batterijkaart (v0.297.0).
+            coach.async_boost("batterij", bool(arg))
+            return "Nu vol laden aan" if arg else "Nu vol laden uit"
         if actie == "boiler_opwarmen":
             # Nu opwarmen op de boilerkaart (v0.276.0).
             coach.async_boost("boiler", bool(arg))
@@ -3222,7 +3226,7 @@ def draai(s: Scenario, toon: bool = False) -> Verloop:
                 if toon:
                     print(f"{nu:%a %H:%M}  >> {tekst}")
                 # Een knop of een kabel wekt de coach meteen, net als in HA.
-                if actie in ("pauze", "snelladen", "kabel_uit", "kabel_in", "boiler_opwarmen"):
+                if actie in ("pauze", "snelladen", "kabel_uit", "kabel_in", "boiler_opwarmen", "batterij_vol_laden"):
                     laatste_ronde = None
             wereld.meet()
             wereld.publiceer(hass)
