@@ -1809,6 +1809,11 @@ class Forecast:
     # De thuisbatterij als derde bron (v0.281.0): per blok wat ze kan geven voor een programma, en tegen welke prijs.
     # Leeg is geen accu, of een apparaat dat er niet uit mag; zie `AccuUur`.
     accu: tuple["AccuUur", ...] = ()
+    # De zon die een apparaat hoger in de voorrang bij zon al krijgt (v0.302.0): (van, tot, kWh) per blok van zijn plan,
+    # voor de boiler. `overschot_tussen` haalt het eraf. Een bewoner van een klantwoning op 28-12-2026: "Ik zie dat je
+    # de boiler morgen om 12u ingepland hebt, wanneer er veel zonopwek is. Toch gaat dan ook de accu laden." Leeg is
+    # zoals het was.
+    zon_bezet: tuple[tuple[datetime, datetime, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1926,7 +1931,27 @@ def overschot_tussen(forecast: Forecast, van: datetime, tot: datetime) -> float:
         stuk = echte_uren(begin, einde)
         if stuk <= 0:
             continue
-        totaal += max(0.0, zon_tussen(forecast, begin, einde) - forecast.house_kwh.get(uur.hour, 0.0) * stuk)
+        over = max(0.0, zon_tussen(forecast, begin, einde) - forecast.house_kwh.get(uur.hour, 0.0) * stuk)
+        if forecast.zon_bezet:
+            over = max(0.0, over - _bezet_tussen(forecast.zon_bezet, begin, einde))
+        totaal += over
+    return totaal
+
+
+def _bezet_tussen(bezet: tuple[tuple[datetime, datetime, float], ...], van: datetime, tot: datetime) -> float:
+    """Wat er van de zon tussen twee momenten al naar een apparaat hoger in de voorrang gaat, in kWh (v0.302.0).
+
+    Elk blok naar rato van de tijd die het met dit stuk deelt.
+    """
+    totaal = 0.0
+    for begin, einde, kwh in bezet:
+        lengte = echte_uren(begin, einde)
+        if lengte <= 0 or kwh <= 0:
+            continue
+        a, b = max(begin, van, key=_echt), min(einde, tot, key=_echt)
+        samen = echte_uren(a, b)
+        if samen > 0:
+            totaal += kwh * samen / lengte
     return totaal
 
 
@@ -5752,6 +5777,15 @@ BOILER_KIJKEN = timedelta(hours=3)
 # dichtbij was.
 BOILER_KRUIMEL = 0.05
 
+# Hoeveel liter er sinds een vol vat getapt moet zijn voordat dat vat niet meer vers vol telt (v0.302.0), met een
+# watermeter. Een bewoner van een klantwoning op 27-12-2026, die net gedoucht had: "Ik wil dus aanraden om vaker te
+# controleren wat de staat is van de boiler. Niet 3 uur wachten." Een handenwasser of een glas water haalt dit niet.
+BOILER_TAP_L = 10.0
+
+# Hoe vaak de coach een vol vat op de zon laat proberen (v0.302.0, `zon-poging`): de thermostaat beslist, en een vat dat
+# niets vraagt kost alleen een schakeling. Hooguit eens per half uur.
+BOILER_ZON_POGING = timedelta(minutes=30)
+
 # Hoe vaak de coach vergeefs stroom mag geven voordat hij ermee ophoudt: er
 # stond stroom op, er moest verwarmd worden, en er liep niets. Dan is er iets
 # met de stekker of de schakelaar en heeft doorproberen geen zin. Elk
@@ -5869,10 +5903,59 @@ class Boiler:
     # De som klopte niet (v0.280.0): een proef trok stroom terwijl hij "genoeg" zei. Dan rekent hij met een heel vat, min
     # wat er sindsdien in ging (`kwh_sinds_vol` telt dan vanaf dat moment), tot hij weer een vol vat meet.
     vat_onbekend: bool = False
+    # Hoeveel liter er sinds het laatste volle vat getapt is (v0.302.0), met een watermeter; None is geen meter.
+    getapt_l: float | None = None
+    # Of de coach het vat nu op de zon mag laten proberen (v0.302.0, `BOILER_ZON_POGING`): de vorige poging is lang
+    # genoeg geleden.
+    zon_poging_mag: bool = False
 
 
-# De regels waarmee de coach een boiler op de zon aanzet (v0.271.0).
-BOILER_ZON_REGELS = ("zon", "zon-drempel", "zon-naloop")
+# De regels waarmee de coach een boiler op de zon aanzet (v0.271.0), en de poging op een vol vat (v0.302.0).
+BOILER_ZON_REGELS = ("zon", "zon-drempel", "zon-naloop", "zon-poging")
+
+
+def boiler_vers_vol(now: datetime, boiler: "Boiler") -> bool:
+    """Of het vat net gemeten vol is, zodat er niets bij hoeft (`BOILER_KIJKEN`).
+
+    Sinds v0.302.0 niet meer na `BOILER_TAP_L` liter uit de watermeter: wie net gedoucht heeft, wacht geen drie uur.
+    """
+    if boiler.vol_sinds is None or echte_duur(boiler.vol_sinds, now) >= BOILER_KIJKEN:
+        return False
+    return not (boiler.getapt_l is not None and boiler.getapt_l >= BOILER_TAP_L)
+
+
+def _boiler_zon_poging(now: datetime, boiler: "Boiler", surplus_w: float | None, piek: bool) -> Decision | None:
+    """Een vol vat op de zon laten proberen, of None (v0.302.0, werkbon boiler-zon-na-tappen).
+
+    De som zegt "genoeg", maar op de zon beslist de thermostaat: draagt het overschot het hele element, dan krijgt de
+    boiler stroom. Vraagt hij niets, dan meet de coach een vol vat en gaat de stroom eraf; vraagt hij wel, dan gaat er
+    zon in die anders naar het net ging. Een bewoner van een klantwoning op 27-12-2026, na het douchen met 3 kW
+    teruglevering: "Toch heb ik net gedoucht, maar laadt de boiler nog niet bij." Hooguit eens per half uur
+    (`zon_poging_mag`), en niet in de avondpiek van een vast contract (`piek`).
+    """
+    heat = boiler.heat_w
+    if not heat or piek:
+        return None
+    loopt = boiler.zon_draait and boiler.on
+    # Zonder meting (net na een herstart) loopt een poging die liep door tot de meter er weer is, zoals een naloop.
+    if surplus_w is None and loopt:
+        return Decision(
+            True, 0,
+            t("Hij warmt op de zon; na de herstart wacht de coach op de meter."),
+            plan=t("Vraagt hij niets, dan gaat de stroom er meteen weer af."),
+            rule="zon-poging",
+        )
+    if surplus_w is None or surplus_w < heat:
+        return None
+    if not (boiler.zon_poging_mag or loopt):
+        return None
+    return Decision(
+        True, 0,
+        t("Er is {kw} zon over, genoeg voor het hele element. Wat de boiler nog aanneemt, komt uit de zon.",
+          kw=_kw(surplus_w)),
+        plan=t("Vraagt hij niets, dan gaat de stroom er meteen weer af."),
+        rule="zon-poging",
+    )
 
 
 def boiler_zon_instelling(device: dict) -> dict:
@@ -6096,7 +6179,7 @@ def boiler_nodig(
     # 19-09-2026 in `boiler-nacht`: drie keer aan en uit binnen tien minuten,
     # met een valse melding dat er geen stroom liep. Bij het volgende
     # kijkmoment telt de som weer.
-    if vers_telt and boiler.vol_sinds is not None and echte_duur(boiler.vol_sinds, now) < BOILER_KIJKEN:
+    if vers_telt and boiler_vers_vol(now, boiler):
         return 0.0
 
     # De som klopte niet (v0.280.0): een proef trok stroom terwijl hij "genoeg" zei. Dan een heel vat, zoals hieronder
@@ -6270,13 +6353,16 @@ def plan_boiler(
     # verder nog weinig van deze boiler weet. Zonder deze regel stond een
     # boiler die bij het installeren toevallig vol was elke vijf minuten aan en
     # uit; gezien op 19-09-2026 in `boiler-leert`.
-    vers_vol = boiler.vol_sinds is not None and echte_duur(boiler.vol_sinds, now) < BOILER_KIJKEN
+    vers_vol = boiler_vers_vol(now, boiler)
+    piek_nu = piek_dicht(prices) and in_evening_peak(now)
 
     # De eerste keer weet hij niets: geen vermogen en geen vol vat. Dan niet
     # rekenen maar meten. Zodra er één volle beurt in zit kan hij plannen,
     # ook zonder te weten hoe snel het leegloopt; zie `boiler_nodig`.
     if boiler.heat_w is None or nodig is None:
         if vers_vol:
+            if (poging := _boiler_zon_poging(now, boiler, surplus_w, piek_nu)) is not None:
+                return poging
             return Decision(
                 False, 0,
                 t("Het vat was net nog vol, dus er hoeft niets bij. Zodra er een keer warmte in moet meet de coach hoeveel hij trekt."),
@@ -6321,7 +6407,9 @@ def plan_boiler(
 
     if nodig <= max(SCHIJF_MINIMUM, BOILER_KRUIMEL * boiler.vol_kwh):
         # Te weinig om voor aan te zetten: het vat is zo goed als vol en de
-        # thermostaat zou de warmte niet eens aannemen.
+        # thermostaat zou de warmte niet eens aannemen. Behalve op de zon (v0.302.0): dan beslist de thermostaat.
+        if (poging := _boiler_zon_poging(now, boiler, surplus_w, piek_nu)) is not None:
+            return poging
         return Decision(
             False, 0,
             t("Er zit genoeg warm water in voor {wanneer}.", wanneer=_wanneer(einde, now)) if einde is not None
@@ -6352,7 +6440,7 @@ def plan_boiler(
     # De zon van nu. De eigenaar op 19-09-2026: vullen met wat er over is, want het
     # vat is de goedkoopste plek om overschot in te stoppen en hij slaat zelf
     # af zodra hij vol is. Sinds v0.271.0 ook vanaf een eigen drempel, met hysterese en naloop.
-    zon = boiler_zon(now, boiler, surplus_w, piek=(piek_dicht(prices) and in_evening_peak(now)) or duur_net)
+    zon = boiler_zon(now, boiler, surplus_w, piek=piek_nu or duur_net)
     if zon is not None:
         return zon
 

@@ -772,6 +772,10 @@ class Boiler:
     stekker_werkt: bool = True
     # Op welke fase het element hangt (0, 1, 2; v0.301.0, de fasetest). None: over de fasen zoals de rest van het huis.
     fase: int | None = None
+    # Een watermeter (v0.302.0): zoveel liter per kWh die er getapt wordt, of None: geen meter. Een douche van 50 liter
+    # haalt in een klantwoning ongeveer 2 kWh uit het vat.
+    liter_per_kwh: float | None = None
+    water_l: float = 75274.0
 
     # toestand
     aan: bool = False
@@ -799,6 +803,8 @@ class Boiler:
             if sleutel not in self.getapt and nu >= moment:
                 self.getapt.add(sleutel)
                 self.inhoud_kwh = max(0.0, self.inhoud_kwh - kwh)
+                if self.liter_per_kwh:
+                    self.water_l += kwh * self.liter_per_kwh
 
         watt = 0.0
         if self.aan and self.stekker_werkt and self.vraagt:
@@ -1696,6 +1702,7 @@ E = {
     "vw_teller": "sensor.v_vaatwasser_teller",
     "boiler_vermogen": "sensor.v_boiler_vermogen",
     "boiler_switch": "switch.v_boiler",
+    "water": "sensor.v_water",
     "airco_klimaat": "climate.v_airco",
     "airco_vermogen": "sensor.v_airco_vermogen",
     "airco_buiten": "sensor.v_buiten",
@@ -1742,6 +1749,9 @@ def instellingen(s: Scenario) -> dict:
             "peak_today": E["zon_piek"],
         } if s.voorspeller != "geen" else {},
     }
+    if s.boiler is not None and s.boiler.liter_per_kwh:
+        # De watermeter bij Contract (v0.302.0).
+        bronnen["meters"] = {"water_enabled": True, "water": E["water"]}
     salderen = s.contract.endswith("salderen")
     if s.pt is not None:
         contract = {"type": "fixed", "netting": False, "country": "PT", "pt": s.pt}
@@ -2440,6 +2450,8 @@ class Wereld:
         if self.boiler is not None:
             z(E["boiler_switch"], "on" if self.boiler.aan else "off")
             z(E["boiler_vermogen"], w(f"{self.boiler_w:.0f}", "W"))
+            if self.boiler.liter_per_kwh:
+                z(E["water"], w(f"{self.boiler.water_l / 1000.0:.3f}", "m³"))
         if self.airco is not None:
             z(E["airco_klimaat"], {"state": self.airco.hvac, "attributes": {
                 "hvac_modes": ["off", "heat", "cool", "dry", "fan_only"],

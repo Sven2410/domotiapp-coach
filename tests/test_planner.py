@@ -4421,5 +4421,89 @@ controle("met de bewoner, drie fasen: drie", ft91.sprong_fase({"l1": 700.0, "l2"
 controle("een voorstel na twee keer dezelfde fase", ft91.voorstel(["l2", "l2"]) == "l2" and ft91.voorstel(["l2"]) is None, "")
 controle("geen voorstel als een waarneming iets anders zegt", ft91.voorstel(["l2", "l2", "l1"]) is None, "")
 
+print("=== 92. de boiler: na tappen niet drie uur wachten, op de zon beslist de thermostaat, en zon die de batterij krijgt (v0.302.0) ===")
+# Werkbon boiler-zon-na-tappen: een klantwoning op 27-12-2026, het vat vol om 10:50, een douche van 50 liter om 11:00, en
+# van 11:25 tot 13:40 2,5 tot 3,6 kW teruglevering terwijl de boiler uit bleef ("genoeg", drie uur na een vol vat).
+N92 = dt.datetime(2026, 12, 27, 11, 25)
+V92 = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 27, 17, 30))
+B92 = planner.Boiler(heat_w=2400.0, vol_kwh=6.0, verbruik_kwh_h=0.3, vol_sinds=dt.datetime(2026, 12, 27, 10, 50),
+                     zon_poging_mag=True)
+
+
+def b92(boiler, surplus=None, now=N92, prijzen=None, w=V92):
+    return planner.plan_boiler(now, prijzen or [], planner.Tariff(buy=0.25), planner.Forecast(), w, boiler,
+                               surplus_w=surplus)
+
+
+controle("vers vol: binnen drie uur na een vol vat, zonder watermeter of met minder dan 10 liter getapt",
+         planner.boiler_vers_vol(N92, B92) and planner.boiler_vers_vol(N92, dataclasses.replace(B92, getapt_l=5.0)), "")
+controle("50 liter getapt: niet meer vers vol, en de som rekent zoals altijd",
+         not planner.boiler_vers_vol(N92, dataclasses.replace(B92, getapt_l=50.0))
+         and planner.boiler_nodig(N92, B92, V92.deadline) == 0.0
+         and abs(planner.boiler_nodig(N92, dataclasses.replace(B92, getapt_l=50.0), V92.deadline) - 6.67 * 0.3) < 0.01,
+         f"{planner.boiler_nodig(N92, dataclasses.replace(B92, getapt_l=50.0), V92.deadline)}")
+controle("en drie uur na een vol vat telt het vat ook met een watermeter niet meer vers vol",
+         not planner.boiler_vers_vol(dt.datetime(2026, 12, 27, 13, 50), dataclasses.replace(B92, getapt_l=0.0)), "")
+p92 = b92(B92, surplus=3000.0)
+controle("vers vol en 3 kW over: een poging op de zon, de thermostaat beslist",
+         p92.charge and p92.rule == "zon-poging" and "3,0 kW" in p92.reason, f"{p92}")
+controle("na 50 liter rekent de som tot de klaar-tijd (2 kWh), en dan is 3 kW over gewoon zon",
+         b92(dataclasses.replace(B92, getapt_l=50.0), surplus=3000.0).rule == "zon", "")
+controle("en na 50 liter met een som die genoeg zegt (klaar-tijd vlakbij): ook een poging",
+         b92(dataclasses.replace(B92, getapt_l=50.0), surplus=3000.0,
+             w=planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 27, 11, 40))).rule == "zon-poging", "")
+controle("2 kW over draagt het element van 2,4 kW niet: genoeg", b92(B92, surplus=2000.0).rule == "genoeg"
+         and not b92(B92, surplus=2000.0).charge, "")
+controle("geen meting (net na een herstart): genoeg", b92(B92).rule == "genoeg", "")
+controle("de vorige poging minder dan een half uur geleden: genoeg",
+         b92(dataclasses.replace(B92, zon_poging_mag=False), surplus=3000.0).rule == "genoeg", "")
+controle("maar een poging die loopt, loopt door zolang de zon het element draagt",
+         b92(dataclasses.replace(B92, zon_poging_mag=False, on=True, zon_draait=True), surplus=3000.0).rule == "zon-poging"
+         and b92(dataclasses.replace(B92, zon_poging_mag=False, on=True, zon_draait=True), surplus=2000.0).rule == "genoeg", "")
+controle("in de avondpiek van een vast contract geen poging (eis 4)",
+         b92(dataclasses.replace(B92, vol_sinds=dt.datetime(2026, 12, 27, 17, 0)), surplus=3000.0,
+             now=dt.datetime(2026, 12, 27, 18, 30), w=planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 28, 7, 0))).rule
+         == "genoeg", "")
+controle("een vat dat de coach nog niet kent (vol, geen vermogen geleerd): geen poging",
+         b92(dataclasses.replace(B92, heat_w=None), surplus=3000.0).rule == "genoeg", "")
+controle("geen stroom gezien (de stekker): geen poging", b92(dataclasses.replace(B92, vergeefs=3), surplus=3000.0).rule == "geen-stroom", "")
+
+# Werkbon boiler-zon-na-voorrang: een klantwoning op 28-12-2026 om 16:44. Morgen om 12:00 2,6 kWh zon, het huis 0,4, en
+# de batterij hoger in de voorrang laadt in dat uur 2,2 kWh op zon. De boiler plande dezelfde zon.
+N92b = dt.datetime(2026, 12, 28, 16, 44)
+D92 = dt.datetime(2026, 12, 29)
+ZON92 = {D92.replace(hour=u): k for u, k in {10: 1.0, 11: 2.0, 12: 3.0, 13: 2.0, 14: 1.0}.items()}
+F92 = planner.Forecast(solar_kwh=ZON92, house_kwh={u: 0.4 for u in range(24)})
+BEZET92 = ((D92.replace(hour=12), D92.replace(hour=13), 2.2),)
+F92b = dataclasses.replace(F92, zon_bezet=BEZET92)
+controle("overschot_tussen: de zon van de batterij gaat eraf, en nooit onder nul",
+         abs(planner.overschot_tussen(F92, D92.replace(hour=12), D92.replace(hour=13)) - 2.6) < 1e-6
+         and abs(planner.overschot_tussen(F92b, D92.replace(hour=12), D92.replace(hour=13)) - 0.4) < 1e-6
+         and planner.overschot_tussen(dataclasses.replace(F92, zon_bezet=((D92.replace(hour=12), D92.replace(hour=13), 9.0),)),
+                                      D92.replace(hour=12), D92.replace(hour=13)) == 0.0, "")
+controle("een blok half binnen: naar rato van de tijd",
+         abs(planner.overschot_tussen(F92b, D92.replace(hour=12), D92.replace(hour=12, minute=30)) - (1.5 - 0.2 - 1.1)) < 1e-6,
+         f"{planner.overschot_tussen(F92b, D92.replace(hour=12), D92.replace(hour=12, minute=30))}")
+PRIJZEN92 = [{"start": N92b.replace(minute=0) + dt.timedelta(hours=u), "end": N92b.replace(minute=0) + dt.timedelta(hours=u + 1),
+              "price": 0.14 if (N92b.replace(minute=0) + dt.timedelta(hours=u)).hour == 4 else 0.19, "feed_in": 0.05}
+             for u in range(0, 32)]
+BOIL92 = planner.Boiler(heat_w=2400.0, vol_kwh=2.0, verbruik_kwh_h=0.3, vol_sinds=dt.datetime(2026, 12, 28, 6, 0), net_grens=0.16)
+V92b = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 29, 18, 0))
+zonder92 = planner.plan_boiler(N92b, PRIJZEN92, planner.Tariff(), F92, V92b, BOIL92)
+met92 = planner.plan_boiler(N92b, PRIJZEN92, planner.Tariff(), F92b, V92b, BOIL92)
+controle("zonder de batterij erin: het zonuur van 12:00, zoals het was",
+         [b["start"] for b in zonder92.blokken or []] == ["2026-12-29T12:00:00"], f"{zonder92}")
+controle("met de zon die de batterij krijgt: de nacht onder de grens (04:00) in plaats van 12:00",
+         [b["start"] for b in met92.blokken or []] == ["2026-12-29T04:00:00"] and met92.starts_at == "2026-12-29T04:00:00",
+         f"{met92}")
+vol92 = planner.plan_boiler(N92b, PRIJZEN92, planner.Tariff(),
+                            dataclasses.replace(F92, zon_bezet=((D92.replace(hour=11), D92.replace(hour=12), 1.6),)), V92b, BOIL92)
+controle("een batterij die om 11:00 vol is: 12:00 blijft van de boiler",
+         [b["start"] for b in vol92.blokken or []] == ["2026-12-29T12:00:00"], f"{vol92}")
+later92 = planner.boiler_later(PRIJZEN92, planner.Tariff(), F92b, BOIL92, dt.datetime(2026, 12, 28, 18, 0),
+                               {d: planner.DayWindow(enabled=True, done_by=dt.time(18, 0)) for d in range(7)})
+controle("en de beurten voor latere klaar-tijden rekenen net zo (boiler_later): niet op 12:00",
+         later92 and all(not b["start"].startswith("2026-12-29T12") for b in later92), f"{later92}")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

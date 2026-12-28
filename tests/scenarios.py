@@ -1351,6 +1351,45 @@ boiler_zon_drempel_accu_zonder = boiler_zon_drempel_accu.kopie(
     boiler_instelling={},
 )
 
+# --- de boiler na tappen en op de zon, en de zon die de batterij krijgt (v0.302.0) ---------------------------------
+#
+# Werkbon boiler-zon-na-tappen: een klantwoning op 27-12-2026, het vat vol om 10:47, om 10:58 een douche van 50 liter, en
+# tot 13:50 "genoeg" bij 2,5 tot 3,6 kW teruglevering. Om 13:54 en 14:03 ging hij aan op een opklaring van twintig seconden.
+# Hier: vol om 10:25, om 11:00 een douche van 50 liter (2 kWh), zon tot 13:00 en daarna dicht met een opklaring van een
+# minuut om 14:00, een drempel van 1000 W, een watermeter, en een herstart midden in de beurt.
+boiler_zon_na_douche = vast_zonnig.kopie(
+    naam="boiler-zon-na-douche",
+    uitleg="vast, zon tot 13:00 en een opklaring van een minuut om 14:00; vol om 10:25, om 11:00 50 liter gedoucht; drempel 1000 W; herstart 11:40",
+    auto=VOL, kabel_erin=None,
+    zon=Zon(wolken="middag-dicht", piek_kw=5.0, pieken=[("14:00", "14:01", 4.0)]),
+    boiler=Boiler(element_w=2400.0, inhoud_kwh=6.0, tappen={"11:00": 2.0}, liter_per_kwh=25.0),
+    boiler_klaar_om="17:30", boiler_instelling={"sun_from_w": 1000},
+    boiler_geleerd={"heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.25, "kwh_sinds_vol": 0.0,
+                    "vol_sinds": "2026-09-07T10:25:00", "vol_echt": "2026-09-07T10:25:00",
+                    "getrokken_op": "2026-09-07T10:25:00", "runs": 3, "vol_uit_beurt": True},
+    begin="2026-09-07 10:30", duur_uren=8, gebeurtenissen=[("11:40", "herstart", None)],
+)
+boiler_zon_na_douche_salderen = boiler_zon_na_douche.kopie(
+    naam="boiler-zon-na-douche-salderen", uitleg="dezelfde dag met salderen, zonder watermeter en zonder herstart",
+    contract="vast-salderen", vast_terugleverkosten=0.05, gebeurtenissen=[],
+    boiler=Boiler(element_w=2400.0, inhoud_kwh=6.0, tappen={"11:00": 2.0}),
+)
+# Werkbon boiler-zon-na-voorrang: een klantwoning op 28-12-2026 om 16:44 zag de boiler morgen om 12:00 op de zon, terwijl
+# de batterij hoger in de voorrang die zon kreeg. Hier: dynamisch, grens € 0,16 met de nacht eronder, morgen tot 3 kW zon,
+# een batterij op 30% die bij zon voorgaat en niet van het net laadt, en een vat dat er 6 kWh bij moet hebben voor 18:00.
+boiler_accu_voorrang = boiler_gasgrens.kopie(
+    naam="boiler-accu-voorrang",
+    uitleg="dynamisch, grens € 0,16, morgen 3 kW zon die een batterij op 30% krijgt (gaat voor bij zon, geen netladen): de boiler kiest de nacht",
+    zon=Zon(wolken="helder", piek_kw=3.0, opkomst=8.5, onder=16.5), voorspeller="dashboard",
+    boiler=Boiler(inhoud_kwh=1.0), boiler_klaar_om="18:00",
+    boiler_instelling={"grid_below": 0.16, "grid_below_gas": 1.18},
+    boiler_geleerd={"heat_w": 2000.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.25, "kwh_sinds_vol": 0.0,
+                    "vol_sinds": "2026-09-07T06:00:00", "getrokken_op": "2026-09-07T06:00:00", "runs": 3},
+    batterij=Batterij(soc=30.0, net_laden=False), zon_voorrang=[{"device": "batterij"}, {"device": "boiler"}],
+    prijzen=Prijzen(per_dag={"2026-09-07": NACHT_ONDER_GRENS, "2026-09-08": NACHT_ONDER_GRENS}),
+    begin="2026-09-07 16:00", duur_uren=27, vooruitblik_om=["17:00"], gebeurtenissen=[("03:30", "herstart", None)],
+)
+
 # --- de accu mag de boiler helpen, of staat stil (v0.278.0) -----------------------------
 #
 # Werkbon boiler-accu-helpen: een batterij die nul op de meter doet, dekte een boiler die in een goedkoop uur van het
@@ -2969,6 +3008,7 @@ ALLE = [
     boiler_gasgrens, boiler_gasgrens_nacht, boiler_gasgrens_restje, boiler_vooruitblik_grens,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,
+    boiler_zon_na_douche, boiler_zon_na_douche_salderen, boiler_accu_voorrang,
     boiler_zon_drempel_accu_zonder,
     airco_zon, airco_plaatje, airco_bewoner, airco_goedkoop, airco_geen_zon, airco_cozytouch, airco_leren,
     *KLANTWONING,
