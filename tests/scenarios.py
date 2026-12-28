@@ -1228,6 +1228,8 @@ vaatwasser_accu_zomer_uit = vaatwasser_accu_zomer.kopie(
     naam="vaatwasser-accu-zomer-uit",
     uitleg="dezelfde nacht met Mag uit de accu uit: hij plant alsof er geen accu is",
     vaatwasser_accu=False,
+    # De vooruitblik (v0.299.0): het plan om 02:45 komt van het net, niets uit de accu.
+    vooruitblik_om=["22:30"],
 )
 vaatwasser_accu_uitloop = dyn_zonnig.kopie(
     naam="vaatwasser-accu-uitloop",
@@ -1237,6 +1239,8 @@ vaatwasser_accu_uitloop = dyn_zonnig.kopie(
     vaatwasser=Vaatwasser(), vaatwasser_klaar_om="07:00", vaatwasser_uitloop="10:00",
     begin="2026-09-07 21:55", duur_uren=14,
     gebeurtenissen=[("02:30", "vaatwasser_vrijgeven", None), ("06:30", "herstart", None)],
+    # De vooruitblik (v0.299.0, werkbon accu-als-bron stap 3): de vaatwasser na de paal, uit de accu.
+    vooruitblik_om=["03:00", "04:30"],
 )
 vaatwasser_accu_hard = vaatwasser_accu_uitloop.kopie(
     naam="vaatwasser-accu-hard",

@@ -5169,6 +5169,45 @@ def programma_kosten(
     surplus_w: float | None = None,
     meter_overal: bool = False,
 ) -> float | None:
+    """Wat dit programma kost als het op `start` begint, of None als de prijs van een deel van die uren niet bekend
+    is. De som staat in `_programma_som`."""
+    som = _programma_som(start, programma, prices, tariff, forecast, now=now, surplus_w=surplus_w,
+                         meter_overal=meter_overal)
+    return None if som is None else som[0]
+
+
+def programma_bronnen(
+    start: datetime,
+    programma: Programma,
+    prices: list[dict],
+    tariff: Tariff,
+    forecast: Forecast,
+    *,
+    now: datetime | None = None,
+    surplus_w: float | None = None,
+) -> list[dict] | None:
+    """Waar elk stuk van dit programma vandaan komt als het op `start` begint (v0.299.0): per stuk `start`, `end`,
+    `kwh`, `zon_kwh`, `accu_kwh`, met dezelfde som als `programma_kosten`. Voor de vooruitblik, die laat zien welk
+    deel uit de accu komt (de accu als derde bron, v0.281.0). None zonder verbruik (dan is de som een gewicht, geen
+    hoeveelheid) of als de prijs van een deel niet bekend is.
+    """
+    if not programma.kwh_bekend:
+        return None
+    som = _programma_som(start, programma, prices, tariff, forecast, now=now, surplus_w=surplus_w)
+    return None if som is None else som[1]
+
+
+def _programma_som(
+    start: datetime,
+    programma: Programma,
+    prices: list[dict],
+    tariff: Tariff,
+    forecast: Forecast,
+    *,
+    now: datetime | None = None,
+    surplus_w: float | None = None,
+    meter_overal: bool = False,
+) -> tuple[float, list[dict]] | None:
     """Wat dit programma kost als het op `start` begint, of None als de prijs
     van een deel van die uren niet bekend is.
 
@@ -5198,6 +5237,7 @@ def programma_kosten(
     # om 04:30 klaar, niet om 03:30.
     einde = echt_verder(start, timedelta(minutes=programma.minutes))
     kosten = 0.0
+    stukken: list[dict] = []
     # Wat de accu per blok al gaf aan een eerder stuk van dit programma (v0.281.0).
     accu_gebruikt: dict[int, float] = {}
     for moment, volgend, kwh in _programma_stukken(start, einde, programma):
@@ -5238,7 +5278,8 @@ def programma_kosten(
                     kosten += uit_accu * blok.prijs
                     break
         kosten += (zon * terug if zon > 0 else 0.0) + (kwh - zon - uit_accu) * koop
-    return kosten
+        stukken.append({"start": moment, "end": volgend, "kwh": kwh, "zon_kwh": zon, "accu_kwh": uit_accu})
+    return kosten, stukken
 
 
 def _accu_uitloop_zin(

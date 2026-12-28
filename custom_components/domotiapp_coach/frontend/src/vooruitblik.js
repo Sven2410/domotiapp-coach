@@ -174,8 +174,13 @@ export function momentRegels(uur, { ids, labels, soorten, zichtbaar }) {
         tekst = t("{naam}: wacht", { naam }) + (d.why ? `, ${d.why}` : "");
       }
     } else {
-      const kw = d.onbekend || d.kw === null ? "" : `, ${getal(d.kw)} kW`;
-      tekst = `${naam}: ${d.wat}${kw}`;
+      // Een uur waarin het programma volgens de som niets trekt (de staart na de piek) zegt geen 0,0 kW.
+      const kw = d.onbekend || d.kw === null || d.kw < 0.05 ? "" : `, ${getal(d.kw)} kW`;
+      // Waar het vandaan komt, zoals bij de laadpaal (v0.299.0): de zon en de accu van het plan van de coach.
+      const delen = [];
+      if (d.zonKw > 0.05) delen.push(t("{kw} uit de zon", { kw: getal(d.zonKw) }));
+      if (d.accuKw > 0.05) delen.push(t("{kw} uit de batterij", { kw: getal(d.accuKw) }));
+      tekst = `${naam}: ${d.wat}${kw}` + (kw && delen.length ? ` (${delen.join(", ")})` : "");
     }
     regels.push({ kleur: KLEUR[soort] ?? "var(--dac-ink-3)", tekst });
   }

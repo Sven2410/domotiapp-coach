@@ -6708,6 +6708,19 @@ proef("de vooruitblik: per uur de prijs, de zon, het huis en elk plan, in de vol
   assert.ok(later.includes("Laadpaal: laadt 11,0 kW (1,0 uit de batterij)"), JSON.stringify(later));
   assert.ok(vb.momentRegels(uren[2], { ids: ["v"], labels, soorten, zichtbaar }).some((r) => r.tekst === "Vaatwasser: start, Katoen"),
     "zonder verbruik geen kW");
+  // Een programma met verbruik zegt waar het vandaan komt, zoals de laadpaal (v0.299.0, de accu als derde bron).
+  const vw = vb.vooruitUren({ van: "2026-10-18T02:00:00", tot: "2026-10-18T04:00:00", prijzen: [], apparaten: [
+    { id: "v", type: "vaatwasser", blokken: [
+      { start: "2026-10-18T02:00:00", end: "2026-10-18T02:30:00", kw: 1.6, zon_kw: 0, accu_kw: 1.6, wat: "start, Eco 50" },
+      { start: "2026-10-18T02:30:00", end: "2026-10-18T03:00:00", kw: 0.8, zon_kw: 0, accu_kw: 0.4, wat: "start, Eco 50" },
+      { start: "2026-10-18T03:00:00", end: "2026-10-18T04:00:00", kw: 0.2, zon_kw: 0, accu_kw: 0, wat: "start, Eco 50" },
+    ] }] });
+  const vwRegels = (u) => vb.momentRegels(u, { ids: ["v"], labels, soorten, zichtbaar }).map((r) => r.tekst);
+  assert.deepEqual(vwRegels(vw[0]), ["Vaatwasser: start, Eco 50, 1,2 kW (1,0 uit de batterij)"], JSON.stringify(vwRegels(vw[0])));
+  assert.deepEqual(vwRegels(vw[1]), ["Vaatwasser: start, Eco 50, 0,2 kW"], "van het net: geen bron erbij");
+  const staart = vb.vooruitUren({ van: "2026-10-18T03:00:00", tot: "2026-10-18T04:00:00", prijzen: [], apparaten: [
+    { id: "v", type: "vaatwasser", blokken: [{ start: "2026-10-18T03:00:00", end: "2026-10-18T04:00:00", kw: 0, zon_kw: 0, accu_kw: 0, wat: "start, Eco 50" }] }] });
+  assert.deepEqual(vwRegels(staart[0]), ["Vaatwasser: start, Eco 50"], "de staart zonder verbruik: geen 0,0 kW");
   const zonderHuis = vb.momentRegels(uren[0], { ids: [], labels, soorten, zichtbaar: { ...zichtbaar, huis: false } }).map((r) => r.tekst);
   assert.ok(!zonderHuis.some((t) => t.startsWith("Huis")), "een uitgezette laag staat er niet");
   const s = vb.schalen(uren, { ids: vb.volgorde(data), zichtbaar });
