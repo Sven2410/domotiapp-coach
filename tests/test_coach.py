@@ -23578,6 +23578,30 @@ controle("de stroom van een select: On, Off en stand-by zoals Home Connect ze no
              state="x", attributes={"options": ["BSH.Common.EnumType.PowerState.Off", "BSH.Common.EnumType.PowerState.On"]}))
          == "BSH.Common.EnumType.PowerState.On", "")
 
+
+# 322. Het vermogen van een boiler uit dezelfde aanzettingen als de seconden (v0.296.0). Een klantwoning: twee keer
+# onderbroken door de coach, de laatste aanzetting 0,18 kWh, samen 1,0 kWh in 25 minuten; geleerd 1745,8 W.
+print("\n322. het vermogen van een boiler na een onderbroken beurt")
+inst322 = instellingen(devices=[BOILER])
+inst322["strategy"]["schedules"] = [dict(inst73["strategy"]["schedules"][0])]
+hass322, store322, coach322 = bouw(dict(huis73), inst322)
+N322 = dt.datetime(2026, 12, 27, 10, 50)
+
+
+def vol322(oud_w):
+    sessie = coach322._lege_boiler_sessie(N322)
+    sessie.update(kwh=1.0, beurt_kwh=0.18, draai_seconden=25 * 60.0, gestart=N322 - dt.timedelta(minutes=40))
+    geleerd = {"device": "dev-boiler", "heat_w": oud_w, "vol_kwh": 6.0, "runs": 5, "kwh_sinds_vol": 0.82}
+    return asyncio.run(coach322._async_boiler_vol(inst322, BOILER, "Boiler", sessie, geleerd, N322))
+
+
+w322 = vol322(1745.8).get("heat_w")
+controle("onderbroken beurt: het vermogen uit alles wat hij trok (1,0 kWh in 25 min = 2400 W), en het te lage getal vervangen",
+         w322 is not None and abs(float(w322) - 2400.0) < 1.0, f"{w322}")
+w322b = vol322(2300.0).get("heat_w")
+controle("een geleerd vermogen binnen een kwart van de meting wordt gemiddeld, zoals altijd",
+         w322b is not None and abs(float(w322b) - (2300.0 * 5 + 2400.0) / 6) < 1.0, f"{w322b}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
