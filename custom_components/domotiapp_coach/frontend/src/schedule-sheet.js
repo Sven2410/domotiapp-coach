@@ -1052,7 +1052,12 @@ export class DacScheduleSheet extends DacElement {
       this.vkVoor_ = vorm;
     }
     vulVoorkeuren(vk, device, this.shadowRoot?.activeElement ?? null, this.settings_?.contract ?? null,
-      this.settings_?.car_usage ?? null);
+      this.settings_?.car_usage ?? null, this.geleerd_());
+  }
+
+  /** Wat de coach van deze boiler leerde (`boiler_learned`), of een leeg object. */
+  geleerd_() {
+    return (this.settings_?.boiler_learned ?? []).find((rij) => rij?.device === this.device_?.id) ?? {};
   }
 
   /** De rekenhulp bij de grens (v0.277.0): de uitkomst in woorden, en wat Overnemen zou zetten, of null. */
@@ -1063,7 +1068,7 @@ export class DacScheduleSheet extends DacElement {
     const uitkomst = vk?.querySelector?.("[data-rk-uitkomst]");
     const knop = vk?.querySelector?.("[data-rk-overnemen]");
     if (!gasEl || !rendEl || !uitkomst) return null;
-    const geleerd = (this.settings_?.boiler_learned ?? []).find((rij) => rij?.device === this.device_?.id) ?? {};
+    const geleerd = this.geleerd_();
     const gas = Number(gasEl.value);
     const rend = Number(rendEl.value);
     uitkomst.textContent = rekenTekst(gas, rendEl.value === "" ? null : rend, geleerd.verbruik_kwh_h ?? null, geleerd.stil_kwh_h ?? null);
@@ -1091,7 +1096,8 @@ export class DacScheduleSheet extends DacElement {
       status.textContent = t("Dit is niet opgeslagen. Probeer het nog een keer.");
       status.classList.add("bad");
       // Terug naar wat er wel is opgeslagen.
-      vulVoorkeuren(this.$("#vk"), this.device_, null, this.settings_?.contract ?? null, this.settings_?.car_usage ?? null);
+      vulVoorkeuren(this.$("#vk"), this.device_, null, this.settings_?.contract ?? null, this.settings_?.car_usage ?? null,
+        this.geleerd_());
     }
   }
 

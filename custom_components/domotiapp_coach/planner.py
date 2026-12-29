@@ -6564,6 +6564,33 @@ def boiler_later(
     return uit
 
 
+def boiler_later_zin(decision: Decision, later: list[dict], now: datetime) -> Decision:
+    """De zin van `gasgrens` als er voor deze klaar-tijd niets onder de grens ligt, maar wel voor een latere (v0.303.0).
+
+    In een klantwoning stond op 29-12-2026 om 17:05 "Met zon die het hele element draagt gaat hij wel aan.", terwijl de
+    vooruitblik zes blokken van de nacht toonde voor 06:45 de volgende ochtend. Dan noemt de zin het eerste daarvan.
+    `later` is wat `boiler_later` gaf. Elk ander besluit blijft zoals het is.
+    """
+    if decision.rule != "gasgrens" or decision.blokken or not later:
+        return decision
+    blokken = sorted(
+        ((datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["voor"]) if b.get("voor") else None)
+         for b in later if b.get("start")),
+        key=lambda paar: _echt(paar[0]),
+    )
+    blokken = [(start, voor) for start, voor in blokken if _echt(start) > _echt(now)]
+    if not blokken:
+        return decision
+    start, voor = blokken[0]
+    # "vannacht om 00:00" en niet "morgen om 00:00" als het nu avond is: dat leest als morgenavond.
+    wanneer = (t("vannacht om {klok}", klok=_clock(start))
+               if (start.date() - now.date()).days == 1 and start.hour < 6 and now.hour >= 12 else _dag_om(start, now))
+    plan = (t("Hij verwarmt {wanneer}, voor {klaar}: dan is stroom goedkoper dan je grens.",
+              wanneer=wanneer, klaar=_dag_klok(voor, now)) if voor is not None
+            else t("Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.", wanneer=wanneer))
+    return replace(decision, plan=plan)
+
+
 # --- De airco (v0.119.0) ------------------------------------------------------
 #
 # De eigenaar op 14-10-2026: "hij moet de airco aan zetten als er overschot is en

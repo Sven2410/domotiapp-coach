@@ -4505,5 +4505,38 @@ later92 = planner.boiler_later(PRIJZEN92, planner.Tariff(), F92b, BOIL92, dt.dat
 controle("en de beurten voor latere klaar-tijden rekenen net zo (boiler_later): niet op 12:00",
          later92 and all(not b["start"].startswith("2026-12-29T12") for b in later92), f"{later92}")
 
+print("=== 93. de boiler: de zin van gasgrens noemt het eerste blok voor een latere klaar-tijd (v0.303.0) ===")
+# Werkbon wat-gaat-hij-doen-altijd: een klantwoning op 29-12-2026 om 17:05, stroom € 0,29 boven een grens van € 0,16 tot
+# de klaar-tijd van 18:00, en de nacht onder de grens voor 06:45. De zin zei alleen iets over zon.
+N93 = dt.datetime(2026, 12, 29, 17, 5)
+V93 = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 29, 18, 0))
+P93 = [{"start": dt.datetime(2026, 12, 29, 17) + dt.timedelta(hours=u), "end": dt.datetime(2026, 12, 29, 18) + dt.timedelta(hours=u),
+        "price": 0.12 if (dt.datetime(2026, 12, 29, 17) + dt.timedelta(hours=u)).hour < 5 else 0.29, "feed_in": 0.05}
+       for u in range(0, 30)]
+B93 = planner.Boiler(heat_w=2400.0, vol_kwh=6.0, verbruik_kwh_h=0.4, vol_sinds=dt.datetime(2026, 12, 29, 7, 0), net_grens=0.16)
+D93 = {d: planner.DayWindow(enabled=True, done_by=dt.time(6, 45)) for d in range(7)}
+nu93 = planner.plan_boiler(N93, P93, planner.Tariff(), planner.Forecast(), V93, B93)
+later93 = planner.boiler_later(P93, planner.Tariff(), planner.Forecast(), B93, V93.deadline, D93,
+                               vol_op_deadline=nu93.charge or bool(nu93.blokken))
+zin93 = planner.boiler_later_zin(nu93, later93, N93)
+controle("zonder blok voor 18:00: gasgrens, met de zin over zon, en de nacht in boiler_later",
+         nu93.rule == "gasgrens" and not nu93.blokken and nu93.plan.startswith("Met zon")
+         and later93 and later93[0]["start"].startswith("2026-12-30T00"), f"{nu93} {later93}")
+controle("dan noemt de zin het eerste blok en de klaar-tijd: vannacht om 00:00, voor morgen 06:45",
+         zin93.plan == "Hij verwarmt vannacht om 00:00, voor morgen 06:45: dan is stroom goedkoper dan je grens."
+         and zin93.reason == nu93.reason and zin93.rule == "gasgrens" and not zin93.charge, f"{zin93.plan}")
+controle("zonder later blok blijft de zin zoals hij was",
+         planner.boiler_later_zin(nu93, [], N93) == nu93, "")
+controle("een gasgrens met een blok voor deze klaar-tijd, en elk ander besluit, blijven zoals ze zijn",
+         planner.boiler_later_zin(dataclasses.replace(nu93, blokken=[{"start": "x"}]), later93, N93).plan == nu93.plan
+         and planner.boiler_later_zin(dataclasses.replace(nu93, rule="genoeg"), later93, N93).plan == nu93.plan, "")
+overdag93 = planner.boiler_later_zin(nu93, [{"start": "2026-12-30T13:00:00", "end": "2026-12-30T14:00:00", "kwh": 1.0,
+                                             "voor": "2026-12-30T18:00:00"}], N93)
+controle("een blok morgenmiddag: morgen om 13:00, voor morgen 18:00",
+         overdag93.plan == "Hij verwarmt morgen om 13:00, voor morgen 18:00: dan is stroom goedkoper dan je grens.", overdag93.plan)
+voorbij93 = planner.boiler_later_zin(nu93, [{"start": "2026-12-29T16:00:00", "end": "2026-12-29T17:00:00", "kwh": 1.0,
+                                              "voor": "2026-12-30T06:45:00"}], N93)
+controle("een blok dat al begonnen is telt niet", voorbij93 == nu93, voorbij93.plan)
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

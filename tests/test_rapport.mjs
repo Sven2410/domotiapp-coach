@@ -1804,9 +1804,7 @@ proef("op de kaart van de batterij staat van de nachtzin alleen de conclusie", (
   assert.equal(nachtConclusie({ kind: "batterij", plan: "Hij weet de accustand niet." }), "Hij weet de accustand niet.");
 });
 
-proef("de knop Wat gaat hij doen staat er bij een batterij zodra er een plan per uur is", async () => {
-  const bron = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/overview.js", import.meta.url), "utf-8");
-  assert.match(bron, /besluit\.kind === "batterij"\s*\?\s*!\(besluit\.hours \?\? \[\]\)\.length/, "zichtbaarheid van data-ahead bij een batterij");
+proef("de knop Wat gaat hij doen opent bij een batterij het plan per uur", async () => {
   const sheet = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/plan-ahead-sheet.js", import.meta.url), "utf-8");
   assert.ok(sheet.includes("batterijVooruit(this.besluit_)"));
 });
@@ -1982,8 +1980,8 @@ proef("het uurplan van de batterij zegt welke uren hij de auto helpt (v0.95.0)",
 
 proef("de pop-up tekent de grafiek bij de paal en bij de batterij", () => {
   const sheet = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/plan-ahead-sheet.js", import.meta.url), "utf-8");
-  // Sinds v0.133.0 ook de boiler en de programma's (`paintAnder_`).
-  assert.equal(sheet.split("this.paintPrijs_(").length - 1, 4, "leeg maken, de paal, de batterij, en de boiler en programma's");
+  // Sinds v0.133.0 ook de boiler en de programma's (`paintAnder_`), en sinds v0.303.0 zonder plan (`paintLeeg_`).
+  assert.equal(sheet.split("this.paintPrijs_(").length - 1, 5, "leeg maken, de paal, de batterij, de boiler en programma's, en zonder plan");
   assert.ok(sheet.includes("Number(b.kwh) - Number(b.solar_kwh || 0)"), "bij de paal telt alleen wat van het net komt");
 });
 
@@ -2580,7 +2578,7 @@ proef("de tijdlijnknop staat in de rij en is verborgen tot er een plan is", () =
 // ingeruimd en morgen starten of ingeruimd en nu starten." De coach zegt in
 // zijn besluit welke klaar-tijd gemist is (`missed`) en naar welke dag het
 // schema opschuift (`later`); de kaart maakt daar twee knoppen van.
-function kaartKnoppen({ ready = [], now = [], missed = "2026-09-12T16:30:00", running = false, apparaat = null } = {}) {
+function kaartKnoppen({ ready = [], now = [], missed = "2026-09-12T16:30:00", running = false, apparaat = null, besluit = null } = {}) {
   const stub = () => {
     const doel = {
       hidden: false, innerHTML: "", textContent: "", value: "", dataset: {}, style: {}, attrs: {},
@@ -2606,7 +2604,7 @@ function kaartKnoppen({ ready = [], now = [], missed = "2026-09-12T16:30:00", ru
   el.settings_ = { devices: [device], ready_devices: ready, ready_now: now, strategy: { schedules: [] } };
   el.coach_ = { d2: { kind: "programma", rule: ready.length ? "wait-for-start" : "not-released", level: "steer",
                       reason: "", plan: "", missed, later: missed ? "morgen" : null, running,
-                      at: new Date().toISOString() } };
+                      at: new Date().toISOString(), ...(besluit ?? {}) } };
   el.fillSteerable_([device]);
   return {
     el, device,
@@ -2616,6 +2614,7 @@ function kaartKnoppen({ ready = [], now = [], missed = "2026-09-12T16:30:00", ru
     uitleg: knopen.get('[data-hint="0"]')?.textContent,
     groen: knopen.get('[data-tab-dot="0"]')?.classList.klassen.has("on"),
     staat: knopen.get('[data-tab-state="0"]')?.textContent,
+    vooruit: knopen.get('[data-ahead="0"]')?.hidden,
   };
 }
 
@@ -6787,6 +6786,49 @@ proef("de vooruitblik: per uur de prijs, de zon, het huis en elk plan, in de vol
   assert.ok(ov.includes('data-card="vooruit"') && ov.includes('type: "domotiapp_coach/forecast"'));
 });
 
+// Werkbon gasprijs-met-rendement (v0.303.0): in een klantwoning stond op 28-12-2026 onder het veld "€ 0,12 per kWh
+// warmte" en in Reken uit "€ 0,142", met gas € 1,18 en een rendement van 85%. De bewoner: "De berekening van gisteren
+// kwam uit op ruim € 0,14, maar hij blijft in tekst zeggen € 0,12."
+proef("boiler: de zin onder de grens rekent met het rendement, en zegt het als de grens ervan afwijkt (v0.303.0)", async () => {
+  const vk = await import("../custom_components/domotiapp_coach/frontend/src/voorkeur-velden.js");
+  const gas = { m3: 1.18, dynamisch: false, land: "NL" };
+  assert.match(vk.gasZin(gas, 85), /^Gas kost je € 1,18 per m³: met je ketel \(85%\) is dat € 0,14 per kWh warm water\. Boven je grens/);
+  assert.match(vk.gasZin(gas), /dat is € 0,12 per kWh warmte, plus het verlies van je ketel/, "zonder rendement zoals het was");
+  assert.match(vk.gasZin(gas, 150), /€ 0,12 per kWh warmte/, "een rendement dat niet kan telt niet");
+  assert.match(vk.gasZin({ m3: null, dynamisch: true, land: "NL" }, 85), /^Je gas is dynamisch/, "dynamisch zoals het was");
+  assert.match(vk.gasZin({ m3: 0.9, dynamisch: false, land: "PT" }, 85), /per kWh warmte/, "in Portugal geen 9,77 kWh per m³");
+  // De grens naast Reken uit: meer dan een halve cent ernaast is een zin, anders niets.
+  assert.equal(vk.gasGrensZin(gas, 85, 0.16),
+    "Je grens staat op € 0,16, Reken uit komt op € 0,14. Daartussen warmt de boiler van het net terwijl gas goedkoper is.");
+  assert.equal(vk.gasGrensZin(gas, 85, 0.142), "", "gelijk aan Reken uit");
+  assert.equal(vk.gasGrensZin(gas, 85, 0.146), "", "binnen een halve cent");
+  assert.equal(vk.gasGrensZin(gas, 85, 0.12),
+    "Je grens staat op € 0,12, Reken uit komt op € 0,14. Daartussen maakt de ketel het warme water terwijl stroom goedkoper is.");
+  assert.equal(vk.gasGrensZin(gas, null, 0.16), "", "zonder rendement geen vergelijking");
+  assert.equal(vk.gasGrensZin(gas, 85, null), "", "zonder grens niets");
+  assert.equal(vk.gasGrensZin({ m3: null, dynamisch: true, land: "NL" }, 85, 0.16), "", "dynamisch: de grens volgt de dag");
+  // Met het stilstandverlies, zoals Overnemen het zou zetten: 0,6 × 0,142 = 0,085.
+  assert.match(vk.gasGrensZin(gas, 85, 0.142, { verbruik_kwh_h: 0.3, stil_kwh_h: 0.12 }), /^Je grens staat op € 0,14, Reken uit komt op € 0,09\./);
+  // In Instellen: de zin onder het veld, en de grenszin die bij elke verfbeurt meekomt.
+  const boiler = { id: "b", type: "boiler", boiler: { grid_below: 0.16, gas_efficiency: 85 } };
+  const html = vk.voorkeurHtml(boiler, { heatW: 2400, gas });
+  assert.ok(html.includes("met je ketel (85%) is dat € 0,14 per kWh warm water") && html.includes("data-vk-gasgrens"));
+  const span = { textContent: "", hidden: true };
+  const veld = { value: "0.13", dataset: { vkBoiler: "grid_below" } };
+  const root = { querySelectorAll: () => [],
+    querySelector: (k) => (k === "[data-vk-gasgrens]" ? span : k === '[data-vk-boiler="grid_below"]' ? veld : null) };
+  const contract = { gas: { type: "fixed", price: 1.18 } };
+  vk.vulVoorkeuren(root, boiler, null, contract);
+  assert.equal(span.hidden, false);
+  assert.match(span.textContent, /^Je grens staat op € 0,16, Reken uit komt op € 0,14/);
+  vk.vulVoorkeuren(root, boiler, veld, contract);
+  assert.match(span.textContent, /^Je grens staat op € 0,13/, "het veld waar iemand in typt telt met zijn eigen waarde");
+  vk.vulVoorkeuren(root, { ...boiler, boiler: { grid_below: 0.142, gas_efficiency: 85 } }, null, contract);
+  assert.equal(span.hidden, true, "gelijk: geen zin");
+  const sheet = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/schedule-sheet.js", import.meta.url), "utf-8");
+  assert.equal((sheet.match(/this\.geleerd_\(\)\);?\n/g) ?? []).length, 2, "beide aanroepen van vulVoorkeuren krijgen het geleerde");
+});
+
 // "Wat gaat hij doen" voor de boiler en een apparaat met een programma (v0.133.0), zoals in een
 // de laadpaal en de batterij. De eigenaar op 18-10-2026: "Zou bij zowel batterij, als ev
 // laden, als boiler, etc op dezelfde manier weergegeven mogen worden."
@@ -6820,8 +6862,87 @@ proef("Wat gaat hij doen: de boiler en een programma in dezelfde prijsgrafiek (v
   assert.equal(onbekend.kop[1][2], "morgen");
   assert.equal(apparaatVooruit({ kind: "boiler", blokken: [] }, rijen, nu), null);
   assert.equal(apparaatVooruit({ kind: "airco" }, rijen, nu), null, "een airco heeft geen plan");
-  const ov = readFileSync(new URL("../custom_components/domotiapp_coach/frontend/src/views/overview.js", import.meta.url), "utf8");
-  assert.ok(ov.includes('besluit.kind === "boiler"\n        ? !(besluit.blokken ?? []).length') || ov.includes("!(besluit.blokken ?? []).length"));
+});
+
+// Werkbon wat-gaat-hij-doen-altijd (v0.303.0): een klantwoning op 29-12-2026 om 17:05, een boiler boven de grens tot
+// 18:00 met zes blokken voor 06:45 de volgende ochtend in `blokken_later`, en geen knop. Een bewoner: "Eigenlijk elk
+// stuurbaar apparaat zou deze button mogen hebben."
+proef("Wat gaat hij doen: de boiler met alleen blokken voor later, met de grens als lijn (v0.303.0)", async () => {
+  const { apparaatVooruit } = await import("../custom_components/domotiapp_coach/frontend/src/plan-ahead-sheet.js");
+  const { prijsBalken, prijsSvg } = await import("../custom_components/domotiapp_coach/frontend/src/prijsgrafiek.js");
+  const nu = new Date(2026, 11, 29, 17, 5);
+  const rijen = Array.from({ length: 14 }, (_, u) => ({
+    start: new Date(2026, 11, 29, 17 + u), end: new Date(2026, 11, 29, 18 + u), price: [24, 26, 27, 28].includes(17 + u) ? 0.12 : 0.29,
+  }));
+  const later = [0, 2, 3, 4].map((h) => ({ start: new Date(2026, 11, 30, h).toISOString(), end: new Date(2026, 11, 30, h + 1).toISOString(),
+    kwh: 1.85, voor: new Date(2026, 11, 30, 6, 45).toISOString() }));
+  const b = apparaatVooruit({ kind: "boiler", rule: "gasgrens", blokken: null, blokken_later: later, grid_below: 0.16, needed_kwh: 0 }, rijen, nu);
+  assert.ok(b, "met alleen blokken voor later is er een plan");
+  assert.deepEqual(b.kop.map((k) => k[1]), ["06:45", "4 blokken", "00:00"]);
+  assert.equal(b.kop[0][0], "Klaar om", "alleen beurten voor later: de klaar-tijd waarvoor, niet Nodig");
+  assert.equal(b.kop[2][2], "morgen");
+  assert.equal(b.uren[0].wat, "verwarmt voor morgen 06:45, 1,9 kWh");
+  assert.deepEqual(b.rijen.filter((r) => r.groen).map((r) => new Date(r.start).getHours()), [0, 2, 3, 4]);
+  assert.equal(b.grens, 0.16);
+  // Ook naast een blok van nu, op volgorde; een blok dat voorbij is valt weg.
+  const beide = apparaatVooruit({ kind: "boiler", blokken: [{ start: new Date(2026, 11, 29, 17).toISOString(), end: new Date(2026, 11, 29, 18).toISOString(), kwh: 1 },
+    { start: new Date(2026, 11, 29, 15).toISOString(), end: new Date(2026, 11, 29, 16).toISOString(), kwh: 1 }], blokken_later: later.slice(0, 1) }, rijen, nu);
+  assert.deepEqual(beide.uren.map((u) => u.wat), ["verwarmt, 1,0 kWh", "verwarmt voor morgen 06:45, 1,9 kWh"]);
+  // De grens als lijn in de grafiek, ook als hij boven elke prijs ligt.
+  const berekend = prijsBalken(b.rijen, { grens: 0.16 });
+  assert.ok(Number.isFinite(berekend.grensY) && berekend.grensY > 0 && berekend.grensY < berekend.nul);
+  assert.ok(prijsBalken(b.rijen.map((r) => ({ ...r, price: 0.05 })), { grens: 0.16 }).stappen.at(-1).waarde >= 0.16);
+  assert.equal(prijsBalken(b.rijen).grensY, null, "zonder grens geen lijn");
+  const nep = { createElementNS: () => ({ attrs: {}, kinderen: [], textContent: "",
+    setAttribute(k, v) { this.attrs[k] = v; }, append(...x) { this.kinderen.push(...x); } }) };
+  const svg = prijsSvg(berekend, nep);
+  assert.ok(svg.kinderen.some((c) => c.attrs.class === "grens"), "de lijn in de svg");
+  assert.ok(!prijsSvg(prijsBalken(b.rijen), nep).kinderen.some((c) => c.attrs.class === "grens"));
+});
+
+proef("Wat gaat hij doen zonder plan: de prijzen en de reden in woorden, bij elk soort apparaat (v0.303.0)", async () => {
+  const { zonderPlan } = await import("../custom_components/domotiapp_coach/frontend/src/plan-ahead-sheet.js");
+  const nu = new Date(2026, 11, 29, 17, 5);
+  const rijen = [16, 17, 18, 19].map((h) => ({ start: new Date(2026, 11, 29, h), end: new Date(2026, 11, 29, h + 1), price: 0.2 + h / 100 }));
+  const boiler = zonderPlan({ kind: "boiler", rule: "gasgrens", grid_below: 0.16, blokken: null, blokken_later: [] }, rijen, nu);
+  assert.equal(boiler.tekst, "Geen uur onder je grens van € 0,16: de ketel maakt het warme water.");
+  assert.equal(boiler.grens, 0.16);
+  assert.deepEqual(boiler.rijen.map((r) => new Date(r.start).getHours()), [17, 18, 19], "van nu tot het eind van de prijzen");
+  assert.ok(boiler.rijen.every((r) => !r.groen));
+  assert.equal(zonderPlan({ kind: "boiler", rule: "genoeg" }, rijen, nu).tekst, "Er staat nu geen beurt gepland.");
+  assert.equal(zonderPlan({ kind: "programma", rule: "not-released" }, rijen, nu).tekst,
+    "Wacht tot je hem vrijgeeft. Dan kiest de coach het goedkoopste moment om te starten.");
+  assert.equal(zonderPlan({ kind: "laden", rule: "disconnected", plan_ahead: { blocks: [] } }, rijen, nu).tekst,
+    "Er is geen auto aangesloten. Zodra hij aan de paal hangt, rekent de coach uit wanneer hij laadt.");
+  assert.equal(zonderPlan({ kind: "laden", rule: "cheapest-hour", plan_ahead: { blocks: [{}] } }, rijen, nu), null, "een paal met een plan: de tijdlijn");
+  assert.match(zonderPlan({ kind: "airco", run_on: "zon" }, rijen, nu).tekst, /of er zon over is\.$/);
+  assert.match(zonderPlan({ kind: "airco", run_on: "beide" }, rijen, nu).tekst, /zon over is of het uur goedkoop is/);
+  assert.equal(zonderPlan({ kind: "batterij" }, rijen, nu), null, "een batterij heeft haar eigen pop-up");
+  assert.equal(zonderPlan({ kind: "boiler" }, [], nu).rijen.length, 0, "zonder prijzen geen grafiek, wel de reden");
+  // De pop-up zelf: een paal zonder auto tekent de reden, en geen tijdlijn van een oud plan.
+  const { el, knopen } = vooruitScherm(null);
+  el.besluit_ = { kind: "laden", rule: "disconnected", plan_ahead: { blocks: [] } };
+  el.paint_();
+  const vak = knopen.get("#vooruit-uren").kinderen;
+  assert.equal(vak.length, 1);
+  assert.equal(vak[0].className, "leeg");
+  assert.match(vak[0].textContent, /^Er is geen auto aangesloten\./);
+  assert.match(knopen.get("#vooruit-voet").textContent, /^Dit zijn de prijzen/);
+  assert.equal(knopen.get("#vooruit-kop").kinderen.length, 0);
+});
+
+proef("de knop Wat gaat hij doen staat bij elk apparaat dat de coach stuurt, niet bij wat hij alleen uitleest (v0.303.0)", () => {
+  const boiler = { id: "d2", type: "boiler", name: "Boiler", controllable: true, entities: {}, details: [] };
+  const paal = { id: "d2", type: "laadpaal", name: "Laadpaal", brand: "easee", controllable: true, entities: {}, details: [] };
+  const airco = { id: "d2", type: "airco", name: "Airco", controllable: true, entities: {}, details: [] };
+  const accu = { id: "d2", type: "thuisbatterij", name: "Accu", brand: "anker", controllable: true, entities: {}, details: [] };
+  assert.equal(kaartKnoppen({ missed: null }).vooruit, false, "een vaatwasser die niet vrijgegeven is");
+  assert.equal(kaartKnoppen({ missed: null, apparaat: boiler, besluit: { kind: "boiler", rule: "gasgrens", blokken: null, blokken_later: [] } }).vooruit,
+    false, "een boiler zonder blok");
+  assert.equal(kaartKnoppen({ missed: null, apparaat: paal, besluit: { kind: "laden", rule: "disconnected" } }).vooruit, false, "een paal zonder auto");
+  assert.equal(kaartKnoppen({ missed: null, apparaat: airco, besluit: { kind: "airco", rule: "zon" } }).vooruit, false, "een airco");
+  assert.equal(kaartKnoppen({ missed: null, apparaat: accu, besluit: { kind: "batterij", rule: "x", level: "read", hours: [] } }).vooruit,
+    true, "een batterij die de coach alleen uitleest");
 });
 
 // Het jaar in Historie met een startmaand (v0.132.0), zodat het met het contract

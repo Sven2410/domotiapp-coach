@@ -2138,6 +2138,8 @@ class DacViewOverview extends DacElement {
 
     if (!besluit || besluit.level === "read") {
       blok.hidden = true;
+      const vooruit = this.$(`[data-ahead="${slot}"]`);
+      if (vooruit) vooruit.hidden = true;
       return;
     }
 
@@ -2275,14 +2277,13 @@ class DacViewOverview extends DacElement {
     // dat opent dezelfde pop-up (v0.85.0).
     const vooruit = this.$(`[data-ahead="${slot}"]`);
     // Sinds v0.133.0 ook de boiler (de blokken die hij koos) en een apparaat
-    // met een programma (een start, of hij draait).
-    vooruit.hidden = besluit.kind === "batterij"
-      ? !(besluit.hours ?? []).length
-      : besluit.kind === "boiler"
-        ? !(besluit.blokken ?? []).length
-        : besluit.kind === "programma"
-          ? !(besluit.starts_at || (besluit.running && besluit.ends_at))
-          : !besluit.plan_ahead || besluit.rule === "disconnected";
+    // met een programma (een start, of hij draait). Sinds v0.303.0 elk apparaat dat
+    // de coach stuurt, ook zonder plan: dan de prijzen met de reden in woorden
+    // (`zonderPlan` in plan-ahead-sheet.js). Een bewoner van een klantwoning op
+    // 29-12-2026: "Eigenlijk elk stuurbaar apparaat zou deze button mogen hebben."
+    // Wat de coach alleen uitleest (`level` read) komt hier niet: dan is het hele
+    // blok weg, hierboven.
+    vooruit.hidden = false;
 
     // En bijwerken terwijl hij openstaat, want de coach denkt elke minuut
     // opnieuw en een tijdlijn van vijf minuten geleden is een verkeerde. Het

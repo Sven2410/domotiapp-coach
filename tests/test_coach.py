@@ -23977,6 +23977,38 @@ paal325 = bezet325([{"device": "dev-laadpaal"}, {"device": "dev-boiler"}, {"devi
 controle("een paal boven de boiler: de zon uit zijn plan, de batterij eronder niet",
          [(a.hour, k) for a, _b, k in paal325] == [(12, 1.5)], f"{paal325}")
 
+# --- Proef 326: de zin van gasgrens noemt het eerste blok voor een latere klaar-tijd (v0.303.0) ------------------------
+# Werkbon wat-gaat-hij-doen-altijd: een klantwoning op 29-12-2026 om 17:05, stroom boven de grens van € 0,16 tot de
+# klaar-tijd van 18:00, en de nacht eronder voor 06:45. De zin zei "Met zon die het hele element draagt gaat hij wel aan."
+print("\nProef 326: de zin van gasgrens met een blok voor een latere klaar-tijd (v0.303.0)")
+N326 = dt.datetime(2026, 12, 29, 17, 5)
+inst326 = instellingen(devices=[{**BOILER, "boiler": {"grid_below": 0.16, "grid_below_gas": 1.18, "gas_efficiency": 85}}])
+inst326["strategy"]["schedules"] = [{
+    "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+    "window": {"not_before": "", "start_by": "", "done_by": "06:45", "also_done_by": ["18:00"]}, "days": [],
+}]
+inst326["contract"]["gas"] = {"type": "fixed", "price": 1.18}
+inst326["boiler_learned"] = [{
+    "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.4, "verbruik_uren": 50.0,
+    "kwh_sinds_vol": 0.0, "kwh_sinds_echt": 0.0, "vol_sinds": (N326 - dt.timedelta(hours=10)).isoformat(),
+    "vol_echt": (N326 - dt.timedelta(hours=10)).isoformat(), "heet_op": (N326 - dt.timedelta(hours=10)).isoformat(),
+    "getrokken_op": (N326 - dt.timedelta(hours=10)).isoformat(), "runs": 5,
+}]
+P326 = [{"start": dt.datetime(2026, 12, 29, 17) + dt.timedelta(hours=u), "end": dt.datetime(2026, 12, 29, 18) + dt.timedelta(hours=u),
+         "price": 0.12 if (dt.datetime(2026, 12, 29, 17) + dt.timedelta(hours=u)).hour < 5 else 0.29}
+        for u in range(30)]
+_hass326, _store326, coach326 = bouw({**huis73, "switch.boiler": "off", "sensor.boiler_vermogen": "0"}, inst326)
+coach326._prices = lambda settings, *a, **k: P326
+asyncio.run(coach326._round(N326))
+st326 = coach326.state["dev-boiler"]
+print(f"  {st326.get('rule')}: {st326.get('reason')} | {st326.get('plan')}")
+controle("boven de grens tot 18:00: gasgrens, geen blok voor nu, wel de nacht in blokken_later",
+         st326.get("rule") == "gasgrens" and not st326.get("blokken") and st326.get("blokken_later")
+         and st326["blokken_later"][0]["start"].startswith("2026-12-30T00"), f"{st326.get('blokken_later')}")
+controle("de zin noemt het eerste blok en de klaar-tijd",
+         st326.get("plan") == "Hij verwarmt vannacht om 00:00, voor morgen 06:45: dan is stroom goedkoper dan je grens.",
+         f"{st326.get('plan')}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

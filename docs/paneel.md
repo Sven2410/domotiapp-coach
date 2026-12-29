@@ -327,10 +327,34 @@ en de vakken en de uren eronder (`apparaatVooruit` en `paintAnder_` in plan-ahea
 prijzen zijn die van de coach (`coachRijen` in data-source.js); de duur van een programma
 staat sinds deze uitgave in de toestand (`program_minutes`). De eigenaar op 18-10-2026: "Zou bij
 zowel batterij, als ev laden, als boiler, etc op dezelfde manier weergegeven mogen worden." Een
-airco heeft geen plan en dus geen knop.
+airco had geen plan en dus geen knop (tot v0.303.0, hieronder).
 
 Proef 174 in test_coach.py, de boiler in test_planner.py, en in test_rapport.mjs "de
 vooruitblik" en "Wat gaat hij doen: de boiler en een programma".
+
+### Bij elk apparaat dat de coach stuurt, ook zonder plan (v0.303.0)
+
+Een bewoner van een klantwoning op 29-12-2026: "Bij de boiler wil ik ook graag de button 'wat gaat hij doen', zoals je
+bij de auto en laadpaal hebt. Eigenlijk elk stuurbaar apparaat zou deze button mogen hebben." Om 17:05 lag er voor de
+klaar-tijd van 18:00 geen uur onder zijn grens, dus `blokken` was leeg, terwijl `blokken_later` zes blokken van de
+nacht had voor 06:45. De vooruitblik toonde ze; de knop keek alleen naar `blokken`.
+
+- **De boiler** tekent ook `blokken_later`, groen, met de klaar-tijd erbij ("verwarmt voor morgen 06:45, 1,9 kWh"),
+  op volgorde naast de blokken van nu (`apparaatVooruit`). Met een gascontract staat de grens als lijn in de
+  prijsgrafiek, ook als elke prijs erboven of eronder ligt (`prijsBalken(rijen, { grens })` in prijsgrafiek.js), met
+  "Je grens € 0,16" in de legenda. De zin van `gasgrens` noemt dan het eerste blok: "Hij verwarmt vannacht om 00:00,
+  voor morgen 06:45: dan is stroom goedkoper dan je grens." (`boiler_later_zin` in planner.py, aangeroepen in
+  `_one_boiler` met dezelfde `boiler_later` als de vooruitblik).
+- **Elk apparaat met een besluit** krijgt de knop, ook zonder plan: de laadpaal zonder auto, een programma dat niet
+  vrijgegeven is, een boiler zonder beurt, de airco. Dan toont de pop-up de prijzen van nu tot het eind van de bekende
+  prijzen, zonder groen, en eronder in woorden waarom er niets staat (`zonderPlan` en `paintLeeg_` in
+  plan-ahead-sheet.js). Zonder dynamisch contract is er geen grafiek, wel de reden.
+- **Wat de coach alleen uitleest** (`level` read: een batterij met `readOnly`, een vriezer) heeft geen coachblok en
+  dus geen knop (`paintCoach_` in overview.js).
+
+De zon per uur staat er niet in: de pop-up krijgt alleen de prijzen (`coachRijen`), en de zon per uur staat in de
+vooruitblik op het overzicht. Proef 93 in test_planner.py, proef 326 in test_coach.py, en in test_rapport.mjs
+"de boiler met alleen blokken voor later", "zonder plan" en "bij elk apparaat dat de coach stuurt".
 
 ## Prijskleuren naar de bekende prijzen (v0.133.1)
 

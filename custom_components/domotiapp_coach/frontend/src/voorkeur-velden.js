@@ -323,14 +323,39 @@ export function rekenTekst(gasM3, rendement, totaal = null, verlies = null) {
   return stappen.join(" ");
 }
 
-/** Wat er onder het veld staat: de gasprijs per kWh warmte als hulp, en wat de grens doet. */
-export function gasZin(gas) {
+/**
+ * Wat er onder het veld staat: de gasprijs per kWh warmte als hulp, en wat de grens doet. Met een rendement (v0.303.0)
+ * wat een kWh warm water uit gas kost, zoals de eerste stap van Reken uit: in een klantwoning stond op 28-12-2026
+ * "€ 0,12 per kWh warmte" onder het veld en "€ 0,142" in Reken uit, en de bewoner las dat als een tegenspraak.
+ */
+export function gasZin(gas, rendement = null) {
   const wat = t("Boven je grens maakt de ketel het warme water: de boiler warmt dan niet van het net, ook niet voor de klaar-tijd. Zon mag altijd. Leeg: geen grens.");
   if (gas?.dynamisch) {
     return `${t("Je gas is dynamisch. Met het rendement uit Reken uit volgt de grens elke dag de gasprijs van die dag.")} ${wat}`;
   }
+  const r = gas?.land !== "PT" ? rekenGrens(gas?.m3, rendement) : null;
+  if (r) {
+    return `${t("Gas kost je {gas} per m³: met je ketel ({pct}%) is dat {kwh} per kWh warm water.", {
+      gas: euro(gas.m3), pct: kwhGetal(rendement), kwh: euro(r.kaal) })} ${wat}`;
+  }
   return `${t("Gas kost je {gas} per m³: dat is {kwh} per kWh warmte, plus het verlies van je ketel.", {
     gas: euro(gas?.m3 ?? 0), kwh: euro((gas?.m3 ?? 0) / GAS_KWH_M3) })} ${wat}`;
+}
+
+/**
+ * Staat de grens meer dan een halve cent naast wat Reken uit zou zetten (v0.303.0), dan één zin die zegt wat dat doet;
+ * anders leeg. De coach past niets aan: Overnemen blijft de knop. `geleerd` is de rij uit `boiler_learned`, voor het
+ * stilstandverlies dat Reken uit ook meeneemt.
+ */
+export function gasGrensZin(gas, rendement, grens, geleerd = null) {
+  const g = Number(grens);
+  if (gas?.dynamisch || gas?.land === "PT" || grens === null || grens === undefined || grens === "" || !(g > 0)) return "";
+  const r = rekenGrens(gas?.m3, rendement, geleerd?.verbruik_kwh_h ?? null, geleerd?.stil_kwh_h ?? null);
+  if (!r || Math.abs(g - r.grens) <= 0.005) return "";
+  const getallen = { grens: euro(g), uit: euro(r.grens) };
+  return g > r.grens
+    ? t("Je grens staat op {grens}, Reken uit komt op {uit}. Daartussen warmt de boiler van het net terwijl gas goedkoper is.", getallen)
+    : t("Je grens staat op {grens}, Reken uit komt op {uit}. Daartussen maakt de ketel het warme water terwijl stroom goedkoper is.", getallen);
 }
 
 /** Het blok Van het net (v0.277.0): de grens, en Reken uit. Alleen met een gascontract. */
@@ -353,7 +378,8 @@ function gasBlok(device, gas) {
       <button type="button" class="knop" data-rk-overnemen hidden>${t("Overnemen")}</button>
     </details>` : "";
   return blok(t("Van het net"), `
-    ${getal("data-vk-boiler", "grid_below", t("Van het net alleen onder (€ per kWh)"), 'min="0.001" max="5" step="0.01"', "", gasZin(gas))}
+    ${getal("data-vk-boiler", "grid_below", t("Van het net alleen onder (€ per kWh)"), 'min="0.001" max="5" step="0.01"', "", gasZin(gas, b.gas_efficiency ?? null))}
+    <span class="sub" data-vk-gasgrens hidden></span>
     ${reken}`);
 }
 
@@ -402,7 +428,7 @@ export function voorkeurHtml(device, { zon = true, heatW = null, onder = false, 
  * bij de laadpaal Slim. Wat er stond blijft bewaard: de coach doet er bij een
  * vlakke prijs niets mee, en na een overstap naar dynamisch staat het er weer.
  */
-export function vulVoorkeuren(root, device, actief = null, contract = null, gebruik = null) {
+export function vulVoorkeuren(root, device, actief = null, contract = null, gebruik = null, geleerd = null) {
   const b = device?.battery ?? {};
   const zet = (el, waarde) => {
     if (el === actief) return;
@@ -431,6 +457,16 @@ export function vulVoorkeuren(root, device, actief = null, contract = null, gebr
   }
   const legionellaUit = root.querySelector?.("[data-vk-legionella-uit]");
   if (legionellaUit) legionellaUit.hidden = device?.boiler?.legionella !== false;
+  // De grens naast Reken uit (v0.303.0): bij elke verfbeurt opnieuw, want de grens verandert zonder dat de velden opnieuw
+  // gebouwd worden. Een veld waar iemand in typt telt met zijn eigen waarde.
+  const gasGrens = root.querySelector?.("[data-vk-gasgrens]");
+  if (gasGrens) {
+    const veld = root.querySelector?.('[data-vk-boiler="grid_below"]');
+    const grens = veld && veld === actief ? veld.value : device?.boiler?.grid_below;
+    const tekst = gasGrensZin(gasInfo(contract), device?.boiler?.gas_efficiency ?? null, grens, geleerd);
+    gasGrens.textContent = tekst;
+    gasGrens.hidden = !tekst;
+  }
   for (const el of root.querySelectorAll("[data-vk-auto]")) {
     const [id, sleutel] = el.dataset.vkAuto.split(":");
     const auto = (device?.cars ?? []).find((c) => c.id === id);

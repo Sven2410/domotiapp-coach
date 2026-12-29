@@ -59,14 +59,17 @@ export function prijsStappen(laagst, hoogst) {
   return { stappen: uit, onder, boven };
 }
 
-export function prijsBalken(rijen = []) {
+export function prijsBalken(rijen = [], { grens = null } = {}) {
   const metPrijs = (rijen ?? []).filter((r) => r && Number.isFinite(r.price));
   if (metPrijs.length < 2) return null;
 
   // De as loopt van een rond bedrag onder de laagste prijs (nul, of lager bij
   // een negatieve prijs) tot een rond bedrag boven de hoogste, en de staafjes
-  // staan daarop: dan zegt de hoogte iets over de prijs.
-  const as = prijsStappen(Math.min(0, ...metPrijs.map((r) => r.price)), Math.max(0, ...metPrijs.map((r) => r.price)));
+  // staan daarop: dan zegt de hoogte iets over de prijs. Een grens (de boiler met een gascontract, v0.303.0) valt
+  // er altijd binnen, ook als elke prijs erboven of eronder ligt.
+  const lijn = Number.isFinite(grens) ? [grens] : [];
+  const as = prijsStappen(Math.min(0, ...metPrijs.map((r) => r.price), ...lijn),
+    Math.max(0, ...metPrijs.map((r) => r.price), ...lijn));
   const hoogst = as.boven;
   const laagst = as.onder;
   const bereik = hoogst - laagst || 1;
@@ -143,7 +146,7 @@ export function prijsBalken(rijen = []) {
   const blokken = metPrijs.map((r) => ({ start: r.start, end: r.end, price: r.price, groen: Boolean(r.groen),
     leveren: Boolean(r.leveren) && !r.groen, label: r.label ?? "" }));
   return { balken, nul, gemiddeld, kwh, stap, minBreedte, gemiddeldAlles, gemiddeldY: hoogte(gemiddeldAlles),
-    stappen, blokken };
+    stappen, blokken, grens: lijn.length ? grens : null, grensY: lijn.length ? hoogte(grens) : null };
 }
 
 /**
@@ -239,6 +242,17 @@ export function prijsSvg(berekend, doc = document) {
     gem.setAttribute("y2", berekend.gemiddeldY);
     gem.setAttribute("class", "gem");
     svg.append(gem);
+  }
+
+  // De grens van de boiler (v0.303.0): daarboven maakt de ketel het warme water.
+  if (Number.isFinite(berekend.grensY)) {
+    const grens = doc.createElementNS(NS, "line");
+    grens.setAttribute("x1", 0);
+    grens.setAttribute("x2", BREEDTE);
+    grens.setAttribute("y1", berekend.grensY);
+    grens.setAttribute("y2", berekend.grensY);
+    grens.setAttribute("class", "grens");
+    svg.append(grens);
   }
 
   const lijn = doc.createElementNS(NS, "line");
@@ -354,6 +368,7 @@ export const prijsCss = /* css */ `
   .prijsgrafiek .dag { stroke: var(--dac-ink-3); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
   .prijsgrafiek .hulp { stroke: var(--dac-border); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: 0.7; }
   .prijsgrafiek .gem { stroke: var(--dac-ink-2); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+  .prijsgrafiek .grens { stroke: var(--dac-warn); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .prijs-raam { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
   .prijs-as { position: relative; height: 96px; min-width: 46px; }
   .prijs-as span {
@@ -382,11 +397,12 @@ export const prijsCss = /* css */ `
     position: absolute; transform: translateX(-50%);
     font-size: 11px; color: var(--dac-ink-3); font-variant-numeric: tabular-nums;
   }
-  .prijs-legenda { display: flex; gap: 14px; margin-top: 4px; font-size: 11.5px; color: var(--dac-ink-3); }
+  .prijs-legenda { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 11.5px; color: var(--dac-ink-3); }
   .prijs-legenda i {
     display: inline-block; width: 9px; height: 9px; border-radius: 2px;
     margin-right: 5px; vertical-align: -1px; background: var(--dac-ink-3);
   }
   .prijs-legenda i.groen { background: rgb(56,189,124); }
   .prijs-legenda i.leveren { background: rgb(240,160,40); }
+  .prijs-legenda i.grens { width: 12px; height: 2px; border-radius: 0; vertical-align: 3px; background: var(--dac-warn); }
 `;

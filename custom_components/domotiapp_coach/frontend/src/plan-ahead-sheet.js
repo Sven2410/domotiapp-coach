@@ -214,17 +214,34 @@ export function apparaatVooruit(besluit, rijen, nu = huisNu()) {
   let woorden;
   let kop;
   let wat;
+  let grens = null;
   if (besluit.kind === "boiler") {
-    vensters = (besluit.blokken ?? []).map((b) => ({ start: new Date(b.start), eind: new Date(b.end), kwh: Number(b.kwh) || 0 }));
+    // Ook de beurten voor de klaar-tijden hierna (v0.303.0, `blokken_later`). In een klantwoning stond op 29-12-2026
+    // om 17:05 niets in `blokken` (boven de grens tot de klaar-tijd van 18:00) en zes blokken voor 06:45 de volgende
+    // ochtend; de vooruitblik toonde ze, en de knop stond er niet.
+    vensters = [
+      ...(besluit.blokken ?? []).map((b) => ({ start: new Date(b.start), eind: new Date(b.end), kwh: Number(b.kwh) || 0, voor: null })),
+      ...(besluit.blokken_later ?? []).map((b) => ({
+        start: new Date(b.start), eind: new Date(b.end), kwh: Number(b.kwh) || 0, voor: b.voor ? new Date(b.voor) : null })),
+    ].filter((v) => !Number.isNaN(v.start.getTime()) && !Number.isNaN(v.eind.getTime()) && v.eind > nu)
+      .sort((a, b) => a.start - b.start);
     if (!vensters.length) return null;
+    grens = Number.isFinite(besluit.grid_below) ? besluit.grid_below : null;
     const nodig = Number(besluit.needed_kwh);
+    // Alleen beurten voor later (v0.303.0): dan geldt `needed_kwh` voor een klaar-tijd waarvoor niets gepland staat, en
+    // zegt het eerste vak voor welke klaar-tijd hij verwarmt.
+    const alleenLater = vensters.every((v) => v.voor);
     kop = [
-      [t("Nodig"), Number.isFinite(nodig) && nodig > 0 ? `${kommagetal(nodig)} kWh` : t("onbekend"), t("tot het vat vol is")],
+      alleenLater
+        ? [t("Klaar om"), klokje(vensters[0].voor), welkeDag(vensters[0].voor, nu)]
+        : [t("Nodig"), Number.isFinite(nodig) && nodig > 0 ? `${kommagetal(nodig)} kWh` : t("onbekend"), t("tot het vat vol is")],
       [t("Gepland"), tn(vensters.length, "{n} blok", "{n} blokken"), t("de goedkoopste")],
       [t("Begint"), klokje(vensters[0].start), welkeDag(vensters[0].start, nu)],
     ];
     woorden = { groen: nt("Verwarmen"), wacht: nt("Wacht") };
-    wat = (v) => t("verwarmt, {kwh} kWh", { kwh: kommagetal(v.kwh) });
+    wat = (v) => (v.voor
+      ? t("verwarmt voor {dag} {klok}, {kwh} kWh", { dag: welkeDag(v.voor, nu), klok: klokje(v.voor), kwh: kommagetal(v.kwh) })
+      : t("verwarmt, {kwh} kWh", { kwh: kommagetal(v.kwh) }));
   } else if (besluit.kind === "programma") {
     let start = null;
     let eind = null;
@@ -276,7 +293,46 @@ export function apparaatVooruit(besluit, rijen, nu = huisNu()) {
       wat: wat(v),
     };
   });
-  return { kop, rijen: prijsRijen, woorden, uren };
+  return { kop, rijen: prijsRijen, woorden, uren, grens };
+}
+
+/**
+ * Een apparaat dat de coach stuurt zonder plan (v0.303.0): de prijzen van nu tot het eind van de bekende prijzen, en in
+ * woorden waarom er niets gepland staat. Een bewoner van een klantwoning op 29-12-2026: "Eigenlijk elk stuurbaar
+ * apparaat zou deze button mogen hebben. Zo trek je alles gelijk." Een laadpaal met een plan, een batterij, en een
+ * boiler of programma met een plan hebben hun eigen pop-up; dan null.
+ *
+ * @returns {{rijen: Array, tekst: string, grens: number|null}|null}
+ */
+export function zonderPlan(besluit, rijen, nu = huisNu()) {
+  if (!besluit || besluit.kind === "batterij") return null;
+  let tekst;
+  let grens = null;
+  if (besluit.kind === "boiler") {
+    grens = Number.isFinite(besluit.grid_below) ? besluit.grid_below : null;
+    tekst = besluit.rule === "gasgrens" && grens !== null
+      ? t("Geen uur onder je grens van {grens}: de ketel maakt het warme water.", { grens: `€ ${kommagetal(grens, 2)}` })
+      : t("Er staat nu geen beurt gepland.");
+  } else if (besluit.kind === "programma") {
+    tekst = besluit.rule === "not-released"
+      ? t("Wacht tot je hem vrijgeeft. Dan kiest de coach het goedkoopste moment om te starten.")
+      : t("Er staat nu geen start gepland.");
+  } else if (besluit.kind === "airco") {
+    tekst = {
+      goedkoop: t("Een airco plant niet vooruit: de coach kijkt elke minuut of het uur goedkoop is."),
+      beide: t("Een airco plant niet vooruit: de coach kijkt elke minuut of er zon over is of het uur goedkoop is."),
+    }[besluit.run_on] ?? t("Een airco plant niet vooruit: de coach kijkt elke minuut of er zon over is.");
+  } else if (besluit.rule === "disconnected") {
+    tekst = t("Er is geen auto aangesloten. Zodra hij aan de paal hangt, rekent de coach uit wanneer hij laadt.");
+  } else if (!besluit.plan_ahead) {
+    tekst = t("De coach heeft nog geen plan. Dat komt zodra hij een ronde gedraaid heeft.");
+  } else {
+    return null;
+  }
+  const prijsRijen = (rijen ?? [])
+    .filter((r) => new Date(r.end) > nu)
+    .map((r) => ({ start: r.start, end: r.end, price: r.price, groen: false }));
+  return { rijen: prijsRijen, tekst, grens };
 }
 
 export class DacPlanAheadSheet extends DacElement {
@@ -381,6 +437,12 @@ export class DacPlanAheadSheet extends DacElement {
     const ander = apparaatVooruit(this.besluit_, coachRijen());
     if (ander) {
       this.paintAnder_(ander);
+      return;
+    }
+    // Elk ander apparaat dat de coach stuurt, ook zonder plan (v0.303.0).
+    const leeg = zonderPlan(this.besluit_, coachRijen());
+    if (leeg) {
+      this.paintLeeg_(leeg);
       return;
     }
 
@@ -573,7 +635,7 @@ export class DacPlanAheadSheet extends DacElement {
     // Toch opnieuw: dan op dezelfde plek verder.
     const veegPlek = blok.querySelector?.(".prijs-strook")?.scrollLeft ?? 0;
     blok.replaceChildren();
-    const berekend = rijen ? prijsBalken(rijen) : null;
+    const berekend = rijen ? prijsBalken(rijen, { grens: Number.isFinite(woorden.grens) ? woorden.grens : null }) : null;
     blok.hidden = !berekend;
     if (!berekend) return;
 
@@ -599,7 +661,10 @@ export class DacPlanAheadSheet extends DacElement {
     const legenda = document.createElement("div");
     legenda.className = "prijs-legenda";
     const levert = berekend.balken.some((b) => b.leveren);
-    for (const [klasse, tekst] of [["groen", woorden.groen], ...(levert ? [["leveren", woorden.leveren]] : []), ["", woorden.wacht]]) {
+    const metGrens = Number.isFinite(berekend.grensY)
+      ? [["grens", t("Je grens {prijs}", { prijs: `€ ${getal(berekend.grens, 2)}` })]] : [];
+    for (const [klasse, tekst] of [["groen", woorden.groen], ...(levert ? [["leveren", woorden.leveren]] : []), ["", woorden.wacht],
+      ...metGrens].filter(([, tekst]) => tekst)) {
       const item = document.createElement("span");
       const blokje = document.createElement("i");
       if (klasse) blokje.className = klasse;
@@ -678,7 +743,7 @@ export class DacPlanAheadSheet extends DacElement {
   /** De boiler en de apparaten met een programma (v0.133.0); zie `apparaatVooruit`. */
   paintAnder_(ander) {
     this.paintKop_(ander.kop);
-    this.paintPrijs_(ander.rijen, ander.woorden);
+    this.paintPrijs_(ander.rijen, { ...ander.woorden, grens: ander.grens });
     const uurlijst = this.$("#vooruit-uren");
     const nu = huisNu().getTime();
     for (const uur of ander.uren) {
@@ -695,6 +760,17 @@ export class DacPlanAheadSheet extends DacElement {
     }
     this.$("#vooruit-voet").textContent =
       t("Dit is wat de coach nu van plan is. Verandert de zon of de prijs, dan rekent hij het opnieuw uit.");
+  }
+
+  /** Zonder plan (v0.303.0): de prijzen, met de grens van de boiler, en waarom er niets gepland staat. */
+  paintLeeg_(leeg) {
+    this.paintPrijs_(leeg.rijen, { groen: null, wacht: nt("Niets gepland"), gemiddelde: false, grens: leeg.grens });
+    const vak = document.createElement("div");
+    vak.className = "leeg";
+    vak.textContent = leeg.tekst;
+    this.$("#vooruit-uren").append(vak);
+    this.$("#vooruit-voet").textContent =
+      t("Dit zijn de prijzen tot zover ze bekend zijn. Verandert er iets, dan rekent de coach het elke minuut opnieuw uit.");
   }
 
   paintAccu_(accu) {
