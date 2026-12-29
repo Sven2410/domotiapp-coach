@@ -19854,7 +19854,7 @@ b280, k280 = asyncio.run(ronde280(c280b, dt.datetime(2026, 9, 7, 19, 10)))
 controle("offline: de regel offline, met 'even niet bereikbaar' en het geplande moment",
          b280.get("rule") == "offline" and b280.get("reason", "").startswith("Hij is even niet bereikbaar.")
          and (b280.get("starts_at") or "").endswith("T01:00:00") and not k280, f"{b280}")
-controle("en de startsensor houdt het moment", sensormod.start_tekst(b280, dt.datetime(2026, 9, 7, 19, 10)) == "morgen om 01:00",
+controle("en de startsensor houdt het moment", sensormod.start_tekst(b280, dt.datetime(2026, 9, 7, 19, 10)) == "vannacht om 01:00",
          f"{sensormod.start_tekst(b280, dt.datetime(2026, 9, 7, 19, 10))}")
 # Om 01:00 terug, en de druk gaat mis: geen uitzondering, een waarschuwing, en de volgende ronde opnieuw.
 hass280.states.zet("sensor.vaatwasser_status", "ready")

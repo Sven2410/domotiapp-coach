@@ -578,3 +578,20 @@ goedkoper dan je grens." (`boiler_later_zin`). De knop Wat gaat hij doen toont d
 
 Proef 93 in test_planner.py, proef 326 in test_coach.py, en "de zin onder de grens rekent met het rendement" in
 test_rapport.mjs.
+
+## 's Avonds heet de nacht vannacht, en de zin van gasgrens noemt de klaar-tijd (v0.304.0)
+
+In dezelfde klantwoning om 19:40 op 29-12-2026: `gasgrens` met blokken om 00:00 tot 05:00 voor 06:45, en de zin "Hij
+verwarmt morgen om 00:00, als stroom goedkoper is dan je grens." Om 17:05 heette dezelfde nacht "vannacht om 00:00,
+voor morgen 06:45". "Morgen om 00:00" leest 's avonds als morgenavond.
+
+- **`_dag_om` zegt zelf "vannacht om"** voor een moment morgen vóór 06:00 als het nu 12:00 of later is. Dat geldt voor
+  elke zin die hem gebruikt: de boiler, de start van een vaatwasser of wasmachine ("Hij start vannacht om 01:00"), de
+  melding na de vrijgaveknop en de startsensor van een apparaat met een programma. Overmorgen blijft de dagnaam, 06:00
+  en later blijft "morgen om", en voor 12:00 blijft het "morgen om". De kaarten van DomotiApp Lovelace rekenen zelf
+  uit het tijdstip (`start`), niet uit de tekst van de sensor.
+- **De zin van `gasgrens` met blokken noemt de klaar-tijd**, zoals `boiler_later_zin`: "Hij verwarmt vannacht om
+  00:00, voor morgen 06:45: dan is stroom goedkoper dan je grens." Zonder klaar-tijd blijft hij "..., als stroom
+  goedkoper is dan je grens."
+
+Proef 94 in test_planner.py.

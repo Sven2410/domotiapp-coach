@@ -2115,7 +2115,7 @@ d_nu = planner.plan_programma(dt.datetime(2026, 9, 8, 1, 0), prijzen50(7), Tarif
 d_krap = planner.plan_programma(dt.datetime(2026, 9, 8, 3, 30), prijzen50(7), Tariff(), Forecast(), venster50, dom)
 print(f"  dom: {d_wacht.reason} | {d_nu.reason} | {d_krap.reason}")
 controle("zonder startknop zegt hij 'zet hem aan' in plaats van 'hij start'",
-         d_wacht.reason.startswith("Zet hem aan morgen om 01:00") and d_nu.reason.startswith("Zet hem nu aan")
+         d_wacht.reason.startswith("Zet hem aan vannacht om 01:00") and d_nu.reason.startswith("Zet hem nu aan")
          and "zet hem meteen aan" in d_krap.reason and "hij start" not in (d_wacht.reason + d_nu.reason + d_krap.reason), "")
 controle("en de regels zijn dezelfde als met een knop",
          (d_wacht.rule, d_nu.rule, d_krap.rule) == ("wait-for-start", "cheapest-start", "deadline"), "")
@@ -4537,6 +4537,41 @@ controle("een blok morgenmiddag: morgen om 13:00, voor morgen 18:00",
 voorbij93 = planner.boiler_later_zin(nu93, [{"start": "2026-12-29T16:00:00", "end": "2026-12-29T17:00:00", "kwh": 1.0,
                                               "voor": "2026-12-30T06:45:00"}], N93)
 controle("een blok dat al begonnen is telt niet", voorbij93 == nu93, voorbij93.plan)
+
+print("=== 94. 's avonds heet een moment in de nacht vannacht, in elke zin (v0.304.0) ===")
+# Werkbon boiler-vannacht-in-de-zin: in een klantwoning zei de boiler op 29-12-2026 om 19:40 "Hij verwarmt morgen om
+# 00:00", terwijl dezelfde nacht om 17:05 "vannacht om 00:00, voor morgen 06:45" heette.
+nacht94 = dt.datetime(2026, 12, 30, 0, 0)
+controle("om 19:40 is 00:00 de dag erna vannacht",
+         planner._dag_om(nacht94, dt.datetime(2026, 12, 29, 19, 40)) == "vannacht om 00:00",
+         planner._dag_om(nacht94, dt.datetime(2026, 12, 29, 19, 40)))
+controle("om 12:00 ook, om 11:59 nog morgen",
+         planner._dag_om(dt.datetime(2026, 12, 30, 5, 59), dt.datetime(2026, 12, 29, 12, 0)) == "vannacht om 05:59"
+         and planner._dag_om(nacht94, dt.datetime(2026, 12, 29, 11, 59)) == "morgen om 00:00", "")
+controle("om 09:00 is 00:00 de dag erna morgen",
+         planner._dag_om(nacht94, dt.datetime(2026, 12, 29, 9, 0)) == "morgen om 00:00",
+         planner._dag_om(nacht94, dt.datetime(2026, 12, 29, 9, 0)))
+controle("06:00 de dag erna blijft morgen, ook 's avonds",
+         planner._dag_om(dt.datetime(2026, 12, 30, 6, 0), dt.datetime(2026, 12, 29, 19, 40)) == "morgen om 06:00", "")
+controle("na middernacht is 04:00 dezelfde dag gewoon om",
+         planner._dag_om(dt.datetime(2026, 12, 30, 4, 0), dt.datetime(2026, 12, 30, 0, 30)) == "om 04:00", "")
+controle("overmorgen in de nacht blijft de dagnaam",
+         planner._dag_om(dt.datetime(2026, 12, 31, 2, 0), dt.datetime(2026, 12, 29, 19, 40)) == "donderdag om 02:00",
+         planner._dag_om(dt.datetime(2026, 12, 31, 2, 0), dt.datetime(2026, 12, 29, 19, 40)))
+N94 = dt.datetime(2026, 12, 29, 19, 40)
+V94 = planner.Window(enabled=True, deadline=dt.datetime(2026, 12, 30, 6, 45))
+nu94 = planner.plan_boiler(N94, P93, planner.Tariff(), planner.Forecast(), V94, B93)
+print(f"  19:40: {nu94.rule} | {nu94.reason} | {nu94.plan}")
+controle("om 19:40 met blokken in de nacht: gasgrens, en de zin noemt vannacht en de klaar-tijd",
+         nu94.rule == "gasgrens" and nu94.blokken and not nu94.charge
+         and nu94.plan == "Hij verwarmt vannacht om 00:00, voor morgen 06:45: dan is stroom goedkoper dan je grens.",
+         nu94.plan)
+zonder94 = planner.plan_boiler(N94, P93, planner.Tariff(), planner.Forecast(),
+                               planner.Window(enabled=True, deadline=None), B93)
+print(f"  zonder klaar-tijd: {zonder94.rule} | {zonder94.plan}")
+controle("zonder klaar-tijd: gasgrens, vannacht, en geen voor",
+         zonder94.rule == "gasgrens"
+         and zonder94.plan == "Hij verwarmt vannacht om 00:00, als stroom goedkoper is dan je grens.", f"{zonder94}")
 
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
