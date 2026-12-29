@@ -3064,10 +3064,17 @@ def _dag_klok(moment: datetime, now: datetime) -> str:
 
 
 def _dag_om(moment: datetime, now: datetime) -> str:
-    """"om 13:00", "morgen om 13:00" of "zondag om 13:00"."""
+    """"om 13:00", "vannacht om 00:00", "morgen om 13:00" of "zondag om 13:00".
+
+    "vannacht" voor een moment morgen vóór 06:00 als het nu middag of later is (v0.304.0): "morgen om 00:00" leest 's
+    avonds als morgenavond. In een klantwoning zei de boiler op 29-12-2026 om 19:40 "Hij verwarmt morgen om 00:00",
+    terwijl dezelfde nacht om 17:05 nog "vannacht om 00:00" heette.
+    """
     verschil = (moment.date() - now.date()).days
     if verschil <= 0:
         return t("om {klok}", klok=_clock(moment))
+    if verschil == 1 and moment.hour < 6 and now.hour >= 12:
+        return t("vannacht om {klok}", klok=_clock(moment))
     if verschil == 1:
         return t("morgen om {klok}", klok=_clock(moment))
     return t("{dag} om {klok}", dag=t(DAGNAMEN[moment.weekday()]), klok=_clock(moment))
@@ -6464,7 +6471,9 @@ def plan_boiler(
                    prijs=_euro2(prijs_nu), grens=_euro2(boiler.net_grens)) if duur_net
                  else t("Er is geen uur onder je grens van {grens}. De ketel maakt het warme water.",
                         grens=_euro2(boiler.net_grens))),
-                plan=(t("Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.", wanneer=_dag_om(later[0].start, now))
+                plan=(t("Hij verwarmt {wanneer}, voor {klaar}: dan is stroom goedkoper dan je grens.",
+                        wanneer=_dag_om(later[0].start, now), klaar=_dag_klok(einde, now)) if later and einde is not None
+                      else t("Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.", wanneer=_dag_om(later[0].start, now))
                       if later else t("Met zon die het hele element draagt gaat hij wel aan.")),
                 rule="gasgrens",
                 starts_at=later[0].start.isoformat() if later else None,
@@ -6582,9 +6591,8 @@ def boiler_later_zin(decision: Decision, later: list[dict], now: datetime) -> De
     if not blokken:
         return decision
     start, voor = blokken[0]
-    # "vannacht om 00:00" en niet "morgen om 00:00" als het nu avond is: dat leest als morgenavond.
-    wanneer = (t("vannacht om {klok}", klok=_clock(start))
-               if (start.date() - now.date()).days == 1 and start.hour < 6 and now.hour >= 12 else _dag_om(start, now))
+    # "vannacht om 00:00" en niet "morgen om 00:00" als het nu avond is: sinds v0.304.0 in `_dag_om` zelf.
+    wanneer = _dag_om(start, now)
     plan = (t("Hij verwarmt {wanneer}, voor {klaar}: dan is stroom goedkoper dan je grens.",
               wanneer=wanneer, klaar=_dag_klok(voor, now)) if voor is not None
             else t("Hij verwarmt {wanneer}, als stroom goedkoper is dan je grens.", wanneer=wanneer))
