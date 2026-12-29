@@ -242,5 +242,7 @@
   "De coach start hem zodra hij terug is.": "The coach starts it as soon as it is back.",
   "Hij is even niet bereikbaar. De coach plant hem zodra hij terug is.": "It is briefly unreachable. The coach plans it as soon as it is back.",
   "Er is {kw} zon over, genoeg voor het hele element. Wat de boiler nog aanneemt, komt uit de zon.": "There is {kw} of solar to spare, enough for the whole element. Whatever the boiler still takes comes from the sun.",
-  "Hij warmt op de zon; na de herstart wacht de coach op de meter.": "It is heating on solar; after the restart the coach is waiting for the meter."
+  "Hij warmt op de zon; na de herstart wacht de coach op de meter.": "It is heating on solar; after the restart the coach is waiting for the meter.",
+  "vannacht om {klok}": "tonight at {klok}",
+  "Hij verwarmt {wanneer}, voor {klaar}: dan is stroom goedkoper dan je grens.": "It heats {wanneer}, for {klaar}: electricity is cheaper than your limit then."
 }

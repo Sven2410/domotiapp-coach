@@ -554,3 +554,27 @@ eronder, met een grens van 40% en een paal erboven). Virtueel `boiler-accu-voorr
 zon die een batterij op 30% krijgt, en een herstart om 03:30): oud om 17:00 11:00 tot 13:00 op de zon, 1,30 kWh in de
 nacht en een leeg vat om 18:00; nu 00:00 tot 03:11 onder de grens, 6,33 kWh voor € 0,88, en om 18:00 nog 2,6 kWh na de
 douche van 07:20.
+
+## De zin onder de grens met het rendement van de ketel, en de zin van gasgrens met een later blok (v0.303.0)
+
+Een bewoner van een klantwoning op 28-12-2026, met gas € 1,18 per m³ en een rendement van 85% in Reken uit: "De
+berekening van gisteren kwam uit op ruim € 0,14, maar hij blijft in tekst zeggen € 0,12." Onder het veld stond "dat is
+€ 0,12 per kWh warmte, plus het verlies van je ketel", in Reken uit "€ 0,142 per kWh warm water uit gas". Allebei
+waar, maar het getal waar de grens op hoort stond alleen in de uitklapper.
+
+- **Met een rendement** zegt de zin onder het veld wat de eerste stap van Reken uit zegt: "Gas kost je € 1,18 per m³:
+  met je ketel (85%) is dat € 0,14 per kWh warm water." (`gasZin(gas, rendement)` in voorkeur-velden.js). Zonder
+  rendement, met dynamisch gas en in Portugal blijft hij zoals hij was.
+- **Staat de grens meer dan een halve cent naast wat Overnemen zou zetten** (met het stilstandverlies, net als Reken
+  uit), dan één zin erbij: "Je grens staat op € 0,16, Reken uit komt op € 0,14. Daartussen warmt de boiler van het
+  net terwijl gas goedkoper is." Of, met een lagere grens, dat de ketel het doet terwijl stroom goedkoper is
+  (`gasGrensZin`). Die zin wordt bij elke verfbeurt opnieuw gezet (`vulVoorkeuren`, `[data-vk-gasgrens]`), dus ook na
+  Overnemen en terwijl iemand typt. De coach past niets aan; Overnemen blijft de knop.
+
+Op dezelfde dag, om 17:05: boven de grens tot de klaar-tijd van 18:00, en de nacht eronder voor 06:45. Het besluit zei
+"Met zon die het hele element draagt gaat hij wel aan." Sinds deze uitgave noemt `gasgrens` zonder blok voor deze
+klaar-tijd het eerste blok uit `boiler_later`: "Hij verwarmt vannacht om 00:00, voor morgen 06:45: dan is stroom
+goedkoper dan je grens." (`boiler_later_zin`). De knop Wat gaat hij doen toont die blokken ook (`docs/paneel.md`).
+
+Proef 93 in test_planner.py, proef 326 in test_coach.py, en "de zin onder de grens rekent met het rendement" in
+test_rapport.mjs.

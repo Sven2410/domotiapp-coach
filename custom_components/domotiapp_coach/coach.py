@@ -166,6 +166,7 @@ from .planner import (
     DRAAIT,
     KLAAR,
     boiler_later,
+    boiler_later_zin,
     boiler_nodig,
     legionella_voor,
     plan_boiler,
@@ -9224,6 +9225,15 @@ class ChargerCoach:
 
         mag = level == LEVEL_STEER or (level == LEVEL_PROPOSE and device_id in self._approved)
         nodig = boiler_nodig(now, boiler, window.deadline if window.enabled else None)
+        # De beurten voor de klaar-tijden hierna, alleen voor de vooruitblik (v0.295.0, `boiler_later`), en sinds
+        # v0.303.0 ook voor de zin van `gasgrens` als er voor deze klaar-tijd niets onder de grens ligt.
+        later = boiler_later(
+            self._prices(settings), self._tarief(settings),
+            verwachting,
+            boiler, window.deadline, self._days(settings, device),
+            vol_op_deadline=decision.charge or bool(decision.blokken),
+        ) if window.enabled and window.deadline is not None else []
+        decision = boiler_later_zin(decision, later, now)
         self.state[device_id] = {
             **asdict(decision),
             "kind": "boiler",
@@ -9252,13 +9262,7 @@ class ChargerCoach:
             },
             # De grens voor het net die nu geldt (v0.277.0), of None.
             "grid_below": boiler.net_grens,
-            # De beurten voor de klaar-tijden hierna, alleen voor de vooruitblik (v0.295.0, `boiler_later`).
-            "blokken_later": boiler_later(
-                self._prices(settings), self._tarief(settings),
-                verwachting,
-                boiler, window.deadline, self._days(settings, device),
-                vol_op_deadline=decision.charge or bool(decision.blokken),
-            ) if window.enabled and window.deadline is not None else [],
+            "blokken_later": later,
             # Nu opwarmen (v0.276.0), zoals Snelladen bij de auto.
             "boost": device_id in self._boost,
             "needed_kwh": None if nodig is None else round(nodig, 2),
