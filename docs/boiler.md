@@ -595,3 +595,25 @@ voor morgen 06:45". "Morgen om 00:00" leest 's avonds als morgenavond.
   goedkoper is dan je grens."
 
 Proef 94 in test_planner.py.
+
+## Een batterij hoger in de voorrang die even ontlaadt, en een boiler die de coach uitzet (v0.305.0)
+
+In een klantwoning op 31-12-2026 om 13:52:32 ging de boiler aan op "Je levert op dit moment 3,8 kW terug". De batterij
+stond op 18%, deed zelf nul op de meter en ging bij zon voor de boiler. Zon min huis was zo'n 3,3 kW, 0,8 kW meer dan haar
+2,5 kW laden, en de boiler heeft een drempel van 1000 W. Haar eigen regeling sloeg elke minuut door: rond de ronde stond
+de P1 op -2,1 kW, en precies om 13:52:32 ontlaadde ze 250 W. `_zon_correctie` telde een batterij die ontlaadt dan als
+"geen zon, en klaar", ook als ze hoger stond, en haar ruimte ging er niet af. De boiler zag zo alle zon als de zijne.
+Twee minuten later ging hij weer uit.
+
+- **Een batterij hoger in de voorrang die nog wil laden houdt haar hele ruimte, ook als ze even ontlaadt.** Wat ze
+  afgeeft is nog steeds geen zon; daarbovenop gaat haar laadvermogen eraf (`_zon_correctie`). Boven haar grens, of
+  lager in de voorrang, blijft het zoals het was. `_zon_bezet` (het plan) had dit al goed: een batterij die zelf nul doet
+  is daar een batterij die de coach stuurt.
+- **Zet de coach een boiler in deze ronde uit, dan warmt hij niet meer van het net** (`from_grid`). Om 13:55:32 stond de
+  batterij nog stil voor "de boiler warmt van het net", terwijl de coach hem om 13:54:33 had uitgezet: `from_grid` kwam
+  uit het vermogen van vóór het uitzetten, en bleef staan tot de volgende ronde van de boiler. Met de coach op
+  adviseren, of een boiler zonder schakelaar, blijft het zoals het was.
+
+Proef 328 in test_coach.py. Een scenario in het virtuele huis met een batterij die zelf nul doet, gaf met de oude en de
+nieuwe code hetzelfde: de virtuele batterij slingert niet zoals de echte, dus het moment van de ronde valt daar niet op
+een ontlading. De proef bouwt de meting van 13:52 na.

@@ -825,3 +825,20 @@ niet terugkomt (de melding na drie minuten, ook over een herstart); en de stroom
 Virtueel: `vaatwasser-keuze-weg-aanzetten` en `-lokaal` (de keuzelijst komt pas terug met de stroom: aangezet om 02:01,
 klaar om 05:46, geen kritiek), `vaatwasser-keuze-weg-bewoner-uit` (de bewoner zette hem om 20:10 uit: niet aanzetten, de
 melding) en `vaatwasser-keuze-weg-aanzetten-fout` (de dienst geeft een fout: "Aanzetten op afstand lukte niet").
+
+## Met de stroom uit eerst aanzetten, ook als de startknop er is (v0.305.0)
+
+In een klantwoning kwam op 29-12 en 31-12-2026 de eerste druk op start niet aan ("Client is not Connected", "Appliance
+did not respond"). De vaatwasser stond uit, de startknop was er wel. Een minuut later lukte de tweede druk, en de
+machine ging aan en startte. Elke keer gaf de WARNING een alarm van de wachter midden in de nacht. Ook op 30-11.
+
+- **Staat het veld Aan/uit op uit, dan zet de coach de machine eerst aan**, ook als de startknop er is, met dezelfde
+  regels als in v0.294.0: één keer per vrijgave, niet als iemand hem in deze vrijgave zelf uitzette, en niet met de deur
+  open of starten op afstand uit. Die ronde drukt hij nog niet. Daarna drukt hij zodra de knop er is en de stroom aan
+  staat; blijft de stroom uit, dan toch na `START_WACHT`, zoals altijd. `aangezet` staat in de opslag, dus over een
+  herstart drukt hij gewoon door zonder nog eens aan te zetten.
+- **Een eerste druk die niet aankomt is INFO**, pas vanaf de tweede een WARNING (`_async_start_druk`). De melding na
+  `START_FOUTEN` keer blijft.
+
+Proef 327 in test_coach.py: aanzetten en dan één druk; de knop even weg na aanzetten; iemand zette hem zelf uit; een
+herstart tussen aanzetten en drukken (wachten, en na drie minuten toch drukken); en INFO dan WARNING.

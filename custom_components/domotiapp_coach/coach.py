@@ -7024,6 +7024,17 @@ class ChargerCoach:
                 # in dezelfde seconde stond het programma er weer.
                 if await self._async_stroom_aan(device, naam, sessie, now):
                     return
+            elif knop != "unavailable" and not deur_open and afstand != "off" and not offline:
+                # Ook met de knop erbij eerst aanzetten als de stroom uit staat (v0.305.0). In een klantwoning kwam op
+                # 29-12 en 31-12-2026 de eerste druk met de stroom uit niet aan ("Client is not Connected", "Appliance
+                # did not respond"), en lukte de tweede een minuut later; de wachter gaf elke keer alarm in de nacht.
+                if await self._async_stroom_aan(device, naam, sessie, now):
+                    return
+                # Net aangezet en de stroom nog niet aan: wachten, tot `START_WACHT`, en dan toch drukken zoals altijd.
+                aangezet = sessie.get("aangezet")
+                if (aangezet is not None and now - aangezet < START_WACHT
+                        and _stroom_stand(self.hass.states.get(entities.get("power") or "")) == "off"):
+                    return
             if knop == "unavailable":
                 waarom = (
                     t("De deur staat open.")
@@ -7122,8 +7133,10 @@ class ChargerCoach:
             return True
         except (HomeAssistantError, OSError, TimeoutError) as fout:
             sessie["fouten"] = int(sessie.get("fouten") or 0) + 1
-            _LOGGER.warning("de start van %s kwam niet aan (%s); opnieuw zodra hij bereikbaar is",
-                            device.get("id"), fout)
+            # De eerste keer is INFO (v0.305.0): een machine die net wakker wordt neemt de eerste opdracht vaak niet
+            # aan, en de volgende ronde lukt het. Vanaf de tweede keer een waarschuwing.
+            (_LOGGER.warning if sessie["fouten"] >= 2 else _LOGGER.info)(
+                "de start van %s kwam niet aan (%s); opnieuw zodra hij bereikbaar is", device.get("id"), fout)
             if sessie["fouten"] >= START_FOUTEN and "start-fout" not in sessie["gemeld"]:
                 sessie["gemeld"].add("start-fout")
                 await self._async_tell(
@@ -9245,7 +9258,11 @@ class ChargerCoach:
             "on": aan,
             # Of hij nu van het net warmt (v0.278.0): hij trekt stroom, en het overschot zonder hem is kleiner dan het
             # element. Dan geeft de batterij niets af, tenzij ze de boiler mag helpen (`met_boiler` in batterij.py).
-            "from_grid": draait and (surplus is None or surplus < float(geleerd.get("heat_w") or watts or 0.0)),
+            # Niet als de coach hem in deze ronde uitzet (v0.305.0): dan staat hij tot de volgende ronde van de boiler
+            # stil, en in een klantwoning op 31-12-2026 hield de batterij om 13:55:32 nog stil voor een boiler die om
+            # 13:54:33 al uit was.
+            "from_grid": draait and not (mag and schakelaar and level not in (LEVEL_READ, LEVEL_ADVISE) and not decision.charge)
+                         and (surplus is None or surplus < float(geleerd.get("heat_w") or watts or 0.0)),
             "power_w": None if watts is None else round(watts),
             # Wat hij geleerd heeft, voor op de kaart. None is "nog niet
             # gemeten", en dat hoort de kaart ook zo te zeggen.
@@ -10109,7 +10126,7 @@ class ChargerCoach:
                 continue
             w = self._batterij_geregeld_w(apparaat) or 0.0
             plek = rang.get(apparaat.get("id", ""), len(regels) + 1)
-            if w < 0 or plek > mijn:
+            if plek > mijn:
                 beschikbaar += w
                 continue
             sessie = self._batterij.get(apparaat.get("id", "")) or {}
@@ -10122,7 +10139,12 @@ class ChargerCoach:
             if b.soc is not None and b.soc >= min(grens, b.soc_max - VOL_MARGE):
                 beschikbaar += w
                 continue
-            # Hij staat hoger en wil nog: zijn lading telt niet, zijn ruimte gaat eraf.
+            # Hij staat hoger en wil nog: zijn lading telt niet, zijn ruimte gaat eraf. Ontlaadt hij even, dan is dat geen
+            # zon, en blijft zijn hele ruimte eraf (v0.305.0). In een klantwoning op 31-12-2026 om 13:52 ontlaadde een
+            # batterij in haar eigen stand 250 W op het moment van de ronde, tussen 2,5 kW laden door; zonder haar ruimte
+            # zag de boiler eronder 3,8 kW zon en ging hij aan, terwijl er 0,8 kW meer was dan de batterij opnam.
+            if w < 0:
+                beschikbaar += w
             beschikbaar -= max(0.0, b.max_charge_w - max(0.0, w))
         for apparaat in settings.get("devices") or []:
             if apparaat is device or apparaat.get("type") not in ("laadpaal", "boiler", "airco"):

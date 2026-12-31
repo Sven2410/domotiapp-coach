@@ -24009,6 +24009,185 @@ controle("de zin noemt het eerste blok en de klaar-tijd",
          st326.get("plan") == "Hij verwarmt vannacht om 00:00, voor morgen 06:45: dan is stroom goedkoper dan je grens.",
          f"{st326.get('plan')}")
 
+# --- Proef 327: met de stroom uit eerst aanzetten, ook als de startknop er is (v0.305.0) --------------------------------
+# Werkbon vaatwasser-eerst-aan-dan-start: in een klantwoning kwam op 29-12 en 31-12-2026 de eerste druk met de stroom uit
+# niet aan, en lukte de tweede een minuut later. De WARNING gaf elke keer een alarm midden in de nacht.
+print("\nProef 327: met de stroom uit eerst aanzetten, dan op start drukken (v0.305.0)")
+T327 = dt.datetime(2026, 12, 31, 2, 50)
+
+
+def bouw327():
+    inst, hass, coach = bouw321()
+    asyncio.run(ronde321(hass, coach, T327 - dt.timedelta(minutes=1)))
+    inst["ready_devices"] = ["dev-vaatwasser"]
+    inst["ready_now"] = ["dev-vaatwasser"]
+    return inst, hass, coach
+
+
+def stroom327(hass, stand):
+    hass.states.zet("select.vw321_stroom", {"state": stand, "attributes": {"options": ["On", "Off"]}})
+
+
+# a. De knop is er, de stroom uit: eerst aanzetten, nog niet drukken; de stroom aan, dan één druk.
+inst327, hass327, coach327 = bouw327()
+aan327, knop327, m327 = asyncio.run(ronde321(hass327, coach327, T327))
+print(f"  02:50 knop er, stroom Off: stroom {aan327}, knop {knop327}")
+controle("de knop is er en de stroom staat uit: eerst aanzetten, en nog niet drukken",
+         len(aan327) == 1 and aan327[0][2].get("option") == "On" and not knop327, f"{aan327} {knop327}")
+stroom327(hass327, "On")
+aan327, knop327, m327 = asyncio.run(ronde321(hass327, coach327, T327 + dt.timedelta(minutes=1)))
+controle("de stroom aan: één druk, zonder nog eens aan te zetten", len(knop327) == 1 and not aan327, f"{aan327} {knop327}")
+
+# b. Na aanzetten even weg en terug: drukken als de knop terug is.
+inst327, hass327, coach327 = bouw327()
+asyncio.run(ronde321(hass327, coach327, T327))
+stroom327(hass327, "On")
+hass327.states.zet("button.vw321_start", "unavailable")
+aan327, knop327, m327 = asyncio.run(ronde321(hass327, coach327, T327 + dt.timedelta(minutes=1)))
+controle("de knop even weg na aanzetten: niet drukken en niet nog eens aanzetten", not aan327 and not knop327,
+         f"{aan327} {knop327}")
+hass327.states.zet("button.vw321_start", "unknown")
+aan327, knop327, m327 = asyncio.run(ronde321(hass327, coach327, T327 + dt.timedelta(minutes=2)))
+controle("de knop terug: één druk", len(knop327) == 1 and not aan327, f"{aan327} {knop327}")
+
+# c. Iemand zette hem zelf uit tijdens de vrijgave: niet aanzetten, gewoon drukken zoals altijd.
+inst327, hass327, coach327 = bouw321()
+stroom327(hass327, "On")
+inst327["ready_devices"] = ["dev-vaatwasser"]
+inst327["ready_now"] = []
+inst327["strategy"]["schedules"][-1]["window"]["done_by"] = "07:00"
+asyncio.run(ronde321(hass327, coach327, T327 - dt.timedelta(minutes=2)))
+stroom327(hass327, "Off")
+asyncio.run(ronde321(hass327, coach327, T327 - dt.timedelta(minutes=1)))
+inst327["ready_now"] = ["dev-vaatwasser"]
+aan327, knop327, m327 = asyncio.run(ronde321(hass327, coach327, T327))
+print(f"  zelf uitgezet: stroom {aan327}, knop {knop327}, gemeld {coach327._programma['dev-vaatwasser']['gemeld']}")
+controle("iemand zette hem zelf uit: de coach zet hem niet aan",
+         not aan327 and "stroom-uit" in coach327._programma["dev-vaatwasser"]["gemeld"], f"{aan327} {knop327}")
+
+# d. Een herstart tussen aanzetten en drukken: niet opnieuw aanzetten, wachten op de stroom, en na START_WACHT toch drukken.
+inst327, hass327, coach327 = bouw327()
+asyncio.run(ronde321(hass327, coach327, T327))
+coach327._programma_onthouden("dev-vaatwasser")
+coach327b = herstart213(hass327)
+asyncio.run(coach327b._async_geheugen_laden())
+reeks327 = []
+for minuut in (1, 2, 3, 4):
+    aan327, knop327, m327 = asyncio.run(ronde321(hass327, coach327b, T327 + dt.timedelta(minutes=minuut)))
+    reeks327.append((minuut, len(aan327), len(knop327)))
+print(f"  na een herstart, de stroom blijft Off: (minuut, aanzetten, drukken) {reeks327}")
+controle("na een herstart en de stroom nog uit: niet nog eens aanzetten, wachten, en na drie minuten één druk",
+         reeks327 == [(1, 0, 0), (2, 0, 0), (3, 0, 1), (4, 0, 0)], f"{reeks327}")
+
+# e. Een eerste druk die niet aankomt is INFO, de tweede een WARNING.
+log327 = Log300()
+oudniveau327 = coachmod._LOGGER.level
+uit327 = logging.root.manager.disable
+logging.disable(logging.NOTSET)
+coachmod._LOGGER.setLevel(logging.INFO)
+coachmod._LOGGER.addHandler(log327)
+try:
+    inst327, hass327, coach327 = bouw327()
+    stroom327(hass327, "On")
+    echte327 = hass327.services.async_call
+    fout327 = {"n": 2}
+
+    async def kapot327(domein, dienst, data=None, blocking=False, **rest):
+        if domein == "button" and fout327["n"] > 0:
+            fout327["n"] -= 1
+            raise coachmod.HomeAssistantError("Appliance did not respond")
+        return await echte327(domein, dienst, data, blocking=blocking, **rest)
+    hass327.services.async_call = kapot327
+    for minuut in (0, 1, 2):
+        asyncio.run(ronde321(hass327, coach327, T327 + dt.timedelta(minutes=minuut)))
+    rijen327 = [(n, m) for n, m in log327.rijen if "kwam niet aan" in m]
+finally:
+    coachmod._LOGGER.removeHandler(log327)
+    coachmod._LOGGER.setLevel(oudniveau327)
+    logging.disable(uit327)
+print(f"  {rijen327}")
+controle("de eerste druk die niet aankomt is INFO, de tweede een WARNING",
+         [n for n, _m in rijen327] == ["INFO", "WARNING"], f"{rijen327}")
+controle("en de derde druk komt aan", coach327._programma["dev-vaatwasser"].get("gedrukt") is not None,
+         f"{coach327._programma['dev-vaatwasser']}")
+
+# --- Proef 328: een batterij hoger in de voorrang die even ontlaadt houdt haar zon, en een boiler die de coach uitzet
+# warmt niet meer van het net (v0.305.0) --------------------------------------------------------------------------------
+# Werkbon boiler-zon-van-zelf-nul-batterij: in een klantwoning op 31-12-2026 om 13:52:32 stond de P1 op -2139 W en
+# ontlaadde de batterij in haar eigen stand 250 W, tussen 2,5 kW laden door; zon min huis was zo'n 3,3 kW. De boiler
+# eronder zag 3,8 kW zon en ging aan. Om 13:54:32 zette de coach hem uit, en om 13:55:32 stond de batterij nog stil
+# voor "de boiler warmt van het net".
+print("\nProef 328: de zon van een batterij die even ontlaadt, en from_grid na uitzetten (v0.305.0)")
+BAT328 = {**BATTERIJ, "battery": {**BATTERIJ["battery"], "max_charge_w": 2500, "self_zero": True}}
+BOILER328 = {**BOILER, "boiler": {"sun_from_w": 1000, "sun_overrun_min": 15}}
+
+
+def corr328(w, soc=18.0, voorrang=None):
+    inst = instellingen(devices=[BOILER328, BAT328])
+    inst["strategy"]["solar_priority"] = voorrang or [{"device": "dev-batterij"}, {"device": "dev-boiler"}]
+    _hass, _store, coach = bouw(huis75(afname=0.0, teruglevering=2139.0, batterij=str(w), soc=str(soc)), inst)
+    coach._batterij["dev-batterij"] = {
+        "regelaar": coachmod.Regelaar(), "stuurt": True, "zelf": True, "besluit": coachmod.Besluit(coachmod.NUL),
+        "batterij": coachmod.Batterij(soc=soc, capacity_kwh=5.0, max_charge_w=2500.0, max_discharge_w=2500.0,
+                                      soc_min=5.0, soc_max=95.0, rte=0.85),
+    }
+    return coach._zon_correctie(inst, BOILER328, 2139.0)
+
+
+ontlaadt328 = corr328(-250.0)
+laadt328 = corr328(2491.0)
+print(f"  batterij hoger op 18%: ontlaadt 250 W -> {ontlaadt328:+.0f} W, laadt 2491 W -> {laadt328:+.0f} W")
+controle("hoger in de voorrang, op 18%, even 250 W ontladen: geen zon, en haar hele ruimte van 2500 W gaat eraf",
+         abs(ontlaadt328 - (-2750.0)) < 1, f"{ontlaadt328}")
+controle("en de boiler ziet dan niets: 2139 W teruglevering min 250 en 2500 is onder nul",
+         2139.0 + ontlaadt328 < 0, f"{2139.0 + ontlaadt328}")
+controle("laadt ze 2491 W, dan gaat alleen de 9 W ruimte die ze nog heeft eraf, zoals het was",
+         abs(laadt328 - (-9.0)) < 1, f"{laadt328}")
+controle("boven haar grens (94% met een laadgrens van 95%) wijkt ze: haar 250 W ontladen telt, geen ruimte eraf",
+         abs(corr328(-250.0, soc=94.0) - (-250.0)) < 1, f"{corr328(-250.0, soc=94.0)}")
+controle("lager in de voorrang wijkt ze, ook als ze ontlaadt: zoals het was",
+         abs(corr328(-250.0, voorrang=[{"device": "dev-boiler"}, {"device": "dev-batterij"}]) - (-250.0)) < 1, "")
+
+# De boiler warmt van het net en de coach zet hem uit: dan geen from_grid meer, ook niet tot de volgende ronde.
+N328 = dt.datetime(2026, 12, 31, 13, 54, 32)
+P328 = [{"start": dt.datetime(2026, 12, 31) + dt.timedelta(minutes=15 * k),
+         "end": dt.datetime(2026, 12, 31) + dt.timedelta(minutes=15 * (k + 1)), "price": 0.23, "feed_in": 0.05}
+        for k in range(96)]
+
+
+def net328(niveau=None):
+    apparaat = {**BOILER, "boiler": {"grid_below": 0.16}}
+    inst = instellingen(devices=[apparaat])
+    if niveau is not None:
+        inst["strategy"]["level"] = niveau
+    inst["contract"]["gas"] = {"type": "fixed", "price": 1.18}
+    inst["strategy"]["schedules"] = [{
+        "device": "dev-boiler", "enabled": True, "priority": "mid", "per_day": False,
+        "window": {"not_before": "", "start_by": "", "done_by": "18:00"}, "days": [],
+    }]
+    inst["boiler_learned"] = [{
+        "device": "dev-boiler", "heat_w": 2400.0, "vol_kwh": 6.0, "verbruik_kwh_h": 0.3, "verbruik_uren": 50.0,
+        "kwh_sinds_vol": 3.0, "vol_sinds": "2026-12-31T05:53:00", "getrokken_op": "2026-12-31T05:53:00", "runs": 5,
+    }]
+    hass, _store, coach = bouw({**huis73, "switch.boiler": "on", "sensor.boiler_vermogen": "2400",
+                                "sensor.afname": "2600", "sensor.teruglevering": "0"}, inst)
+    coach._prices = lambda settings, now=None: P328
+    hass.services.verstuurd.clear()
+    asyncio.run(coach._round(N328))
+    asyncio.run(hass.afmaken())
+    uit = [d for _dm, d, g in hass.services.verstuurd if g.get("entity_id") == "switch.boiler"]
+    return coach.state.get("dev-boiler") or {}, uit, coach._boiler_net()
+
+
+st328, uit328, net328_ = net328()
+print(f"  13:54:32 {st328.get('rule')}, geschakeld {uit328}, from_grid {st328.get('from_grid')}, _boiler_net {net328_}")
+controle("boven de grens zet de coach een boiler die van het net warmt uit, en dan is hij niet meer from_grid",
+         st328.get("rule") == "gasgrens" and uit328 == ["turn_off"] and st328.get("from_grid") is False and net328_ is None,
+         f"{st328.get('rule')} {uit328} {st328.get('from_grid')} {net328_}")
+st328b, uit328b, net328b = net328(niveau="advise")
+controle("met de coach op adviseren schakelt hij niet, en dan warmt de boiler wel van het net: from_grid",
+         not uit328b and st328b.get("from_grid") is True and net328b == "net", f"{uit328b} {st328b.get('from_grid')} {net328b}")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
