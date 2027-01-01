@@ -4573,5 +4573,39 @@ controle("zonder klaar-tijd: gasgrens, vannacht, en geen voor",
          zonder94.rule == "gasgrens"
          and zonder94.plan == "Hij verwarmt vannacht om 00:00, als stroom goedkoper is dan je grens.", f"{zonder94}")
 
+print("=== 95. de boiler: een beurt van het net afmaken zolang later niet echt goedkoper is (v0.307.0) ===")
+# Afvinklijst 784e55, de eigenaar op 01-01-2027: "Het relais hoort niet om de paar minuten te schakelen". Vast
+# contract, elk uur € 0,28 van het net en € 0,0193 voor teruglevering. Om 09:45 verwacht hij om 12:00 een restje zon
+# van 0,02 kWh: dat maakt 12:00 een fractie goedkoper dan nu.
+N95 = dt.datetime(2026, 9, 7, 9, 45)
+V95 = planner.Window(enabled=True, deadline=dt.datetime(2026, 9, 7, 18, 0))
+P95 = [{"start": dt.datetime(2026, 9, 7, 9) + dt.timedelta(hours=u), "end": dt.datetime(2026, 9, 7, 10) + dt.timedelta(hours=u),
+        "price": 0.28, "feed_in": 0.0193} for u in range(0, 9)]
+B95 = planner.Boiler(heat_w=2000.0, vol_kwh=1.5, verbruik_kwh_h=0.25, vol_sinds=dt.datetime(2026, 9, 7, 4, 0),
+                     kwh_sinds_vol=0.0, on=True)
+F95 = planner.Forecast(solar_kwh={dt.datetime(2026, 9, 7, 12): 0.02})
+def boiler95(b, forecast=F95, prijzen=P95):
+    return planner.plan_boiler(N95, prijzen, planner.Tariff(), forecast, V95, b, surplus_w=0.0)
+uit95 = boiler95(B95)
+loopt95 = boiler95(dataclasses.replace(B95, net_loopt=True))
+print(f"  niet aan op de goedkoopste: {uit95.rule}; loopt al: {loopt95.rule} | {loopt95.reason}")
+controle("zonder lopende beurt wacht hij op 12:00, met een restje zon", uit95.rule == "wait-for-cheap" and not uit95.charge,
+         f"{uit95}")
+controle("loopt hij al, dan maakt hij de beurt af: een restje zon is niet echt goedkoper",
+         loopt95.charge and loopt95.rule == "cheapest-hour"
+         and loopt95.reason == "Hij verwarmt al, en later is het niet echt goedkoper, dus hij maakt deze beurt af.", f"{loopt95}")
+controle("met de stroom eraf telt het niet", not boiler95(dataclasses.replace(B95, net_loopt=True, on=False)).charge, "")
+zon95 = boiler95(dataclasses.replace(B95, net_loopt=True), forecast=planner.Forecast(solar_kwh={dt.datetime(2026, 9, 7, 12): 1.5}))
+controle("echte zon om 12:00 (1,5 kWh, meer dan een kwart van het blok): dan wacht hij wel", zon95.rule == "wait-for-cheap"
+         and not zon95.charge, f"{zon95}")
+P95d = [dict(r, price=0.20 if r["start"].hour == 13 else 0.28) for r in P95]
+dyn95 = boiler95(dataclasses.replace(B95, net_loopt=True), forecast=planner.Forecast(), prijzen=P95d)
+controle("een later uur dat van het net goedkoper is (dynamisch, € 0,20 om 13:00): dan wacht hij ook", dyn95.rule == "wait-for-cheap"
+         and dyn95.starts_at.startswith("2026-09-07T13"), f"{dyn95}")
+vlak95 = planner.plan_boiler(N95, [], planner.Tariff(buy=0.28, feed_in=0.0193), F95, V95,
+                             dataclasses.replace(B95, net_loopt=True), surplus_w=0.0)
+controle("een vast contract zonder prijslijst (vlakke blokken): ook afmaken", vlak95.charge and vlak95.rule == "cheapest-hour",
+         f"{vlak95}")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

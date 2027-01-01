@@ -1415,6 +1415,16 @@ boiler_accu_zomer = boiler_zon_drempel.kopie(
     gebeurtenissen=[],
 )
 
+# Dezelfde dag met de batterij op 18%: ze krijgt alle zon, en voor de boiler blijft er in de verwachting een restje van
+# een honderdste kWh over dat de ene minuut wel en de volgende niet meetelt. Bij een vast contract kost elk uur van het
+# net hetzelfde; tot v0.307.0 sloeg de boiler daardoor tussen 09:44 en 12:16 twaalf keer aan en uit. Met een herstart
+# midden in de beurt, die hem afmaakt.
+boiler_vast_afmaken = boiler_accu_zomer.kopie(
+    naam="boiler-vast-afmaken",
+    uitleg="vast, wolkjes, drempel 1000 W, batterij op 18% die alle zon krijgt: de boiler maakt een beurt van het net af; herstart 10:30",
+    batterij=Batterij(soc=18.0, boiler_boven=50.0), gebeurtenissen=[("10:30", "herstart", None)],
+)
+
 # --- meer klaar-tijden voor de paal (v0.270.0) -----------------------------------
 #
 # Een bewoner van een klantwoning op 13-12-2026: "Moet op maandag om 7u vol zijn, moet op dinsdag om
@@ -3004,7 +3014,7 @@ ALLE = [
     boiler_leert, boiler_nacht, boiler_zon, boiler_zon_wolken, boiler_fase_meten, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
     boiler_nu_vol, boiler_hand_aan, boiler_legionella, boiler_legionella_uit, boiler_vol_gemist,
     vaatwasser_accu_zomer, vaatwasser_accu_zomer_uit, vaatwasser_accu_uitloop, vaatwasser_accu_hard,
-    boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer,
+    boiler_accu_standby, boiler_accu_helpt, boiler_accu_zomer, boiler_vast_afmaken,
     boiler_gasgrens, boiler_gasgrens_nacht, boiler_gasgrens_restje, boiler_vooruitblik_grens,
     auto_twee_tijden, auto_twee_tijden_vast,
     boiler_zon_drempel_zonder, boiler_zon_drempel_kaal, boiler_zon_drempel, boiler_zon_drempel_accu,

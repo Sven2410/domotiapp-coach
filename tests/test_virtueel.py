@@ -2295,6 +2295,20 @@ if (vz := v("boiler-accu-zomer")):
              any("helpt hij de boiler" in r for _, r in vz.bat_redenen) and min(r[3] for r in vz.bat_verloop) >= 49.0,
              f"{min(r[3] for r in vz.bat_verloop)}")
 
+# Een beurt van het net afmaken zolang later niet echt goedkoper is (v0.307.0, afvinklijst 784e55). Tot dan ging de
+# boiler in deze dag tussen 09:44 en 12:16 twaalf keer aan, om de paar minuten, op een restje verwachte zon.
+if (va := v("boiler-vast-afmaken")):
+    aan_va = [t for t, a in va.boiler_schakels if a and dt.time(9, 30) <= t.time() <= dt.time(12, 30)]
+    print(f"  boiler-vast-afmaken: {len(aan_va)}x aan tussen 09:30 en 12:30, {sum(1 for _, a in va.boiler_schakels if a)}x in "
+          f"totaal, {va.boiler_kwh:.2f} kWh waarvan zon {va.boiler_zon_kwh:.2f}, van het net €{va.boiler_betaald:.3f}, "
+          f"vat op 18:00 {va.boiler_bij_klaar:.1f} kWh")
+    controle("boiler vast afmaken: tussen 09:30 en 12:30 één keer aan, over de herstart van 10:30 heen", len(aan_va) == 1,
+             f"{[t.strftime('%H:%M') for t in aan_va]}")
+    controle("boiler vast afmaken: geen wait-for-cheap meer midden in een beurt van het net",
+             not any(r == "wait-for-cheap" and dt.time(9, 45) <= t.time() <= dt.time(12, 0) for t, r, _o in va.boiler_regels),
+             f"{[(t.strftime('%H:%M'), r) for t, r, _o in va.boiler_regels]}")
+    controle("boiler vast afmaken: om 18:00 warm water", (va.boiler_bij_klaar or 0) > 5.0, f"{va.boiler_bij_klaar}")
+
 # De boiler aan op zon vanaf een eigen drempel, met hysterese en naloop (v0.271.0).
 zd = {naam: v(naam) for naam in ("boiler-zon-drempel-zonder", "boiler-zon-drempel-kaal", "boiler-zon-drempel",
                                   "boiler-zon-drempel-accu")}
@@ -2527,7 +2541,8 @@ for naam, vl in V.items():
     # `boiler-accu-zomer` (v0.278.0): met wolkjes om de vier minuten, een drempel van 1000 W en helpen boven 50% helpt
     # hij op de drempel en laadt hij bij zon weer op: 21 richtingwissels en 10,8 opdrachten per uur in twaalf uur (zonder
     # het vinkje 8). Dat is volgen van de wolken, zoals bij `boiler-zon-drempel-accu`; de scenario's meten het zelf.
-    wolkjes = naam.startswith("boiler-zon-drempel-accu") or naam == "boiler-accu-zomer"
+    # `boiler-vast-afmaken` (v0.307.0) is dezelfde dag met de batterij op 18%: 17 wissels, met de code van v0.306.0 49.
+    wolkjes = naam.startswith("boiler-zon-drempel-accu") or naam in ("boiler-accu-zomer", "boiler-vast-afmaken")
     if naam != "batterij-klapperlast" and not nalopen and not wolkjes:
         controle(f"{naam}: hooguit {grens_per_uur} opdrachten per uur",
                  len(vl.bat_opdrachten) / uren <= grens_per_uur, f"{len(vl.bat_opdrachten) / uren:.1f} per uur")

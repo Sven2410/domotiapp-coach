@@ -244,5 +244,6 @@
   "Er is {kw} zon over, genoeg voor het hele element. Wat de boiler nog aanneemt, komt uit de zon.": "There is {kw} of solar to spare, enough for the whole element. Whatever the boiler still takes comes from the sun.",
   "Hij warmt op de zon; na de herstart wacht de coach op de meter.": "It is heating on solar; after the restart the coach is waiting for the meter.",
   "vannacht om {klok}": "tonight at {klok}",
-  "Hij verwarmt {wanneer}, voor {klaar}: dan is stroom goedkoper dan je grens.": "It heats {wanneer}, for {klaar}: electricity is cheaper than your limit then."
+  "Hij verwarmt {wanneer}, voor {klaar}: dan is stroom goedkoper dan je grens.": "It heats {wanneer}, for {klaar}: electricity is cheaper than your limit then.",
+  "Hij verwarmt al, en later is het niet echt goedkoper, dus hij maakt deze beurt af.": "It is already heating, and later is not really cheaper, so it finishes this run."
 }
