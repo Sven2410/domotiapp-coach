@@ -98,8 +98,12 @@ def inkoop(markt: float, d: dict) -> dict:
 VANAF_VELDEN = {
     "fixed": ("all_in_price",),
     "gas": ("price",),
-    "dynamic": ("energy_tax", "supplier_markup"),
+    "dynamic": ("energy_tax", "supplier_markup", "feed_in_bonus", "feed_in_vat", "fee_daytime"),
 }
+# Sinds v0.306.0 ook de teruglevering: Zonneplan betaalt vanaf 1-1-2027 de kale marktprijs
+# zonder btw, en de inkoopvergoeding terug alleen in zonuren. Met een regel vanaf die datum
+# rekent Historie 2026 nog met de regels van 2026. Een ja/nee-veld dat leeg is (None) houdt,
+# net als een leeg bedrag, de waarde van ervoor.
 
 
 def _dag_tekst(dag) -> str:
@@ -154,6 +158,18 @@ def markt_terug(markt: float, d: dict) -> float:
     return markt * btw_factor(d) if d.get("feed_in_vat") else markt
 
 
+def vergoeding(d: dict, overdag: bool) -> float:
+    """Wat de leverancier per teruggeleverde kWh bovenop de marktprijs betaalt, nu (v0.306.0).
+
+    Met `fee_daytime` alleen van zonsopkomst tot zonsondergang: Zonneplan vanaf
+    1-1-2027, "je krijgt hem dan, net als de 10% bonus, voor stroom die je tijdens
+    zonuren teruglevert". Buiten die uren 0.
+    """
+    if d.get("fee_daytime") and not overdag:
+        return 0.0
+    return _getal(d.get("feed_in_bonus"))
+
+
 def bonus(markt: float, d: dict, overdag: bool) -> float:
     """De terugleverbonus in procenten, per kWh, of 0 als hij niet geldt."""
     procent = _getal(d.get("feed_in_bonus_percent"))
@@ -161,9 +177,8 @@ def bonus(markt: float, d: dict, overdag: bool) -> float:
         return 0.0
     if d.get("bonus_daytime") and not overdag:
         return 0.0
-    vergoeding = _getal(d.get("feed_in_bonus"))
     basis = markt_terug(markt, d)
-    over = basis + vergoeding if d.get("bonus_base") == "market_plus_fee" else basis
+    over = basis + vergoeding(d, overdag) if d.get("bonus_base") == "market_plus_fee" else basis
     if over <= 0:
         return 0.0
     return procent / 100.0 * over
@@ -246,7 +261,8 @@ def terug(markt: float | None, all_in: float | None, d: dict, salderen: bool, ov
     """
     # Per kWh, in de vorm die het contract zegt (v0.135.0).
     kosten = kosten_per_kwh(d, salderen)
-    vergoeding = _getal(d.get("feed_in_bonus"))
+    # Alleen overdag als het contract dat zegt (v0.306.0, `fee_daytime`).
+    erbij = vergoeding(d, overdag)
     opslag = _getal(d.get("supplier_markup")) * btw_factor(d)
     extra = bonus(markt, d, overdag) if markt is not None else 0.0
     if salderen:
@@ -260,9 +276,9 @@ def terug(markt: float | None, all_in: float | None, d: dict, salderen: bool, ov
             # buiten salderen.
             return {"bedrag": all_in + extra, "salderen": True, "basis": all_in, "opslag": 0.0,
                     "kosten": 0.0, "vergoeding": 0.0, "bonus": extra, "vol": True}
-        bedrag = all_in - opslag - kosten + vergoeding + extra
+        bedrag = all_in - opslag - kosten + erbij + extra
         return {"bedrag": bedrag, "salderen": True, "basis": all_in, "opslag": opslag,
-                "kosten": kosten, "vergoeding": vergoeding, "bonus": extra}
+                "kosten": kosten, "vergoeding": erbij, "bonus": extra}
     if d.get("feed_in_mode") == "fixed":
         # Een vaste terugleververgoeding naast een dynamische inkoop (v0.132.0):
         # dan telt de marktprijs niet, en een bonus in procenten daarover ook
@@ -273,9 +289,9 @@ def terug(markt: float | None, all_in: float | None, d: dict, salderen: bool, ov
     if markt is None:
         return {"bedrag": None, "salderen": False}
     basis = markt_terug(markt, d)
-    bedrag = basis - kosten + vergoeding + extra
+    bedrag = basis - kosten + erbij + extra
     return {"bedrag": bedrag, "salderen": False, "basis": basis, "opslag": 0.0,
-            "kosten": kosten, "vergoeding": vergoeding, "bonus": extra,
+            "kosten": kosten, "vergoeding": erbij, "bonus": extra,
             "met_btw": bool(d.get("feed_in_vat"))}
 
 
@@ -423,7 +439,9 @@ def overdag(start: datetime, einde: datetime, lat: float | None, lon: float | No
 LATER = {"feed_in_mode": "market", "feed_in_fixed": 0.0, "feed_in_costs_mode": "kwh", "feed_in_scales": [],
          "feed_in_scales_until": "",
          # Een prijs vanaf een datum (v0.272.0): telt pas mee als er een regel staat.
-         "prices_from": []}
+         "prices_from": [],
+         # De vergoeding alleen overdag (v0.306.0): pas als hij aan staat.
+         "fee_daytime": False}
 # En van een vast contract: wat er na salderen geldt (v0.134.0). Leeg is hetzelfde
 # als ervoor, dus telt pas mee als het is ingevuld.
 LATER_VAST = {"feed_in_tariff_after": None, "feed_in_costs_after": None,

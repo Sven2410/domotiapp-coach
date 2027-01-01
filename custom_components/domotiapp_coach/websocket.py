@@ -204,6 +204,10 @@ _VANAF_DYNAMISCH = _schema(
         vol.Required("from"): _VANAF_DATUM,
         vol.Optional("energy_tax"): vol.Any(None, _EURO),
         vol.Optional("supplier_markup"): vol.Any(None, _EURO),
+        # De teruglevering vanaf een datum (v0.306.0): de vergoeding, met btw en alleen overdag.
+        vol.Optional("feed_in_bonus"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(-1, 1))),
+        vol.Optional("feed_in_vat"): vol.Any(None, bool),
+        vol.Optional("fee_daytime"): vol.Any(None, bool),
     }
 )
 
@@ -762,6 +766,8 @@ _SETTINGS = _schema(
                         vol.Optional("feed_in_bonus"): vol.All(vol.Coerce(float), vol.Range(-1, 1)),
                         vol.Optional("feed_in_bonus_percent"): vol.All(vol.Coerce(float), vol.Range(0, 100)),
                         vol.Optional("bonus_daytime"): bool,
+                        # De vergoeding alleen overdag (v0.306.0, `prijsopbouw.vergoeding`).
+                        vol.Optional("fee_daytime"): bool,
                         vol.Optional("bonus_base"): vol.In(
                             [BONUS_OVER_MARKT, BONUS_OVER_MARKT_EN_VERGOEDING]
                         ),

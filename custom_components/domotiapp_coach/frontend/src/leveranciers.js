@@ -31,17 +31,7 @@ export const BELASTING = {
   2024: { stroom: 0.1088, gas: 0.58301, bron: BELASTINGDIENST },
   2025: { stroom: 0.10154, gas: 0.57816, bron: BELASTINGDIENST },
   2026: { stroom: 0.09161, gas: 0.60066, bron: BELASTINGDIENST },
-  // Voorlopig: de wet noemt 0,08579 en 0,60066 in het prijspeil van 2026; per
-  // 1 januari komt daar de tabelcorrectie van 1,026 overheen (Belastingplan
-  // 2027), en de Fiscale sleuteltabel 2027 noemt 8,80 en 61,63 cent. Definitief
-  // pas met de regeling van december; de controle bij Contract ziet het als
-  // het anders uitvalt.
-  2027: {
-    stroom: 0.08802,
-    gas: 0.61628,
-    voorlopig: true,
-    bron: "https://www.rijksoverheid.nl/site/binaries/site-content/collections/documents/2026/09/15/fiscale-sleuteltabel-2027/fiscale-sleuteltabel-2027.pdf",
-  },
+  2027: { stroom: 0.08802, gas: 0.61628, bron: BELASTINGDIENST },
 };
 
 /** De energiebelasting op stroom van dat jaar, of null als die niet in de lijst staat. */
@@ -74,15 +64,18 @@ const ZONNEPLAN = {
     id: "zonneplan",
     naam: "Zonneplan",
     website: "https://www.zonneplan.nl/energie",
-    peildatum: "2026-10-18",
+    peildatum: "2027-01-01",
     stroom: {
       dynamisch: {
         interval: "quarter",
         velden: {
           supplier_markup: 0.016529,
           feed_in_costs: 0,
+          // Vanaf 1-1-2027 (v0.306.0): de kale marktprijs zonder btw, en de
+          // inkoopvergoeding (€ 0,0165 zonder btw, € 0,02 met) alleen in zonuren.
           feed_in_bonus: 0.02,
-          feed_in_vat: true,
+          fee_daytime: true,
+          feed_in_vat: false,
           netting_full: true,
           feed_in_bonus_percent: 10,
           bonus_daytime: true,
@@ -90,17 +83,21 @@ const ZONNEPLAN = {
         },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Inkoopvergoeding, terug"), bonus: nt("Zonnebonus"), opslagNaBtw: true },
         uitleg: nt("Je betaalt per kWh (marktprijs per kwartier + energiebelasting) × 1,21, plus € 0,02 inkoopvergoeding met btw. Vaste leveringskosten € 6,25 per maand."),
-        terug: nt("Je krijgt de marktprijs met btw plus de € 0,02 inkoopvergoeding terug, zonder energiebelasting. Overdag, van zonsopkomst tot zonsondergang en als marktprijs + € 0,02 positief is, komt er 10% Zonnebonus bij over (marktprijs + € 0,02), tot 7.500 kWh per jaar. Niet over teruglevering uit de thuisbatterij van Zonneplan. Geen terugleverkosten."),
+        terug: nt("Vanaf 1 januari 2027 krijg je de kale marktprijs terug, zonder btw en zonder energiebelasting. In zonuren, van zonsopkomst tot zonsondergang in De Bilt, komt de Zonnebonus erbij: de € 0,02 inkoopvergoeding terug en 10% extra over (marktprijs + € 0,02), het 10%-deel alleen als dat positief is. Samen (marktprijs + € 0,02) × 1,10, tot 7.500 kWh per jaar. Buiten de zonuren alleen de kale marktprijs. Niet over teruglevering uit de thuisbatterij van Zonneplan. Geen terugleverkosten."),
         bronnen: [
           "https://www.zonneplan.nl/energie/dynamisch-energiecontract",
           "https://www.zonneplan.nl/energie/zonnebonus/",
+          "https://www.zonneplan.nl/salderingsregeling/terugleververgoeding-vanaf-2027",
           "https://www.zonneplan.nl/blog/kwartierprijzen-bij-zonneplan",
         ],
       },
     },
     gas: {},
     ha: { stroom: ["zonneplan_current_electricity_tariff"], gas: ["zonneplan_current_gas_tariff"] },
-    onzeker: [nt("Of de vaste leveringskosten van € 6,25 per maand met of zonder btw zijn, zeggen alleen vergelijkers.")],
+    onzeker: [
+      nt("Of de vaste leveringskosten van € 6,25 per maand met of zonder btw zijn, zeggen alleen vergelijkers."),
+      nt("De Zonnebonus geldt tot 7.500 kWh teruglevering per jaar. De coach rekent daar niet mee: dat is ruim meer dan een gemiddeld huishouden teruglevert."),
+    ],
 };
 
 export const LEVERANCIERS = [ZONNEPLAN, ...LEVERANCIERS_DATA];

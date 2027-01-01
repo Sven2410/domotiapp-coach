@@ -165,8 +165,12 @@ const kostenVorm = (prefix) => `
 const VANAF = {
   fx: { deel: "fixed", velden: [["all_in_price", nt("All-in (€ per kWh)"), "0.000001"]],
         uitleg: nt("Verandert je prijs op een datum binnen je contract, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in. Vanaf die dag rekent de coach ermee, ook in Historie.") },
-  dyn: { deel: "dynamic", velden: [["energy_tax", nt("Energiebelasting"), "0.00001"], ["supplier_markup", nt("Opslag"), "0.000001"]],
-         uitleg: nt("Verandert de energiebelasting of de opslag op een datum, zoals op 1 januari? Vul de datum en de nieuwe bedragen in, zonder btw. Leeg houdt het bedrag van ervoor.") },
+  // Sinds v0.306.0 ook de teruglevering: de vergoeding (mag negatief), met btw en alleen overdag (ja of nee).
+  dyn: { deel: "dynamic", velden: [["energy_tax", nt("Energiebelasting"), "0.00001"], ["supplier_markup", nt("Opslag"), "0.000001"],
+                                   ["feed_in_bonus", nt("Vergoeding teruglevering"), "0.0001", "negatief"],
+                                   ["feed_in_vat", nt("Teruglevering met btw"), "", "janee"],
+                                   ["fee_daytime", nt("Vergoeding alleen overdag"), "", "janee"]],
+         uitleg: nt("Verandert de energiebelasting, de opslag of de teruglevering op een datum, zoals op 1 januari? Vul de datum en wat verandert in, bedragen zonder btw, behalve de vergoeding. Leeg houdt wat ervoor gold.") },
   gas: { deel: "gas", velden: [["price", nt("All-in (€ per m³)"), "0.000001"]],
          uitleg: nt("Verandert je gasprijs op een datum, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in.") },
 };
@@ -540,6 +544,10 @@ class DacViewContract extends DacEditorElement {
                 <input type="checkbox" id="dyn-nettingfull">
                 <span><strong>${t("Binnen salderen de hele all-in prijs terug")}</strong> ${t("Ook de opslag. Anders rekent de coach binnen salderen met de all-in prijs min de opslag.")}</span>
               </label>
+              <label class="check alleen-markt" for="dyn-feedag">
+                <input type="checkbox" id="dyn-feedag">
+                <span><strong>${t("Vergoeding alleen overdag")}</strong> ${t("De vergoeding hierboven krijg je alleen van zonsopkomst tot zonsondergang, uitgerekend voor waar het huis staat.")}</span>
+              </label>
               <label class="check alleen-markt" for="dyn-feedvat">
                 <input type="checkbox" id="dyn-feedvat">
                 <span><strong>${t("Teruglevering met btw")}</strong> ${t("De leverancier betaalt de marktprijs voor teruglevering inclusief btw.")}</span>
@@ -835,6 +843,7 @@ class DacViewContract extends DacEditorElement {
     bind("dyn-bonuspct", (v) => (c().dynamic.feed_in_bonus_percent = getal(v)));
     bind("dyn-bonusbase", (v) => (c().dynamic.bonus_base = v));
     bind("dyn-bonusdag", (v) => (c().dynamic.bonus_daytime = Boolean(v)));
+    bind("dyn-feedag", (v) => (c().dynamic.fee_daytime = Boolean(v)));
     bind("dyn-feedfixed", (v) => (c().dynamic.feed_in_fixed = getal(v)));
     bind("netting", (v) => (c().netting = Boolean(v)));
     bind("gas-start", (v) => (this.gas_().start = v));
@@ -1024,7 +1033,7 @@ class DacViewContract extends DacEditorElement {
         .filter((r) => r?.energy_tax !== null && r?.energy_tax !== undefined && r?.energy_tax !== "")
         .map((r) => ({ from: r.from, energy_tax: r.energy_tax, supplier_markup: null }));
       contract.dynamic = { ...opDag(contract.dynamic ?? {}, "dynamic", nu), supplier_markup: 0, feed_in_costs: 0, feed_in_bonus: 0,
-        feed_in_bonus_percent: 0, bonus_daytime: false, feed_in_vat: false,
+        feed_in_bonus_percent: 0, bonus_daytime: false, fee_daytime: false, feed_in_vat: false,
         feed_in_costs_mode: "kwh", feed_in_scales: [], feed_in_scales_until: "",
         prices_from: belasting.filter((r) => r.from > dagTekst(nu)) };
     } else if (bron === "gas") {
@@ -1204,6 +1213,7 @@ class DacViewContract extends DacEditorElement {
     this.$("#dyn-bonuspct").value = d.feed_in_bonus_percent || "";
     this.$("#dyn-bonusbase").value = d.bonus_base === "market_plus_fee" ? "market_plus_fee" : "market";
     this.$("#dyn-bonusdag").checked = Boolean(d.bonus_daytime);
+    this.$("#dyn-feedag").checked = Boolean(d.fee_daytime);
     this.$("#dyn-feedfixed").value = d.feed_in_fixed || "";
 
     const gas = this.gas_();
@@ -1447,11 +1457,17 @@ class DacViewContract extends DacEditorElement {
           <label class="klein" for="${prefix}-vanaf-${i}-from">${t("Vanaf")}</label>
           <input type="date" id="${prefix}-vanaf-${i}-from" data-vanaf="${prefix}:${i}:from" value="${esc(r.from ?? "")}">
         </div>
-        ${velden.map(([veld, naam, stap]) => `
+        ${velden.map(([veld, naam, stap, soort]) => `
         <div class="vanaf-veld">
           <label class="klein" for="${prefix}-vanaf-${i}-${veld}">${t(naam)}</label>
-          <input type="number" min="0" step="${stap}" inputmode="decimal" id="${prefix}-vanaf-${i}-${veld}"
-            data-vanaf="${prefix}:${i}:${veld}" value="${esc(r[veld] ?? "")}">
+          ${soort === "janee" ? `
+          <select id="${prefix}-vanaf-${i}-${veld}" data-vanaf="${prefix}:${i}:${veld}" data-janee>
+            <option value=""${r[veld] === true || r[veld] === false ? "" : " selected"}>${t("Zoals ervoor")}</option>
+            <option value="ja"${r[veld] === true ? " selected" : ""}>${t("Ja")}</option>
+            <option value="nee"${r[veld] === false ? " selected" : ""}>${t("Nee")}</option>
+          </select>` : `
+          <input type="number"${soort === "negatief" ? "" : ' min="0"'} step="${stap}" inputmode="decimal" id="${prefix}-vanaf-${i}-${veld}"
+            data-vanaf="${prefix}:${i}:${veld}" value="${esc(r[veld] ?? "")}">`}
         </div>`).join("")}
         <button type="button" class="remove" data-vanaf-weg="${prefix}:${i}">${t("Weghalen")}</button>
       </div>`).join("");
@@ -1462,6 +1478,12 @@ class DacViewContract extends DacEditorElement {
           if (!veld.value) return;
           regels[Number(i)].from = veld.value;
           this.paintVanaf_(prefix);
+          this.wijziging_();
+        });
+      } else if (veld.hasAttribute("data-janee")) {
+        // Ja of nee vanaf die dag, of leeg: dan blijft wat ervoor gold (v0.306.0).
+        veld.addEventListener("change", () => {
+          regels[Number(i)][sleutel] = veld.value === "" ? null : veld.value === "ja";
           this.wijziging_();
         });
       } else {
@@ -1609,7 +1631,7 @@ DacViewContract.css = /* css */ `
   .vanaf-regel { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
   .vanaf-regel + .vanaf-regel { margin-top: 8px; }
   .vanaf-veld { display: grid; gap: 2px; flex: 1 1 120px; min-width: 0; }
-  .vanaf-veld input { width: 100%; box-sizing: border-box; min-width: 0; }
+  .vanaf-veld input, .vanaf-veld select { width: 100%; box-sizing: border-box; min-width: 0; }
   .vanaf-veld label.klein { margin-top: 0; }
   .vanaf-regel .remove {
     font: inherit; font-size: 12.5px; padding: 8px 10px; border-radius: var(--dac-radius-sm); cursor: pointer;

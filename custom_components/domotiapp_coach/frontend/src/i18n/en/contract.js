@@ -394,4 +394,13 @@ export const CONTRACT = {
     "Does the energy tax or the supplier markup change on a date, like on 1 January? Enter the date and the new amounts, excluding VAT. Empty keeps the amount from before.",
   "Verandert je gasprijs op een datum, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in.":
     "Does your gas price change on a date, like the energy tax on 1 January? Enter the date and the new all-in price.",
+  "{vergoeding}, overdag": "{vergoeding}, during the day",
+  "{vergoeding}, alleen overdag: nu niet": "{vergoeding}, only during the day: not now",
+  "Vergoeding teruglevering": "Feed-in fee",
+  "Vergoeding alleen overdag": "Fee only during the day",
+  "Verandert de energiebelasting, de opslag of de teruglevering op een datum, zoals op 1 januari? Vul de datum en wat verandert in, bedragen zonder btw, behalve de vergoeding. Leeg houdt wat ervoor gold.":
+    "Does the energy tax, the supplier markup or the feed-in change on a date, like on 1 January? Enter the date and what changes, amounts excluding VAT except the fee. Empty keeps what applied before.",
+  "De vergoeding hierboven krijg je alleen van zonsopkomst tot zonsondergang, uitgerekend voor waar het huis staat.":
+    "You only get the fee above from sunrise to sunset, worked out for where the house is.",
+  "Zoals ervoor": "As before",
 };

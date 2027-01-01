@@ -4372,11 +4372,13 @@ proef("de laadpaalkaart zegt wat er deze laadbeurt in ging, en daarna wat de laa
 });
 
 /** Een historieweergave met een dag aan vakken, de batterij en een beurt. */
-function geldweergave() {
+function geldweergave(rijDag = new Date()) {
   const el = Object.create(Historie.prototype);
   el.period_ = "day";
   el.offset_ = 0;
-  const vandaag = new Date();
+  // De dag van de rij: vandaag, of een vaste dag voor een zin die aan het salderen hangt
+  // (dat stopte op 1-1-2027; tot die dag stond hier altijd vandaag).
+  const vandaag = new Date(rijDag);
   vandaag.setHours(12, 0, 0, 0);
   const dag = `${vandaag.getFullYear()}-${String(vandaag.getMonth() + 1).padStart(2, "0")}-${String(vandaag.getDate()).padStart(2, "0")}`;
   el.settings_ = {
@@ -4410,7 +4412,7 @@ proef("In geld rekent met het kasboek van de batterij en met de beurten van die 
 });
 
 proef("de uitleg van In geld noemt het salderen en waar de delen vandaan komen", () => {
-  const el = geldweergave();
+  const el = geldweergave(new Date(2026, 11, 15));
   const zin = el.geldUitleg_(el.geld_());
   assert.match(zin, /Tot 1 januari 2027 saldeer je/);
   assert.match(zin, /Opgeslagen zon: de prijs toen hij je huis in ging/);
@@ -7164,7 +7166,8 @@ proef("handelen zonder terugleverprijs: het vinkje kan niet aan, en Contract zeg
   assert.equal(handel.checked, true);
   assert.equal(handel.disabled, false, "stond hij al aan, dan mag hij nog wel uit");
   assert.equal(melding.hidden, false, "met de melding erbij");
-  vulVoorkeuren(velden, accu, null, { ...dubbel, netting: true });
+  // Met een vaste terugleververgoeding: salderen gaf tot 1-1-2027 ook een prijs, daarna niet meer.
+  vulVoorkeuren(velden, accu, null, { ...dubbel, dynamic: { ...dubbel.dynamic, feed_in_mode: "fixed", feed_in_fixed: 0.07 } });
   assert.equal(handel.disabled, false, "met een terugleverprijs is het vinkje vrij");
   assert.equal(melding.hidden, true, "en de melding weg");
   vulVoorkeuren(velden, accu);
@@ -7183,7 +7186,9 @@ proef("handelen zonder terugleverprijs: het vinkje kan niet aan, en Contract zeg
   assert.match(nep["#dyn-same-text"].textContent, /niet handelen/, nep["#dyn-same-text"].textContent);
   el.draft_.contract.netting = true;
   el.paintContract_();
-  assert.match(nep["#dyn-same-text"].textContent, /Zolang je saldeert/, "met salderen een andere zin");
+  // Salderen stopte op 1-1-2027: daarna blijft het de zin zonder salderen.
+  if (new Date() < new Date(2027, 0, 1)) assert.match(nep["#dyn-same-text"].textContent, /Zolang je saldeert/, "met salderen een andere zin");
+  else assert.match(nep["#dyn-same-text"].textContent, /niet handelen/, "na 2026 telt het vinkje salderen niet meer");
   el.draft_.contract.dynamic.market_entity = "sensor.nordpool";
   el.paintContract_();
   assert.equal(nep["#dyn-same"].hidden, true, "een andere sensor: geen melding");
@@ -7334,7 +7339,11 @@ proef("de catalogus: elk voorstel rust op een bron en een datum, en vult alleen 
   const VELDEN = new Set(["supplier_markup", "feed_in_costs", "feed_in_bonus", "feed_in_vat", "feed_in_bonus_percent",
     "bonus_daytime", "bonus_base", "energy_tax", "vat_percent", "feed_in_tariff", "all_in_price", "price", "netting_full",
     // De vorm van de terugleverkosten (v0.135.0).
-    "feed_in_costs_mode", "feed_in_scales_until"]);
+    "feed_in_costs_mode", "feed_in_scales_until",
+    // De vergoeding alleen overdag (v0.306.0).
+    "fee_daytime",
+    // De teruglevering van een vast of variabel contract vanaf 1-1-2027 (v0.306.0).
+    "feed_in_tariff_after", "feed_in_costs_after"]);
   assert.ok(cat.LEVERANCIERS.length >= 1);
   const ids = new Set();
   for (const l of cat.LEVERANCIERS) {
@@ -7357,10 +7366,54 @@ proef("de catalogus: elk voorstel rust op een bron en een datum, en vult alleen 
   assert.ok(Math.abs(v.velden.supplier_markup * 1.21 - 0.02) < 1e-5, "de € 0,02 met btw");
   assert.equal(v.velden.energy_tax, 0.09161, "de energiebelasting van dat jaar");
   assert.equal(cat.belastingStroom(2027), 0.08802);
-  assert.ok(cat.BELASTING[2027].voorlopig, "2027 is nog voorlopig");
+  assert.ok(!cat.BELASTING[2027].voorlopig, "2027 is definitief (Belastingdienst)");
   assert.ok(cat.soortenVan("zonneplan", "stroom").includes("dynamic"));
   assert.equal(cat.sensorVan("zonneplan", { "sensor.zonneplan_current_electricity_tariff": {}, "sensor.x": {} }), "sensor.zonneplan_current_electricity_tariff");
   assert.equal(cat.nordPoolVan({ "sensor.nord_pool_nl_huidige_prijs": {} }), "sensor.nord_pool_nl_huidige_prijs");
+});
+
+// Salderen stopte op 1-1-2027. Een vast of variabel contract zonder bedragen voor daarna
+// rekent stil door met die van 2026 (`_teruglevering` in coach.py, `vasteTeruglevering` in
+// geld.js): bij Noord Energie -0,121 per kWh, bij schalen 0 kosten. De werkbon van
+// 01-01-2027: wat gepubliceerd is in `feed_in_tariff_after` of `feed_in_costs_after`, en
+// anders een regel in `onzeker` die het zegt.
+proef("de catalogus: elk vast of variabel stroomcontract heeft de teruglevering vanaf 2027, of zegt dat die niet gepubliceerd is (v0.306.0)", async () => {
+  const cat = await import("../custom_components/domotiapp_coach/frontend/src/leveranciers.js");
+  let met = 0;
+  let zonder = 0;
+  for (const l of cat.LEVERANCIERS) {
+    for (const soort of ["vast", "variabel"]) {
+      const deel = l.stroom?.[soort];
+      if (!deel) continue;
+      const v = deel.velden ?? {};
+      if (v.feed_in_tariff_after !== undefined || v.feed_in_costs_after !== undefined) {
+        for (const veld of ["feed_in_tariff_after", "feed_in_costs_after"]) {
+          if (v[veld] !== undefined) assert.ok(typeof v[veld] === "number" && v[veld] >= 0 && v[veld] < 1, `${l.id} ${soort}: ${veld} is een bedrag per kWh`);
+        }
+        met += 1;
+        continue;
+      }
+      const regel = (l.onzeker ?? []).find((zin) => zin.includes("2027") && zin.includes("niet gepubliceerd")
+        && zin.toLowerCase().includes(soort));
+      assert.ok(regel, `${l.id} ${soort}: geen bedragen voor 2027 en geen regel in onzeker die het zegt`);
+      zonder += 1;
+    }
+  }
+  assert.ok(met >= 10 && zonder >= 10, `${met} met bedragen, ${zonder} zonder`);
+  // Noord Energie: netto € 0,01 per kWh vanaf 2027, niet de € 0,121 kosten van 2026.
+  const noord = cat.voorstel("noord-energie", "fixed", "stroom", 2027);
+  assert.equal(noord.velden.feed_in_tariff_after - noord.velden.feed_in_costs_after, 0.01);
+  // Energiedirect dynamisch: de verkoopvergoeding is sinds 1 januari € 0.
+  assert.equal(cat.voorstel("energiedirect", "dynamic", "stroom", 2027).velden.feed_in_bonus, 0);
+  // Geen tekst die nog over salderen in de tegenwoordige tijd spreekt.
+  const zinnen = cat.LEVERANCIERS.flatMap((l) => [
+    ...Object.values(l.stroom ?? {}).flatMap((d) => [d.uitleg, d.terug]),
+    ...(l.onzeker ?? []),
+  ]).filter(Boolean);
+  for (const woord of ["Tot 2027", "boven salderen", "Boven salderen", "op jaarbasis gesaldeerd"]) {
+    const fout = zinnen.filter((zin) => zin.includes(woord));
+    assert.deepEqual(fout, [], `nog "${woord}"`);
+  }
 });
 
 // Sinds v0.130.1 op Contract, niet meer onder Voorkeuren. De eigenaar op
@@ -7459,6 +7512,55 @@ proef("geld.js rekent teruglevering en de bonus zoals prijsopbouw.py (v0.129.0)"
   const p = geld.prijsOp(contract, { buy: null, feedIn: null }, new Map([[middag.getTime(), koop]]), middag, ligging);
   const verwacht = 0.15 * 1.21 + 0.02 + 0.1 * (0.15 * 1.21 + 0.02);
   assert.ok(Math.abs(p.terug - verwacht) < 1e-9, `${p.terug} tegen ${verwacht}`);
+});
+
+// Zonneplan vanaf 1-1-2027 (v0.306.0): in zonuren (kale marktprijs + € 0,02) x 1,10, buiten de
+// zonuren de kale marktprijs, zonder btw. Dezelfde gevallen als test_prijsopbouw.py.
+proef("een vergoeding alleen overdag en de teruglevering vanaf een datum, zoals prijsopbouw.py (v0.306.0)", async () => {
+  const zp27 = { vat_percent: 21, feed_in_bonus: 0.02, fee_daytime: true, feed_in_vat: false, feed_in_bonus_percent: 10,
+    bonus_daytime: true, bonus_base: "market_plus_fee", feed_in_costs: 0, netting_full: true };
+  assert.ok(Math.abs(geld.terugOp(0.0465, null, zp27, false, false) - 0.0465) < 1e-9, "04:00: de kale marktprijs");
+  assert.ok(Math.abs(geld.terugOp(0.0612, null, zp27, false, true) - 0.08932) < 1e-9, "12:00: (0,0612 + 0,02) x 1,10");
+  assert.ok(Math.abs(geld.terugOp(-0.05, null, zp27, false, true) - -0.03) < 1e-9, "negatief overdag: geen 10%");
+  assert.equal(geld.vergoedingOp(zp27, false), 0);
+  assert.equal(geld.vergoedingOp({ ...zp27, fee_daytime: false }, false), 0.02);
+  const alle = { ...zp27, bonus_daytime: false };
+  assert.ok(Math.abs(geld.bonusOp(0.05, alle, false) - 0.005) < 1e-12 && Math.abs(geld.bonusOp(0.05, alle, true) - 0.007) < 1e-12);
+  assert.ok(Math.abs(geld.terugOp(0.05, 0.25, { ...zp27, netting_full: false, supplier_markup: 0.016529 }, true, false)
+    - (0.25 - 0.016529 * 1.21)) < 1e-9, "binnen salderen 's nachts ook geen vergoeding");
+  const vanaf = await import("../custom_components/domotiapp_coach/frontend/src/vanaf.js");
+  const zp26 = { ...zp27, feed_in_vat: true, fee_daytime: false, prices_from: [{ from: "2027-01-01", energy_tax: 0.08802,
+    supplier_markup: null, feed_in_bonus: null, feed_in_vat: false, fee_daytime: true }] };
+  const oud = vanaf.opDag(zp26, "dynamic", "2026-12-31");
+  const nieuw = vanaf.opDag(zp26, "dynamic", "2027-01-01");
+  assert.ok(oud.feed_in_vat === true && oud.fee_daytime === false && nieuw.feed_in_vat === false && nieuw.fee_daytime === true
+    && nieuw.feed_in_bonus === 0.02 && nieuw.energy_tax === 0.08802);
+  assert.ok(Math.abs(geld.terugOp(0.0465, null, oud, false, false) - (0.0465 * 1.21 + 0.02)) < 1e-9, "31-12 nog zoals 2026");
+  assert.ok(["feed_in_bonus", "feed_in_vat", "fee_daytime"].every((v) => vanaf.VANAF_VELDEN.dynamic.includes(v)));
+  // De catalogus van Zonneplan voor 2027.
+  const cat = await import("../custom_components/domotiapp_coach/frontend/src/leveranciers.js");
+  const v = cat.voorstel("zonneplan", "dynamic", "stroom", 2027);
+  assert.ok(v.velden.fee_daytime === true && v.velden.feed_in_vat === false && v.velden.feed_in_bonus === 0.02 && v.peildatum === "2027-01-01");
+  assert.ok(v.onzeker.some((z) => z.includes("7.500 kWh")), "de grens van 7.500 kWh staat bij wat onzeker is");
+  // Contract: het vinkje, en bij een datum ja/nee voor de btw en overdag, een vergoeding die negatief mag.
+  const Contract = geregistreerd.get("dac-view-contract");
+  const html = Contract.prototype.render.call(Object.create(Contract.prototype));
+  assert.ok(html.includes('id="dyn-feedag"'), "het vinkje Vergoeding alleen overdag");
+  const el = Object.create(Contract.prototype);
+  el.draft_ = { contract: { type: "dynamic", fixed: {}, dynamic: { prices_from: [
+    { from: "2027-01-01", energy_tax: null, supplier_markup: null, feed_in_bonus: -0.01, feed_in_vat: false, fee_daytime: null }] },
+    gas: { type: "fixed", price: 1.54, periods: [] }, periods: [] } };
+  const host = { innerHTML: "", querySelectorAll: () => [] };
+  el.$ = () => host;
+  el.paintVanaf_("dyn");
+  const h = host.innerHTML;
+  assert.ok(/<select id="dyn-vanaf-0-feed_in_vat"[^>]*data-janee>/.test(h) && /<option value="nee" selected>/.test(h), "nee staat gekozen");
+  const overdag = h.slice(h.indexOf('id="dyn-vanaf-0-fee_daytime"'));
+  assert.ok(/<option value="" selected>/.test(overdag.slice(0, overdag.indexOf("</select>"))), "leeg is Zoals ervoor");
+  const bonusVeld = h.slice(h.lastIndexOf("<input", h.indexOf('data-vanaf="dyn:0:feed_in_bonus"')), h.indexOf('data-vanaf="dyn:0:feed_in_bonus"'));
+  assert.ok(!bonusVeld.includes('min="0"') && h.includes('data-vanaf="dyn:0:feed_in_bonus" value="-0.01"'), "de vergoeding mag negatief");
+  const belasting = h.slice(h.lastIndexOf("<input", h.indexOf('data-vanaf="dyn:0:energy_tax"')), h.indexOf('data-vanaf="dyn:0:energy_tax"'));
+  assert.ok(belasting.includes('min="0"'), "de belasting niet");
 });
 
 // De eigenaar op 18-10-2026: "ik wil een soort berichtenbox met zo'n 1tje wat optelt en dat

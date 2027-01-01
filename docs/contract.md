@@ -42,10 +42,22 @@ de klant, en de coach rekent alleen met die velden. Daarmee blijft de regel "noo
 getallen" heel: elk bedrag is een instelling die de klant bevestigde, en de controle meet
 elk uur of hij klopt.
 
+**Na salderen (v0.306.0).** Op 01-01-2027 is de hele lijst opnieuw nagekeken, nu salderen
+gestopt is. Een vast of variabel contract zonder bedragen voor na 1 januari 2027 rekent stil
+door met die van 2026 (`_teruglevering` in coach.py, `vasteTeruglevering` in geld.js), bij de
+vorm `schalen` met € 0 kosten. Dus: wat de leverancier voor 2027 publiceert staat in
+`feed_in_tariff_after` en `feed_in_costs_after`, zoals het tariefblad het noemt (de vergoeding
+vaak btw-vrij, de kosten met btw: de coach trekt ze van elkaar af); hangt het bedrag af van de
+looptijd of de maand van afsluiten, dan staat er één ingevuld en de rest in de uitleg. Is er
+niets gepubliceerd, dan zegt een regel in `onzeker` "de bedragen voor 2027 zijn niet
+gepubliceerd", met de soort erbij. Een proef in test_rapport.mjs houdt dat vast. Wat de coach
+nog niet kan (een maandbodem van € 0, het minimum van 50% per uur of kwartier, een bonus die
+niet over de thuisbatterij gaat, klokvakken) staat alleen in de tekst en in `onzeker`.
+
 `BELASTING` heeft de energiebelasting per jaar (Belastingdienst): stroom 2024 € 0,10880,
-2025 € 0,10154, 2026 € 0,09161; gas 2026 € 0,60066 per m³, alles zonder btw. 2027 is
-voorlopig (€ 0,08802 en € 0,61628, de Fiscale sleuteltabel 2027 na de tabelcorrectie van
-1,026); definitief pas met de regeling van december.
+2025 € 0,10154, 2026 € 0,09161, 2027 € 0,08802; gas 2026 € 0,60066 per m³, 2027 € 0,61628,
+alles zonder btw. 2027 is definitief: de Belastingdienst noemt "0 t/m 2.900 kWh: € 0,08802"
+en "0 tot 1.000 m3: € 0,61628".
 
 ## De opbouw en de controle (`prijsopbouw.py`)
 
@@ -492,7 +504,7 @@ leveringsprijs. Bij een vast contract gaf de leverancier op 14-12-2026
 | gas totaal | 1,540645 | 1,559545 |
 
 En bij een dynamisch contract zakt de energiebelasting op stroom (zonder btw) van 0,09161 naar 0,08802 (de
-Fiscale sleuteltabel 2027, `BELASTING` in leveranciers.js). De coach kon alleen de teruglevering na 1 januari
+Fiscale sleuteltabel 2027, sinds 1-1-2027 bevestigd door de Belastingdienst; `BELASTING` in leveranciers.js). De coach kon alleen de teruglevering na 1 januari
 2027 apart bewaren (v0.134.0); de inkoopprijs, de gasprijs en de velden van de reserve met Nord Pool moesten op
 oudejaarsavond met de hand om. Zonder dat rekende de coach vanaf 1 januari stroom 0,43 cent per kWh te duur, gas
 1,89 cent per m³ te goedkoop, en de reserve met de belasting van een jaar eerder; en de controle bij Contract zag
@@ -573,3 +585,30 @@ hij nog op 61%. Nu verkoopt hij wat over is op oudjaarsavond voor 27,6 cent, met
 30%. Ernaast `batterij-4-januari`: dezelfde prijzen na salderen, en dan verkoopt hij 's avonds niets (11,8 cent kaal);
 met een ochtendpiek van 80 cent (`batterij-4-januari-piek`, kaal 53,2 cent) bewaart hij de accu en levert hij op de
 piek. Proef 314 in test_coach.py rekent de lijst en het vaste tarief na.
+
+## Zonneplan vanaf 2027: een vergoeding alleen overdag, en de teruglevering vanaf een datum (v0.306.0)
+
+Nagelezen op 01-01-2027. Zonneplan zelf (zonnebonus,
+bewerkt 30-11-2026): "jouw vergoeding per kWh teruglevering = (marktprijs + inkoopvergoeding) + 10% bonus", "De
+inkoopvergoeding is € 0,0165 per kWh (excl. btw)" (€ 0,02 met btw), en de Zonnebonus "geldt alleen overdag, van
+zonsopkomst tot zonsondergang (De Bilt)". De FAQ: "de 'kale' prijs, dus exclusief btw en energiebelasting". De coach
+rekende de marktprijs maal 1,21 plus € 0,02, elk uur: om 04:00 € 0,0763 waar Zonneplan € 0,0465 geeft, om 12:00
+€ 0,1035 waar het € 0,0893 is.
+
+- **Vergoeding alleen overdag** (`fee_daytime`, een vinkje onder de vergoeding): de vergoeding (`feed_in_bonus`) telt
+  alleen van zonsopkomst tot zonsondergang, voor waar het huis staat; 's nachts 0. Ook binnen salderen, en in de bonus
+  over marktprijs plus vergoeding (`vergoeding` in prijsopbouw.py, `vergoedingOp` in geld.js; terugkijken per moment met
+  `_vergoeding_op` in coach.py). De opbouw zegt "..., overdag" of "..., alleen overdag: nu niet". Uit is het zoals het
+  was, en de vingerafdruk van "Ja, dit klopt" verandert pas als het vinkje aan gaat.
+- **De teruglevering vanaf een datum**: `feed_in_bonus`, `feed_in_vat` en `fee_daytime` staan in `VANAF_VELDEN` van
+  dynamisch. Op Contract heeft de regel vanaf een datum bij de btw en bij overdag de keuze Zoals ervoor, Ja of Nee, en
+  mag de vergoeding negatief. Zo rekent Historie 2026 nog met de btw en met de vergoeding elk uur, en 2027 zonder.
+- **De catalogus van Zonneplan voor 2027**: `feed_in_vat` uit, `fee_daytime` aan, de € 0,02 en 10% over (marktprijs +
+  € 0,02) overdag. De grens van 7.500 kWh per jaar rekent de coach niet: dat is ruim meer dan een gemiddeld huishouden
+  teruglevert; hij staat in `onzeker`.
+- `_prices` nam bij een moment dat de aanroeper meegaf toch de klok van nu voor salderen; nu het meegegeven moment.
+
+Proeven: test_prijsopbouw.py (de getallen van 04:00 en 12:00, een negatieve marktprijs overdag, de regels van
+31-12 en 1-1), test_rapport.mjs (dezelfde gevallen in JS, de catalogus en de regels op Contract) en proef 329 in
+test_coach.py (de prijslijst in januari 2027, `_vergoeding_op`, de opslag). Sinds 01-01-2027 lazen vier proeven de
+echte klok voor salderen; die geven nu zelf het moment mee (`klok_vast` in test_coach.py).

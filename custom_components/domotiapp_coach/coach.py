@@ -5245,7 +5245,9 @@ class ChargerCoach:
                   "zelfde": zelfde, "interval": interval,
                   "markt_minuten": int(prijsopbouw.lengte(markt).total_seconds() // 60) if markt else None},
             bonus_procent=float(d.get("feed_in_bonus_percent") or 0),
-            bonus_overdag=bool(d.get("bonus_daytime")),
+            bonus_overdag=bool((d_blok if blok is not None else d).get("bonus_daytime")),
+            # De vergoeding alleen overdag (v0.306.0), van de dag van het blok.
+            vergoeding_overdag=bool((d_blok if blok is not None else d).get("fee_daytime")),
             blok=None if blok is None else {k: tijd(v) for k, v in blok.items()},
             inkoop=opbouw,
             all_in=None if blok is None else blok.get("all_in"),
@@ -7996,9 +7998,9 @@ class ChargerCoach:
                 except ValueError:
                     continue
         # De kosten per kWh in de vorm van het contract (v0.135.0), met en zonder salderen.
-        bonus = float(dynamic.get("feed_in_bonus") or 0)
-        kosten_saldo = prijsopbouw.kosten_per_kwh(dynamic, True) - bonus
-        kosten = prijsopbouw.kosten_per_kwh(dynamic, False) - bonus
+        # De vergoeding hoort bij het moment (v0.306.0): vanaf een datum, en alleen overdag.
+        kosten_saldo_kaal = prijsopbouw.kosten_per_kwh(dynamic, True)
+        kosten_kaal = prijsopbouw.kosten_per_kwh(dynamic, False)
         salderen = self._saldeert(contract)
 
         def opslag(moment: datetime) -> float:
@@ -8020,9 +8022,9 @@ class ChargerCoach:
             if koop is None:
                 return None, None
             if salderen:
-                return koop, koop - opslag(moment) - kosten_saldo
+                return koop, koop - opslag(moment) - kosten_saldo_kaal + self._vergoeding_op(dynamic, moment)
             m = laatste(markt, moment)
-            return koop, (m - kosten) if m is not None else None
+            return koop, (m - kosten_kaal + self._vergoeding_op(dynamic, moment)) if m is not None else None
 
         return prijs_op
 
@@ -14886,7 +14888,8 @@ class ChargerCoach:
         # Daarmee was een kWh die de accu op nieuwjaarsochtend terugleverde de all-in prijs waard in
         # plaats van de kale prijs met de bonus, en kon ze op oudjaar bijladen voor een verkoop die
         # niets oplevert. Op de datum van het blok zelf, zonder tijdzone: dat is de klok van het huis.
-        salderen_nu = self._saldeert(contract)
+        # Met het moment dat de aanroeper meegeeft (v0.306.0): tot dan gold hier altijd de klok van nu.
+        salderen_nu = self._saldeert(contract, now)
         # De opslag van de leverancier zit wel in wat je betaalt en niet in wat
         # je terugkrijgt. Bij salderen streept de energiebelasting weg tegen die
         # bij afname, maar die opslag niet: die betaal je per ingekochte kWh en
@@ -15984,6 +15987,22 @@ class ChargerCoach:
                 # Na salderen per kWh over alles, zoals de leveranciers het aankondigen.
                 kosten = float(fixed["feed_in_costs_after"])
         return vergoeding, kosten
+
+    def _vergoeding_op(self, dynamic: dict[str, Any], moment: datetime) -> float:
+        """De vergoeding per teruggeleverde kWh op dat moment (v0.306.0).
+
+        Die van de dag (`prijsopbouw.op_dag`), en met `fee_daytime` alleen van
+        zonsopkomst tot zonsondergang, zoals `prijsopbouw.terug` het ook rekent.
+        """
+        velden = prijsopbouw.op_dag(dynamic, "dynamic", _dag_van(moment))
+        dag = True
+        if velden.get("fee_daytime"):
+            m = _bewust(moment)
+            dag = prijsopbouw.overdag(
+                m, m + timedelta(minutes=1),
+                getattr(self.hass.config, "latitude", None), getattr(self.hass.config, "longitude", None),
+            )
+        return prijsopbouw.vergoeding(velden, dag)
 
     @staticmethod
     def _all_in(market: float, dynamic: dict[str, Any], moment: datetime | None = None) -> float:
@@ -18534,9 +18553,9 @@ class ChargerCoach:
             if not prijzen:
                 return None
         tarief = self._tarief(settings)
-        bonus = float(dynamic.get("feed_in_bonus") or 0)
-        kosten_saldo = prijsopbouw.kosten_per_kwh(dynamic, True) - bonus
-        kosten = prijsopbouw.kosten_per_kwh(dynamic, False) - bonus
+        # De vergoeding hoort bij het moment (v0.306.0): vanaf een datum, en alleen overdag.
+        kosten_saldo_kaal = prijsopbouw.kosten_per_kwh(dynamic, True)
+        kosten_kaal = prijsopbouw.kosten_per_kwh(dynamic, False)
 
         def opslag(moment: datetime) -> float:
             # De opslag van die dag (v0.272.0).
@@ -18565,9 +18584,9 @@ class ChargerCoach:
             if koop is None:
                 return None, None
             if self._saldeert(contract):
-                return koop, koop - opslag(moment) - kosten_saldo
+                return koop, koop - opslag(moment) - kosten_saldo_kaal + self._vergoeding_op(dynamic, moment)
             m = laatste(markt, moment)
-            return koop, (m - kosten) if m is not None else None
+            return koop, (m - kosten_kaal + self._vergoeding_op(dynamic, moment)) if m is not None else None
 
         # De kwartieren: de paal, en het net zoals `_read` het leest.
         sources = settings.get("sources") or {}

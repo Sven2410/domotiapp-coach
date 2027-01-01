@@ -188,12 +188,18 @@ export function marktTerug(markt, d) {
   return d?.feed_in_vat ? markt * (1 + (Number(d?.vat_percent) || 0) / 100) : markt;
 }
 
+/** De vergoeding per teruggeleverde kWh, nu: met `fee_daytime` alleen overdag, zoals `vergoeding` in prijsopbouw.py (v0.306.0). */
+export function vergoedingOp(d, isOverdag) {
+  if (d?.fee_daytime && !isOverdag) return 0;
+  return Number(d?.feed_in_bonus) || 0;
+}
+
 /** De terugleverbonus in procenten, per kWh, zoals `bonus` in prijsopbouw.py. */
 export function bonusOp(markt, d, isOverdag) {
   const procent = Number(d?.feed_in_bonus_percent) || 0;
   if (procent <= 0 || (d?.bonus_daytime && !isOverdag)) return 0;
   const basis = marktTerug(markt, d);
-  const over = d?.bonus_base === "market_plus_fee" ? basis + (Number(d?.feed_in_bonus) || 0) : basis;
+  const over = d?.bonus_base === "market_plus_fee" ? basis + vergoedingOp(d, isOverdag) : basis;
   return over > 0 ? (procent / 100) * over : 0;
 }
 
@@ -205,7 +211,7 @@ export function bonusOp(markt, d, isOverdag) {
  */
 export function terugOp(markt, allIn, d, metSalderen, isOverdag) {
   const kosten = kostenPerKwh(d, metSalderen);
-  const vergoeding = Number(d?.feed_in_bonus) || 0;
+  const vergoeding = vergoedingOp(d, isOverdag);
   const opslag = (Number(d?.supplier_markup) || 0) * (1 + (Number(d?.vat_percent) || 0) / 100);
   const extra = markt === null || markt === undefined ? 0 : bonusOp(markt, d, isOverdag);
   if (metSalderen) {
