@@ -174,8 +174,12 @@ function terugRegels(check, tr, w) {
     }
   }
   if (tr.vergoeding) {
-    regels.push(rij(tr.vergoeding < 0 ? "−" : "+", esc(w.vergoeding), euro4(Math.abs(zonder(tr.vergoeding)))));
+    const woord = check.vergoeding_overdag ? t("{vergoeding}, overdag", { vergoeding: esc(w.vergoeding) }) : esc(w.vergoeding);
+    regels.push(rij(tr.vergoeding < 0 ? "−" : "+", woord, euro4(Math.abs(zonder(tr.vergoeding)))));
     som += zonder(tr.vergoeding);
+  } else if (check.vergoeding_overdag && !check.overdag && !tr.vol && !tr.vast) {
+    // Een vergoeding die alleen overdag geldt (v0.306.0): 's nachts staat hij er met 0.
+    regels.push(rij("+", t("{vergoeding}, alleen overdag: nu niet", { vergoeding: esc(w.vergoeding) }), euro4(0)));
   }
   if (tr.kosten) {
     regels.push(rij("−", esc(w.kosten), euro4(zonder(tr.kosten))));

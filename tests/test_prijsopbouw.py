@@ -343,6 +343,54 @@ controle("lege regels houden de bevestiging, een regel vraagt opnieuw",
          and po.vingerafdruk(leeg) != po.vingerafdruk({**leeg, "gas": CONTRACT["gas"]})
          and po.vingerafdruk(leeg) != po.vingerafdruk({**leeg, "dynamic": {"energy_tax": 0.09161, "prices_from": DYN["prices_from"]}}))
 
+
+# v0.306.0: Zonneplan vanaf 1-1-2027. In zonuren (kale marktprijs + € 0,02) x 1,10, buiten
+# de zonuren de kale marktprijs, zonder btw. De getallen van de werkbon van 01-01-2027:
+# 04:00 markt 0,0465 en 12:00 markt 0,0612; de coach rekende 0,0763 en 0,1035.
+print("\nv0.306.0, een vergoeding alleen overdag en de teruglevering vanaf een datum:")
+ZP27 = {"vat_percent": 21, "feed_in_bonus": 0.02, "fee_daytime": True, "feed_in_vat": False,
+        "feed_in_bonus_percent": 10, "bonus_daytime": True, "bonus_base": "market_plus_fee",
+        "feed_in_costs": 0, "netting_full": True}
+nacht306 = po.terug(0.0465, None, ZP27, False, False)
+dag306 = po.terug(0.0612, None, ZP27, False, True)
+controle("04:00: alleen de kale marktprijs", abs(nacht306["bedrag"] - 0.0465) < 1e-9
+         and nacht306["vergoeding"] == 0 and nacht306["bonus"] == 0, f"{nacht306}")
+controle("12:00: (0,0612 + 0,02) x 1,10", abs(dag306["bedrag"] - 0.08932) < 1e-9
+         and dag306["vergoeding"] == 0.02, f"{dag306}")
+neg306 = po.terug(-0.05, None, ZP27, False, True)
+controle("een negatieve marktprijs overdag: de vergoeding wel, de 10% niet",
+         abs(neg306["bedrag"] - (-0.03)) < 1e-9 and neg306["bonus"] == 0, f"{neg306}")
+controle("de vergoeding zelf: overdag 0,02, 's nachts 0, zonder vinkje altijd",
+         po.vergoeding(ZP27, True) == 0.02 and po.vergoeding(ZP27, False) == 0.0
+         and po.vergoeding({**ZP27, "fee_daytime": False}, False) == 0.02)
+# Een bonus over marktprijs plus vergoeding die niet alleen overdag geldt: 's nachts zonder de vergoeding.
+alle306 = {**ZP27, "bonus_daytime": False}
+controle("een bonus die altijd geldt, 's nachts over de marktprijs zonder vergoeding",
+         abs(po.bonus(0.05, alle306, False) - 0.005) < 1e-12 and abs(po.bonus(0.05, alle306, True) - 0.007) < 1e-12)
+controle("binnen salderen 's nachts ook geen vergoeding",
+         abs(po.terug(0.05, 0.25, {**ZP27, "netting_full": False, "supplier_markup": 0.016529}, True, False)["bedrag"]
+             - (0.25 - 0.016529 * 1.21)) < 1e-9)
+# Het contract van 2026 met een regel vanaf 1-1-2027: Historie 2026 blijft met btw en met de vergoeding elk uur.
+ZP26 = {**ZP27, "feed_in_vat": True, "fee_daytime": False,
+        "prices_from": [{"from": "2027-01-01", "energy_tax": 0.08802, "supplier_markup": None,
+                         "feed_in_bonus": None, "feed_in_vat": False, "fee_daytime": True}]}
+oud306 = po.op_dag(ZP26, "dynamic", dt.date(2026, 12, 31))
+nieuw306 = po.op_dag(ZP26, "dynamic", dt.date(2027, 1, 1))
+controle("31-12 met btw en de vergoeding elk uur, 1-1 zonder btw en alleen overdag",
+         oud306["feed_in_vat"] is True and oud306["fee_daytime"] is False
+         and nieuw306["feed_in_vat"] is False and nieuw306["fee_daytime"] is True
+         and nieuw306["feed_in_bonus"] == 0.02 and nieuw306["energy_tax"] == 0.08802, f"{oud306} {nieuw306}")
+controle("31-12 04:00 rekent nog zoals 2026: 0,0465 x 1,21 + 0,02",
+         abs(po.terug(0.0465, None, oud306, False, False)["bedrag"] - (0.0465 * 1.21 + 0.02)) < 1e-9
+         and abs(po.terug(0.0465, None, nieuw306, False, False)["bedrag"] - 0.0465) < 1e-9)
+controle("de drie velden staan in VANAF_VELDEN",
+         {"feed_in_bonus", "feed_in_vat", "fee_daytime"} <= set(po.VANAF_VELDEN["dynamic"]))
+# Een bevestiging van voor deze uitgave blijft gelden: het vinkje uit telt niet mee.
+controle("het vinkje uit verandert de vingerafdruk niet, aan wel",
+         po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02}})
+         == po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02, "fee_daytime": False}})
+         != po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02, "fee_daytime": True}}))
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

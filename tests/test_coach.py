@@ -1340,12 +1340,31 @@ print("=== 26. wat teruglevering opbrengt bij salderen ===")
 # salderen tot 1 januari 2027.
 
 VOOR_2027 = dt.datetime(2026, 8, 27, 12, 0)
+# Sinds 01-01-2027 is de echte klok voorbij het salderen: een proef op salderen geeft
+# daarom zelf het moment mee, in plaats van de klok van vandaag (v0.306.0).
 NA_2027 = dt.datetime(2027, 1, 1, 12, 0)
 
 
 def klok(moment):
     """dt_util.utcnow van het harnas laten wijzen waar de proef wil."""
     return moment
+
+
+def klok_vast(moment):
+    """De klok van het harnas vastzetten op `moment` (tijd van het huis, UTC+2), tot `klok_los()`.
+
+    Sinds 01-01-2027: wie salderen beproeft met een dag in 2026 en een coach die voor het
+    vinkje salderen naar de klok kijkt, krijgt anders de klok van vandaag (v0.306.0).
+    """
+    global _klok_oud
+    _klok_oud = (coachmod.dt_util.utcnow, coachmod.dt_util.now)
+    bewust = moment.replace(tzinfo=dt.timezone(dt.timedelta(hours=2)))
+    coachmod.dt_util.utcnow = lambda: bewust.astimezone(dt.timezone.utc)
+    coachmod.dt_util.now = lambda: moment
+
+
+def klok_los():
+    coachmod.dt_util.utcnow, coachmod.dt_util.now = _klok_oud
 
 
 # --- het vaste contract van de eigenaar -----------------------------------------
@@ -1355,12 +1374,12 @@ VAST = {
     "fixed": {"all_in_price": 0.24171, "feed_in_tariff": 0.0721,
               "feed_in_costs": 0.052756},
 }
-tar = coachmod.ChargerCoach._tariff({"contract": VAST})
+tar = coachmod.ChargerCoach._tariff({"contract": VAST}, None, VOOR_2027)
 print(f"  vast, salderen aan: koop {tar.buy}, terug {tar.feed_in:.4f}")
 controle("bij salderen is teruglevering de inkoopprijs min de kosten",
          abs(tar.feed_in - (0.24171 - 0.052756)) < 1e-9, f"{tar.feed_in}")
 
-zonder = coachmod.ChargerCoach._tariff({"contract": dict(VAST, netting=False)})
+zonder = coachmod.ChargerCoach._tariff({"contract": dict(VAST, netting=False)}, None, VOOR_2027)
 controle("zonder salderen is het de terugleververgoeding min de kosten",
          abs(zonder.feed_in - (0.0721 - 0.052756)) < 1e-9, f"{zonder.feed_in}")
 print(f"  verschil voor de eigenaar: {tar.feed_in - zonder.feed_in:.4f} euro per kWh")
@@ -1392,7 +1411,7 @@ PRIJSLIJST = {
 }
 hass26, _, coach26 = bouw({"sensor.prijs": PRIJSLIJST}, instellingen())
 
-rijen = coach26._prices({"contract": DYN})
+rijen = coach26._prices({"contract": DYN}, VOOR_2027)
 print(f"  prijslijst bij salderen: koop {rijen[0]['price']}, terug {rijen[0]['feed_in']:.4f}")
 controle("de inkoopprijs blijft de all-in prijs", rijen[0]["price"] == 0.30, f"{rijen[0]}")
 controle("en teruglevering is die prijs min de opslag met btw",
@@ -1402,8 +1421,8 @@ controle("en teruglevering is die prijs min de opslag met btw",
 # geen aftrek uit de lucht.
 geen_opslag = {"contract": dict(DYN, dynamic=dict(DYN["dynamic"], supplier_markup=0))}
 controle("zonder opslag is teruglevering de hele inkoopprijs",
-         abs(coach26._prices(geen_opslag)[0]["feed_in"] - 0.30) < 1e-9,
-         f"{coach26._prices(geen_opslag)[0]}")
+         abs(coach26._prices(geen_opslag, VOOR_2027)[0]["feed_in"] - 0.30) < 1e-9,
+         f"{coach26._prices(geen_opslag, VOOR_2027)[0]}")
 
 # Dezelfde lijst, maar met echte datetime-objecten in `from` en `till` in plaats
 # van tekst. Een integratie mag dat, en over de API van Home Assistant is het
@@ -1423,7 +1442,7 @@ PRIJSLIJST_DATETIME = {
     ]},
 }
 hass27, _, coach27 = bouw({"sensor.prijs": PRIJSLIJST_DATETIME}, instellingen())
-rijen_dt = coach27._prices({"contract": DYN})
+rijen_dt = coach27._prices({"contract": DYN}, VOOR_2027)
 print(f"  prijslijst met datetime-objecten: {len(rijen_dt)} blok(ken)")
 controle("een prijslijst met datetime-objecten levert net zo goed blokken op",
          len(rijen_dt) == 1, f"{len(rijen_dt)} blokken uit 1 rij")
@@ -3526,6 +3545,7 @@ async def ronde64(nu):
     return coach64.state.get("dev-vaatwasser") or {}, [d[2]["message"] for d in hass64.services.verstuurd if d[0] == "notify" and "Vaatwasser" in d[2].get("message", "")]
 
 inst64["ready_devices"] = ["dev-vaatwasser"]
+klok_vast(dt.datetime(2026, 9, 8, 12, 0))
 b, m = asyncio.run(ronde64(dt.datetime(2026, 9, 8, 12, 0)))
 print(f"  12:00: {b.get('rule')} {b.get('reason', '')[:70]}")
 controle("met 3 kW over start hij meteen bij het vrijgeven", b.get("rule") == "cheapest-start", f"{b}")
@@ -3558,6 +3578,7 @@ controle("en onder Bespaard staat het zonaandeel, met het zondeel erbij",
          len(b64) == 1 and abs(b64[0]["saved"] - b64[0]["kwh"] * 0.052756) < 0.001
          and abs(b64[0]["solar_saved"] - b64[0]["saved"]) < 0.001
          and abs(b64[0]["ref_cost"] - b64[0]["kwh"] * 0.24171) < 0.001, f"{b64}")
+klok_los()
 
 print("=== 65. het plafond wordt per ronde gemeten, over de afgelopen drie uur ===")
 # de klantwoning, nacht van 09 op 10-09-2026: een warmtepomp op L3 om het
@@ -9716,7 +9737,9 @@ b165 = tip165(ACCU165, DUBBEL165)
 print(f"  dezelfde sensor, salderen uit: {b165.get('mode')}, tip: {b165.get('tip')!r}")
 controle("de kaart zegt dat handelen niet kan, en waarom", b165.get("tip") == HANDELEN_KAN_NIET, f"{b165.get('tip')}")
 controle("en hij handelt niet", b165.get("mode") != "handelen", f"{b165.get('mode')}")
+klok_vast(NU165)
 b165s = tip165(ACCU165, {**DUBBEL165, "netting": True})
+klok_los()
 controle("met salderen kent hij de terugleverprijs: geen tip", not b165s.get("tip"), f"{b165s.get('tip')}")
 b165u = tip165(BATTERIJ, DUBBEL165)
 controle("handelen uit: geen tip", not b165u.get("tip"), f"{b165u.get('tip')}")
@@ -24187,6 +24210,52 @@ controle("boven de grens zet de coach een boiler die van het net warmt uit, en d
 st328b, uit328b, net328b = net328(niveau="advise")
 controle("met de coach op adviseren schakelt hij niet, en dan warmt de boiler wel van het net: from_grid",
          not uit328b and st328b.get("from_grid") is True and net328b == "net", f"{uit328b} {st328b.get('from_grid')} {net328b}")
+
+
+# Proef 329 (v0.306.0): een leverancier die vanaf 1-1-2027 de kale marktprijs zonder btw
+# betaalt, met de inkoopvergoeding terug alleen in zonuren. De werkbon van 01-01-2027: om
+# 04:00 rekende de coach 0,0763 (0,0465 x 1,21 + 0,02), de leverancier geeft 0,0465; om 12:00
+# 0,1035 tegen (0,0612 + 0,02) x 1,10 = 0,0893.
+print("\nproef 329, de vergoeding alleen overdag en de teruglevering vanaf een datum (v0.306.0):")
+MARKT329 = {"state": "0.05", "attributes": {"prices": [
+    {"from": "2027-01-05T04:00:00+01:00", "till": "2027-01-05T05:00:00+01:00", "price": 0.0465},
+    {"from": "2027-01-05T12:00:00+01:00", "till": "2027-01-05T13:00:00+01:00", "price": 0.0612}]}}
+DYN329 = {"type": "dynamic", "netting": False, "periods": [],
+          "dynamic": {"source": "market", "interval": "hour", "market_entity": "sensor.markt", "all_in_entity": "",
+                      "energy_tax": 0.09161, "supplier_markup": 0.016529, "vat_percent": 21, "feed_in_costs": 0.0,
+                      "feed_in_bonus": 0.02, "feed_in_vat": True, "fee_daytime": False, "feed_in_bonus_percent": 10,
+                      "bonus_daytime": True, "bonus_base": "market_plus_fee", "netting_full": True,
+                      "prices_from": [{"from": "2027-01-01", "energy_tax": 0.08802, "supplier_markup": None,
+                                       "feed_in_bonus": None, "feed_in_vat": False, "fee_daytime": True}]}}
+try:
+    _zone181(AMSTERDAM)
+    hass329, _, coach329 = bouw({"sensor.markt": MARKT329}, instellingen(contract=DYN329))
+    hass329.config.latitude, hass329.config.longitude = 52.1, 5.18
+    rijen329 = coach329._prices({"contract": DYN329}, dt.datetime(2027, 1, 5, 3, 10))
+    terug329 = {r["start"].strftime("%H:%M"): round(r["feed_in"], 6) for r in rijen329}
+    print(f"  teruglevering: {terug329}")
+    controle("04:00 de kale marktprijs, 12:00 (marktprijs + 0,02) x 1,10",
+             abs(terug329.get("04:00", 9) - 0.0465) < 1e-6 and abs(terug329.get("12:00", 9) - 0.08932) < 1e-6, f"{terug329}")
+    # Terugkijken rekent de vergoeding per moment: 's nachts niet, overdag wel, en in 2026 elk uur.
+    v329 = [coach329._vergoeding_op(DYN329["dynamic"], m) for m in (
+        dt.datetime(2027, 1, 5, 4, 30), dt.datetime(2027, 1, 5, 12, 30), dt.datetime(2026, 12, 30, 4, 30),
+        dt.datetime(2027, 1, 5, 3, 30, tzinfo=dt.timezone.utc))]
+    controle("de vergoeding per moment: 0 om 04:30, 0,02 om 12:30, en op 30-12 ook 's nachts",
+             v329 == [0.0, 0.02, 0.02, 0.0], f"{v329}")
+finally:
+    du181.as_local, du181.as_utc, du181.get_default_time_zone = oud181
+# De opslag bewaart het vinkje en de regel met ja/nee, ook na een herstart.
+geladen329 = storage._prune(storage.DEFAULT_SETTINGS, storage._merge(storage.DEFAULT_SETTINGS, storage._migrate(
+    {"contract": {"dynamic": {"fee_daytime": True, "prices_from": DYN329["dynamic"]["prices_from"]}}})))
+controle("de opslag houdt fee_daytime en de regel vanaf 1 januari",
+         geladen329["contract"]["dynamic"].get("fee_daytime") is True
+         and geladen329["contract"]["dynamic"].get("prices_from") == DYN329["dynamic"]["prices_from"]
+         and storage.DEFAULT_SETTINGS["contract"]["dynamic"].get("fee_daytime") is False,
+         f"{geladen329['contract']['dynamic'].get('prices_from')}")
+bron329 = pathlib.Path(coachmod.__file__).with_name("websocket.py").read_text(encoding="utf-8")
+controle("de websocket neemt de vergoeding, de btw en overdag aan in een regel, en het vinkje",
+         'vol.Optional("feed_in_vat"): vol.Any(None, bool)' in bron329 and 'vol.Optional("fee_daytime"): vol.Any(None, bool)' in bron329
+         and 'vol.Optional("fee_daytime"): bool' in bron329, "")
 
 print()
 print(f"{GOED} goed, {FOUT} fout")

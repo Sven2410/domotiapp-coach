@@ -14,7 +14,8 @@
 export const VANAF_VELDEN = {
   fixed: ["all_in_price"],
   gas: ["price"],
-  dynamic: ["energy_tax", "supplier_markup"],
+  // Sinds v0.306.0 ook de teruglevering: de vergoeding, met btw en alleen overdag.
+  dynamic: ["energy_tax", "supplier_markup", "feed_in_bonus", "feed_in_vat", "fee_daytime"],
 };
 
 /** De dag als JJJJ-MM-DD in de tijd van het huis: een Date, een getal (ms) of al een tekst. */

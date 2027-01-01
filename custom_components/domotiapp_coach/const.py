@@ -626,6 +626,9 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
             # alleen van zonsopkomst tot zonsondergang. Zie `prijsopbouw.bonus`.
             "feed_in_bonus_percent": 0.0,
             "bonus_daytime": False,
+            # De vergoeding (`feed_in_bonus`) alleen van zonsopkomst tot zonsondergang
+            # (v0.306.0): Zonneplan vanaf 1-1-2027. Zie `prijsopbouw.vergoeding`.
+            "fee_daytime": False,
             "bonus_base": BONUS_OVER_MARKT,
             # Of de leverancier de marktprijs voor teruglevering met btw betaalt
             # (v0.129.0). Zonneplan in 2026: ja, de kale prijs maal 1,21.
