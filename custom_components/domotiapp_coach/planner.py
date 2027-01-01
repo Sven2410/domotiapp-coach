@@ -5904,6 +5904,9 @@ class Boiler:
     heet_voor: datetime | None = None
     # Of er een beurt tegen legionella loopt: die gaat door tot het vat vol is.
     heet_loopt: bool = False
+    # Of de coach hem aanzette op een van de goedkoopste uren en hij nog aan staat (v0.307.0, coach.py). Dan maakt hij
+    # de beurt af zolang een later uur niet echt goedkoper is (`_boiler_echt_goedkoper`).
+    net_loopt: bool = False
     # Van het net alleen onder deze prijs per kWh (v0.277.0, `boiler_net_grens`), of None. Daarboven maakt de ketel het
     # warme water goedkoper; zon mag altijd.
     net_grens: float | None = None
@@ -6293,6 +6296,26 @@ def boiler_schijven(
     return uit
 
 
+def _boiler_echt_goedkoper(later: Schijf, nu: Schijf, prices: list[dict], tariff: Tariff,
+                           now: datetime, tot: datetime | None) -> bool:
+    """Of een later blok echt goedkoper is dan het blok van nu, voor een boiler die al loopt (v0.307.0).
+
+    Echt goedkoper is: de som vindt hem goedkoper, en dat komt door het net (zijn prijs van het net is lager) of door
+    zon die er echt is, minstens `ZON_AANDEEL` van wat in het blok past. Een restje verwachte zon is geen reden om een
+    lopende beurt te stoppen.
+    """
+    if later.price >= nu.price:
+        return False
+    if later.zon_kwh >= ZON_AANDEEL * later.kwh:
+        return True
+    rijen = prices or _vlakke_blokken(now, tot, tariff)
+    net = {_echt(r["start"]): r.get("price") for r in rijen}
+    p_later, p_nu = net.get(_echt(later.start)), net.get(_echt(nu.start))
+    if p_later is None or p_nu is None:
+        return True
+    return p_later < p_nu
+
+
 def plan_boiler(
     now: datetime,
     prices: list[dict],
@@ -6511,6 +6534,22 @@ def plan_boiler(
             rule="cheapest-hour",
             blokken=blokken,
         )
+
+    # Een beurt die op een goedkoop uur loopt maakt hij af zolang het uur dat de som nu kiest niet echt goedkoper is
+    # (v0.307.0). Bij een vast contract kost elk uur van het net hetzelfde, en hing de keuze aan een restje verwachte
+    # zon van een honderdste kWh die de ene minuut wel overbleef en de volgende niet: in het virtuele huis ging de
+    # boiler zo tussen 09:44 en 12:16 twaalf keer aan en uit. De eigenaar op 01-01-2027: "Het relais hoort niet om de
+    # paar minuten te schakelen".
+    if boiler.net_loopt and boiler.on:
+        nu_schijf = next((s for s in alle if s.start <= now < s.end), None)
+        if nu_schijf is not None and not _boiler_echt_goedkoper(eerste, nu_schijf, prices, tariff, now, einde):
+            return Decision(
+                True, 0,
+                t("Hij verwarmt al, en later is het niet echt goedkoper, dus hij maakt deze beurt af."),
+                plan=t("Hij gaat uit zodra de boiler zelf afslaat."),
+                rule="cheapest-hour",
+                blokken=blokken,
+            )
 
     return Decision(
         False, 0,

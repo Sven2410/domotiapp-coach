@@ -9093,6 +9093,8 @@ class ChargerCoach:
             heet_vanaf=heet[0] if heet else None,
             heet_voor=heet[1] if heet else None,
             heet_loopt=aan and sessie.get("reden_aan") == "legionella",
+            # Aan op een van de goedkoopste uren (v0.307.0): die beurt maakt hij af zolang later niet echt goedkoper is.
+            net_loopt=aan and sessie.get("reden_aan") == "cheapest-hour",
             # Van het net alleen onder de grens, met een gascontract (v0.277.0).
             net_grens=self._boiler_net_grens(settings, device, geleerd, now),
             # De som klopte niet: een heel vat tot het weer vol is (v0.280.0).

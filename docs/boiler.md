@@ -617,3 +617,30 @@ Twee minuten later ging hij weer uit.
 Proef 328 in test_coach.py. Een scenario in het virtuele huis met een batterij die zelf nul doet, gaf met de oude en de
 nieuwe code hetzelfde: de virtuele batterij slingert niet zoals de echte, dus het moment van de ronde valt daar niet op
 een ontlading. De proef bouwt de meting van 13:52 na.
+
+## Een beurt van het net afmaken zolang later niet echt goedkoper is (v0.307.0)
+
+In het virtuele huis (`boiler-vast-afmaken`: vast contract, wolkjes, een batterij op 18% die bij zon voorgaat en alle zon
+krijgt) ging de boiler tussen 09:44 en 12:16 twaalf keer aan en weer uit, om de paar minuten, van het net. Bij een vast
+contract kost elk uur van het net hetzelfde (€ 0,28). Na de zon voor de batterij (`zon_bezet`) bleef er voor een later
+uur soms een restje verwachte zon over van 0,01 tot 0,02 kWh: dan kostte 12:00 € 0,2778 en nu € 0,28, en koos de som
+12:00 (`wait-for-cheap`). De minuut erna was het restje weg, alle uren kostten weer € 0,28, en won het uur van nu
+(`cheapest-hour`). De eigenaar op 01-01-2027 (afvinklijst): "Het relais hoort niet om de paar minuten te schakelen, en
+bij elke klant met een vast contract, een boiler en een batterij kan het gebeuren."
+
+- **Zette de coach hem aan op een van de goedkoopste uren en staat hij nog aan** (`net_loopt`, uit `reden_aan`, dat in
+  de opslag staat en dus een herstart overleeft), **dan maakt hij de beurt af** zolang het uur dat de som nu kiest niet
+  echt goedkoper is: "Hij verwarmt al, en later is het niet echt goedkoper, dus hij maakt deze beurt af." De regel blijft
+  `cheapest-hour`.
+- **Echt goedkoper** (`_boiler_echt_goedkoper` in planner.py): de som vindt het latere blok goedkoper, en dat komt door
+  het net (zijn prijs van het net is lager, zoals een goedkoper uur bij een dynamisch contract) of door zon die er echt
+  is, minstens `ZON_AANDEEL` (een kwart) van wat er in het blok past. Dan wacht hij wel.
+- Alleen voor het blok van nu dat de som mag kiezen: in de avondpiek van een vast contract en boven de grens voor het
+  net verandert er niets, en de klaar-tijd en de zon van nu gaan er nog steeds boven.
+
+In `boiler-vast-afmaken` gaat hij nu om 09:44 aan en om 12:10 uit als het vat vol is, over een herstart om 10:30 heen: 8
+schakelingen in de hele dag in plaats van 30. Het kost 1,2 cent: € 0,612 van het net in plaats van € 0,600, en 2,65 kWh
+van de zon in plaats van 2,82, want de beurt loopt door in uren waarin de zon later een fractie meer had gegeven. De
+batterij wisselt die dag 17 keer van stand in plaats van 49: ze hoeft niet meer elke paar minuten om te gaan voor een
+boiler die aan en uit gaat; de rest is het volgen van de wolkjes, zoals in `boiler-accu-zomer`.
+Proef 95 in test_planner.py.
