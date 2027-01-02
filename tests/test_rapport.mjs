@@ -7544,25 +7544,149 @@ proef("een vergoeding alleen overdag en de teruglevering vanaf een datum, zoals 
   const v = cat.voorstel("zonneplan", "dynamic", "stroom", 2027);
   assert.ok(v.velden.fee_daytime === true && v.velden.feed_in_vat === false && v.velden.feed_in_bonus === 0.02 && v.peildatum === "2027-01-01");
   assert.ok(v.onzeker.some((z) => z.includes("7.500 kWh")), "de grens van 7.500 kWh staat bij wat onzeker is");
-  // Contract: het vinkje, en bij een datum ja/nee voor de btw en overdag, een vergoeding die negatief mag.
+  // Contract: het vinkje, en in een latere periode een vinkje voor de btw en overdag met wat dan geldt,
+  // en een vergoeding die negatief mag (sinds v0.309.0 een blok per periode).
   const Contract = geregistreerd.get("dac-view-contract");
   const html = Contract.prototype.render.call(Object.create(Contract.prototype));
   assert.ok(html.includes('id="dyn-feedag"'), "het vinkje Vergoeding alleen overdag");
   const el = Object.create(Contract.prototype);
-  el.draft_ = { contract: { type: "dynamic", fixed: {}, dynamic: { prices_from: [
+  el.draft_ = { contract: { type: "dynamic", fixed: {}, dynamic: { fee_daytime: true, prices_from: [
     { from: "2027-01-01", energy_tax: null, supplier_markup: null, feed_in_bonus: -0.01, feed_in_vat: false, fee_daytime: null }] },
     gas: { type: "fixed", price: 1.54, periods: [] }, periods: [] } };
   const host = { innerHTML: "", querySelectorAll: () => [] };
   el.$ = () => host;
+  el.vandaag_ = () => "2027-01-02";
   el.paintVanaf_("dyn");
   const h = host.innerHTML;
-  assert.ok(/<select id="dyn-vanaf-0-feed_in_vat"[^>]*data-janee>/.test(h) && /<option value="nee" selected>/.test(h), "nee staat gekozen");
-  const overdag = h.slice(h.indexOf('id="dyn-vanaf-0-fee_daytime"'));
-  assert.ok(/<option value="" selected>/.test(overdag.slice(0, overdag.indexOf("</select>"))), "leeg is Zoals ervoor");
+  assert.ok(/<input type="checkbox" id="dyn-vanaf-0-feed_in_vat"[^>]*data-janee>/.test(h), "nee: niet aangevinkt");
+  assert.ok(/<input type="checkbox" id="dyn-vanaf-0-fee_daytime"[^>]*data-janee checked>/.test(h), "leeg toont wat ervoor gold: aan");
+  assert.ok(!h.includes("Zoals ervoor") && !h.includes("<select"), "geen Zoals ervoor meer");
   const bonusVeld = h.slice(h.lastIndexOf("<input", h.indexOf('data-vanaf="dyn:0:feed_in_bonus"')), h.indexOf('data-vanaf="dyn:0:feed_in_bonus"'));
   assert.ok(!bonusVeld.includes('min="0"') && h.includes('data-vanaf="dyn:0:feed_in_bonus" value="-0.01"'), "de vergoeding mag negatief");
   const belasting = h.slice(h.lastIndexOf("<input", h.indexOf('data-vanaf="dyn:0:energy_tax"')), h.indexOf('data-vanaf="dyn:0:energy_tax"'));
   assert.ok(belasting.includes('min="0"'), "de belasting niet");
+});
+
+// Een blok per periode op Contract (v0.309.0, werkbon contract-blok-per-periode). Een bewoner van een
+// klantwoning op 02-01-2027: "ik zou voor elk jaar een compleet nieuw blok maken met belastingen, opslag,
+// bonussen, etc. Oude jaren inklapbaar". Die ochtend stond er een regel vanaf 2027 met alleen leeg.
+proef("Contract: een blok per periode, het lopende open, alle bedragen ingevuld en een nieuwe periode die alles overneemt (v0.309.0)", async () => {
+  const vanaf = await import("../custom_components/domotiapp_coach/frontend/src/vanaf.js");
+  const Contract = geregistreerd.get("dac-view-contract");
+  const html = Contract.prototype.render.call(Object.create(Contract.prototype));
+  for (const [prefix, ids] of [["fx", ["fx-price"]], ["dyn", ["dyn-tax", "dyn-markup", "dyn-feedbonus", "dyn-feedvat", "dyn-feedag"]], ["gas", ["gas-price"]]]) {
+    const blok = html.indexOf(`id="${prefix}-periode-0"`);
+    const lijst = html.indexOf(`id="${prefix}-vanaf"`);
+    assert.ok(blok > 0 && lijst > blok, `${prefix}: het eerste blok voor de latere`);
+    for (const id of ids) {
+      const plek = html.indexOf(`id="${id}"`);
+      assert.ok(plek > blok && plek < lijst, `${id} staat in het eerste blok`);
+    }
+    assert.equal(html.split(`id="${id0(ids)}"`).length, 2, `${ids[0]} één keer`);
+  }
+  function id0(ids) { return ids[0]; }
+  assert.ok(html.includes("Opslag van je leverancier") && html.includes("(€ per kWh, zonder btw)") && html.includes("Vergoeding bij teruglevering (€ per kWh, met btw)")
+    && html.includes("All-in prijs (€ per kWh, met btw)") && html.includes("Gasprijs, all-in (€ per m³, met btw)"), "bij elk bedrag met of zonder btw");
+  assert.ok(html.includes("Geldt voor elke periode."), "wat voor elke periode geldt zegt dat");
+  assert.ok(!html.includes("Datum toevoegen") && html.includes("Nieuwe periode"));
+
+  // Het contract van de klantwoning: vanaf 2027 een regel met alles leeg.
+  const maak = (contract, vandaag = "2027-01-02") => {
+    const el = Object.create(Contract.prototype);
+    el.draft_ = { contract };
+    const delen = {};
+    const host = { innerHTML: "", querySelectorAll: () => [] };
+    el.$ = (sel) => (sel.endsWith("-vanaf") ? host : (delen[sel] ??= {}));
+    el.vandaag_ = () => vandaag;
+    return { el, host, delen };
+  };
+  const dyn = { energy_tax: 0.09161, supplier_markup: 0.016529, feed_in_bonus: 0.02, feed_in_vat: true, fee_daytime: false, vat_percent: 21,
+    feed_in_bonus_percent: 10, prices_from: [{ from: "2027-01-01", energy_tax: null, supplier_markup: null, feed_in_bonus: null, feed_in_vat: null, fee_daytime: null }] };
+  const contract = { type: "dynamic", start: "2026-01-01", fixed: {}, dynamic: dyn, gas: { type: "fixed", price: 1.54, periods: [] }, periods: [] };
+  const voor = JSON.stringify(contract);
+  const { el, host, delen } = maak(contract);
+  el.paintVanaf_("dyn");
+  assert.equal(delen["#dyn-periode-0-kop"].textContent, "Vanaf 1 januari 2026");
+  assert.equal(delen["#dyn-periode-0-tot"].textContent, "tot en met 31 december 2026");
+  assert.equal(delen["#dyn-periode-0"].open, false, "2026 ingeklapt");
+  const h = host.innerHTML;
+  assert.equal(h.split("<details").length, 2, "één blok erbij voor 2027");
+  assert.ok(/<details class="circuit period vanaf-periode" data-vanaf-periode="dyn:2027-01-01" open>/.test(h), "2027 open");
+  assert.ok(h.includes("Vanaf 1 januari 2027") && h.includes("geldt nu"));
+  assert.ok(h.includes('data-vanaf="dyn:0:energy_tax" value="0.09161"') && h.includes('data-vanaf="dyn:0:supplier_markup" value="0.016529"')
+    && h.includes('data-vanaf="dyn:0:feed_in_bonus" value="0.02"'), "alle bedragen ingevuld");
+  assert.ok(/id="dyn-vanaf-0-feed_in_vat"[^>]*data-janee checked>/.test(h) && /id="dyn-vanaf-0-fee_daytime"[^>]*data-janee>/.test(h), "btw ja, overdag nee");
+  assert.ok(h.includes("Opslag (€ per kWh, zonder btw)") && h.includes("Vergoeding bij teruglevering (€ per kWh, met btw)") && h.includes("In 2027 € 0,08802 zonder btw"), "de hint zegt wat 2027 hoort te zijn");
+  assert.equal(JSON.stringify(contract), voor, "tekenen verandert niets: opslaan zonder wijziging geeft dezelfde opDag");
+
+  // Wat de coach per dag neemt, voor en na een wijziging.
+  const dagen = ["2026-06-01", "2026-12-31", "2027-01-02", "2027-12-31", "2028-06-01"];
+  const velden = vanaf.VANAF_VELDEN.dynamic;
+  const stand = (d) => dagen.map((dag) => velden.map((v) => vanaf.opDag(d, "dynamic", dag)[v]));
+  const eerst = stand(dyn);
+  // 2026 aanpassen (zoals het veld in het eerste blok doet): 2027 houdt wat het toonde.
+  el.vastzetten_("dyn", 0, "energy_tax");
+  dyn.energy_tax = 0.10154;
+  assert.equal(dyn.prices_from[0].energy_tax, 0.09161, "de regel van 2027 kreeg zijn bedrag");
+  assert.equal(vanaf.opDag(dyn, "dynamic", "2027-01-02").energy_tax, 0.09161, "2027 verandert niet mee");
+  assert.equal(vanaf.opDag(dyn, "dynamic", "2026-06-01").energy_tax, 0.10154);
+  assert.equal(dyn.prices_from[0].supplier_markup, null, "een ander veld blijft zoals het was");
+  dyn.energy_tax = 0.09161;
+  assert.deepEqual(stand(dyn), eerst);
+  // Een nieuwe periode: 1 januari na vandaag en na de laatste, met alles van de laatste periode.
+  const regel = el.nieuwePeriode_("dyn");
+  assert.deepEqual(regel, { from: "2028-01-01", energy_tax: 0.09161, supplier_markup: 0.016529, feed_in_bonus: 0.02, feed_in_vat: true, fee_daytime: false });
+  assert.deepEqual(stand(dyn), eerst, "een nieuwe periode verandert geen dag");
+  assert.equal(el.vanafOpen_["dyn:2028-01-01"], true, "en staat open");
+  el.paintVanaf_("dyn");
+  assert.ok(host.innerHTML.includes("tot en met 31 december 2027, geldt nu") && host.innerHTML.includes('data-vanaf-periode="dyn:2028-01-01" open'));
+  // 2027 weghalen: 2028 houdt wat het toont, ook met een leeg veld.
+  dyn.prices_from[1].feed_in_bonus = null;
+  el.vastzetten_("dyn", 1);
+  dyn.prices_from.splice(0, 1);
+  assert.equal(vanaf.opDag(dyn, "dynamic", "2028-06-01").feed_in_bonus, 0.02);
+  // Nog een periode na 2028, vandaag of niet: 2029.
+  assert.equal(el.nieuwePeriode_("dyn").from, "2029-01-01");
+
+  // Een oude periode is dicht, die van later open; een tik blijft.
+  const drie = { type: "dynamic", start: "2025-01-01", fixed: {}, gas: {}, periods: [], dynamic: { energy_tax: 0.1, prices_from: [
+    { from: "2026-01-01", energy_tax: 0.2 }, { from: "2027-01-01", energy_tax: 0.3 }, { from: "2028-01-01", energy_tax: 0.4 }] } };
+  const d3 = maak(drie);
+  d3.el.paintVanaf_("dyn");
+  const h3 = d3.host.innerHTML;
+  assert.ok(/data-vanaf-periode="dyn:2026-01-01">/.test(h3) && h3.includes('data-vanaf-periode="dyn:2027-01-01" open')
+    && h3.includes('data-vanaf-periode="dyn:2028-01-01" open'), "2026 dicht, 2027 en 2028 open");
+  assert.ok(h3.includes('data-vanaf="dyn:0:energy_tax" value="0.2"') && !h3.includes('data-vanaf="dyn:0:supplier_markup" value="0'), "zonder opslag leeg");
+  assert.equal(d3.delen["#dyn-periode-0"].open, false);
+  d3.el.vanafOpen_ = { "dyn:2026-01-01": true, "dyn:begin": true };
+  d3.el.paintVanaf_("dyn");
+  assert.ok(d3.host.innerHTML.includes('data-vanaf-periode="dyn:2026-01-01" open') && d3.delen["#dyn-periode-0"].open === true, "open getikt blijft open");
+  // Een contract dat pas later ingaat: het eerste blok is open.
+  const later = maak({ type: "fixed", start: "2027-03-01", dynamic: {}, gas: {}, periods: [], fixed: { all_in_price: 0.25 } });
+  later.el.paintVanaf_("fx");
+  assert.equal(later.delen["#fx-periode-0"].open, true);
+  assert.equal(later.delen["#fx-periode-0-tot"].textContent, "", "zonder latere periode geen einde");
+  assert.equal(later.host.innerHTML, "");
+
+  // Vast: all_in_price.
+  const vast = { all_in_price: 0.28, feed_in_tariff: 0.07, prices_from: [{ from: "2027-01-01", all_in_price: null }] };
+  const fx = maak({ type: "fixed", start: "2026-03-01", fixed: vast, dynamic: {}, gas: {}, periods: [] });
+  fx.el.paintVanaf_("fx");
+  assert.ok(fx.host.innerHTML.includes('data-vanaf="fx:0:all_in_price" value="0.28"') && fx.host.innerHTML.includes("All-in prijs (€ per kWh, met btw)"));
+  assert.equal(fx.delen["#fx-periode-0-kop"].textContent, "Vanaf 1 maart 2026");
+  fx.el.vastzetten_("fx", 0, "all_in_price");
+  vast.all_in_price = 0.3;
+  assert.equal(vanaf.opDag(vast, "fixed", "2027-01-02").all_in_price, 0.28);
+  assert.deepEqual(fx.el.nieuwePeriode_("fx"), { from: "2028-01-01", all_in_price: 0.28 });
+  // Gas: price, met de start van het gascontract.
+  const gas = { type: "fixed", start: "2026-07-01", price: 1.540645, periods: [], prices_from: [{ from: "2027-01-01", price: 1.559545 }] };
+  const g = maak({ type: "fixed", start: "2026-01-01", fixed: {}, dynamic: {}, gas, periods: [] });
+  g.el.gas_ = () => gas;
+  g.el.paintVanaf_("gas");
+  assert.ok(g.host.innerHTML.includes('data-vanaf="gas:0:price" value="1.559545"') && g.host.innerHTML.includes("Gasprijs, all-in (€ per m³, met btw)"));
+  assert.equal(g.delen["#gas-periode-0-kop"].textContent, "Vanaf 1 juli 2026");
+  assert.deepEqual(g.el.nieuwePeriode_("gas"), { from: "2028-01-01", price: 1.559545 });
+  assert.equal(vanaf.opDag(gas, "gas", "2026-12-31").price, 1.540645);
 });
 
 // Na salderen (v0.308.0, werkbon leverancierslijst-2027): het minimum van de helft, de maandbodem, en een vast contract
@@ -8574,8 +8698,11 @@ proef("een prijs vanaf een datum: de tweeling, Historie, de catalogus en Contrac
   el.paintVanaf_("dyn");
   assert.deepEqual(el.draft_.contract.dynamic.prices_from.map((r) => r.from), ["2027-01-01", "2027-07-01"], "op datum");
   assert.ok(host.innerHTML.indexOf('value="2027-01-01"') < host.innerHTML.indexOf('value="2027-07-01"'));
-  assert.ok(host.innerHTML.includes('data-vanaf="dyn:0:energy_tax" value="0.08802"') && host.innerHTML.includes('data-vanaf="dyn:0:supplier_markup" value=""'),
-    "een leeg veld blijft leeg");
+  assert.ok(host.innerHTML.includes('data-vanaf="dyn:0:energy_tax" value="0.08802"') && host.innerHTML.includes('data-vanaf="dyn:0:supplier_markup" value=""')
+    && host.innerHTML.includes('data-vanaf="dyn:1:energy_tax" value="0.08802"') && host.innerHTML.includes('data-vanaf="dyn:1:supplier_markup" value="0.02"'),
+    "een leeg veld toont wat in die periode geldt, en zonder opslag in het contract blijft het leeg (v0.309.0)");
+  assert.deepEqual(el.draft_.contract.dynamic.prices_from[1], { from: "2027-07-01", energy_tax: null, supplier_markup: 0.02 },
+    "tekenen verandert de opslag niet");
   el.paintVanaf_("gas");
   assert.deepEqual(el.draft_.contract.gas.prices_from, [], "gas krijgt een lege lijst");
   // Een nieuw contract: het oude bij de eerdere met de prijs die gisteren gold; de energiebelasting

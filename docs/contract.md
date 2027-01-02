@@ -601,8 +601,8 @@ rekende de marktprijs maal 1,21 plus € 0,02, elk uur: om 04:00 € 0,0763 waar
   `_vergoeding_op` in coach.py). De opbouw zegt "..., overdag" of "..., alleen overdag: nu niet". Uit is het zoals het
   was, en de vingerafdruk van "Ja, dit klopt" verandert pas als het vinkje aan gaat.
 - **De teruglevering vanaf een datum**: `feed_in_bonus`, `feed_in_vat` en `fee_daytime` staan in `VANAF_VELDEN` van
-  dynamisch. Op Contract heeft de regel vanaf een datum bij de btw en bij overdag de keuze Zoals ervoor, Ja of Nee, en
-  mag de vergoeding negatief. Zo rekent Historie 2026 nog met de btw en met de vergoeding elk uur, en 2027 zonder.
+  dynamisch. Op Contract had de regel vanaf een datum bij de btw en bij overdag de keuze Zoals ervoor, Ja of Nee (sinds
+  v0.309.0 een vinkje met wat in die periode geldt), en mag de vergoeding negatief. Zo rekent Historie 2026 nog met de btw en met de vergoeding elk uur, en 2027 zonder.
 - **De catalogus van Zonneplan voor 2027**: `feed_in_vat` uit, `fee_daytime` aan, de € 0,02 en 10% over (marktprijs +
   € 0,02) overdag. De grens van 7.500 kWh per jaar rekent de coach niet: dat is ruim meer dan een gemiddeld huishouden
   teruglevert; hij staat in `onzeker`.
@@ -643,3 +643,34 @@ betekende dat bij één leverancier € 0,121 kosten tegen € 0 vergoeding (net
 Niet gebouwd: geen bonus over wat de thuisbatterij teruglevert (Budget, NextEnergy, de thuisbatterij van Zonneplan).
 Daarvoor moet de som van de batterij zon en batterij bij teruglevering uit elkaar houden: een eigen uitgave. Proeven:
 test_prijsopbouw.py, test_rapport.mjs en proef 330 in test_coach.py.
+
+## Een blok per periode op Contract (v0.309.0)
+
+Een bewoner van een klantwoning op 02-01-2027: "ik zou voor elk jaar een compleet nieuw blok maken met belastingen,
+opslag, bonussen, etc. Oude jaren inklapbaar zodat je ze nog kunt inzien, maar niet meer permanent zichtbaar. Nu heb je
+een mix van “oud” en specifiek 2027 wat het onduidelijk maakt". Die ochtend ging het twee keer mis: een regel vanaf
+2027-01-01 met alleen leeg (de knop Datum toevoegen zette elk veld op `null`, en de bedragen bovenaan golden daardoor
+ook voor 2027), en daarna de vergoeding van € 0,02, met btw, die ook bij Opslag, zonder btw, terechtkwam.
+
+Alleen het paneel veranderde. De opslag (`prices_from`) en de som (`opDag`, `op_dag`) zijn hetzelfde, en een contract
+dat zonder wijziging opnieuw wordt opgeslagen geeft voor elke dag dezelfde prijs en blijft bevestigd.
+
+- **Een blok per periode**, bij vast (`all_in_price`), dynamisch (`VANAF_VELDEN`) en gas (`price`): het eerste van de
+  start van het contract tot de eerste regel, met de velden van het contract zelf (`dyn-tax`, `dyn-markup`,
+  `dyn-feedbonus`, `dyn-feedvat`, `dyn-feedag`, `fx-price`, `gas-price`), en daarna een per regel (`paintVanaf_`). De
+  kop zegt vanaf wanneer, tot en met wanneer en "geldt nu". Het blok van vandaag en die van later staan open, die van
+  vroeger dicht; een tik op de kop blijft staan bij opnieuw tekenen (`vanafOpen_`).
+- **Alle bedragen ingevuld**: elk blok toont wat in die periode geldt (`opDag` op de eerste dag), ook waar de regel leeg
+  is. De btw en overdag zijn een vinkje; Zoals ervoor bestaat niet meer. Bij de energiebelasting staat wat de catalogus
+  voor dat jaar weet ("In 2027 € 0,08802 zonder btw"), zodat een bedrag van het jaar ervoor opvalt.
+- **Een nieuwe periode neemt alles over** (`nieuwePeriode_`): 1 januari na vandaag en na de laatste periode, met elk
+  veld zoals het in de laatste periode geldt. Een regel met alleen leeg kan zo niet meer ontstaan.
+- **Wat je in een periode verandert, verandert alleen daar** (`vastzetten_`). Een latere periode met dat veld leeg krijgt
+  eerst de waarde die ze toont. Zo verandert 2027 niet mee als iemand 2026 aanpast. Bij een andere datum gebeurt dat voor
+  elk veld van elke periode, en bij weghalen voor de periodes erna.
+- **Met of zonder btw in de naam**: "Opslag (€ per kWh, zonder btw)", "Vergoeding bij teruglevering (€ per kWh, met
+  btw)", "All-in prijs (€ per kWh, met btw)". Wat voor elke periode geldt (de btw in procenten, de bonus, de bron van de
+  prijs, salderen) staat erbuiten, met "Geldt voor elke periode".
+
+De koppen zijn tikvlakken van 44 px en breken af op 280 px. Proef: "Contract: een blok per periode" in test_rapport.mjs,
+met het contract van die ochtend, een vast contract en gas.

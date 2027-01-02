@@ -384,25 +384,33 @@ export const CONTRACT = {
   "Inclusief energiebelasting, opslag en btw.": "Including energy tax, supplier markup and VAT.",
   "Inclusief belasting.": "Including tax.",
   // Een prijs vanaf een datum (v0.272.0).
-  "Prijs vanaf een datum": "Price from a date",
-  "Datum toevoegen": "Add a date",
-  "All-in (€ per kWh)": "All-in (€ per kWh)",
-  "All-in (€ per m³)": "All-in (€ per m³)",
-  "Verandert je prijs op een datum binnen je contract, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in. Vanaf die dag rekent de coach ermee, ook in Historie.":
-    "Does your price change on a date within your contract, like the energy tax on 1 January? Enter the date and the new all-in price. From that day the coach uses it, in History too.",
-  "Verandert de energiebelasting of de opslag op een datum, zoals op 1 januari? Vul de datum en de nieuwe bedragen in, zonder btw. Leeg houdt het bedrag van ervoor.":
-    "Does the energy tax or the supplier markup change on a date, like on 1 January? Enter the date and the new amounts, excluding VAT. Empty keeps the amount from before.",
-  "Verandert je gasprijs op een datum, zoals de energiebelasting op 1 januari? Vul de datum en de nieuwe all-in prijs in.":
-    "Does your gas price change on a date, like the energy tax on 1 January? Enter the date and the new all-in price.",
   "{vergoeding}, overdag": "{vergoeding}, during the day",
   "{vergoeding}, alleen overdag: nu niet": "{vergoeding}, only during the day: not now",
-  "Vergoeding teruglevering": "Feed-in fee",
   "Vergoeding alleen overdag": "Fee only during the day",
-  "Verandert de energiebelasting, de opslag of de teruglevering op een datum, zoals op 1 januari? Vul de datum en wat verandert in, bedragen zonder btw, behalve de vergoeding. Leeg houdt wat ervoor gold.":
-    "Does the energy tax, the supplier markup or the feed-in change on a date, like on 1 January? Enter the date and what changes, amounts excluding VAT except the fee. Empty keeps what applied before.",
+
+  // views/contract.js: een blok per periode (v0.309.0).
+  "All-in prijs (€ per kWh, met btw)": "All-in price (€ per kWh, including VAT)",
+  "Verandert je prijs op een datum binnen je contract, zoals de energiebelasting op 1 januari? Tik op Nieuwe periode: die neemt de prijs over, en dan vul je de nieuwe in. Vanaf die dag rekent de coach ermee, ook in Historie.":
+    "Does your price change on a date within your contract, such as the energy tax on 1 January? Tap New period: it copies the price, and then you fill in the new one. From that day the coach uses it, in History as well.",
+  "Opslag (€ per kWh, zonder btw)": "Markup (€ per kWh, excluding VAT)",
+  "Vergoeding bij teruglevering (€ per kWh, met btw)": "Export fee (€ per kWh, including VAT)",
+  "Verandert de energiebelasting, de opslag of de teruglevering op een datum, zoals op 1 januari? Tik op Nieuwe periode: die neemt alle bedragen over, en dan pas je aan wat verandert. Vanaf die dag rekent de coach ermee, ook in Historie.":
+    "Do the energy tax, the markup or the export terms change on a date, such as on 1 January? Tap New period: it copies all amounts, and then you change what is different. From that day the coach uses it, in History as well.",
+  "Gasprijs, all-in (€ per m³, met btw)": "Gas price, all-in (€ per m³, including VAT)",
+  "Verandert je gasprijs op een datum, zoals de energiebelasting op 1 januari? Tik op Nieuwe periode: die neemt de prijs over, en dan vul je de nieuwe in.":
+    "Does your gas price change on a date, such as the energy tax on 1 January? Tap New period: it copies the price, and then you fill in the new one.",
+  "Vanaf het begin van je contract": "From the start of your contract",
+  "Nieuwe periode": "New period",
+  "Prijs per periode": "Price per period",
+  "Geldt voor elke periode.": "Applies to every period.",
+  "Geldt voor elke periode. De vergoeding, de btw en overdag staan per periode bij Prijs per periode.":
+    "Applies to every period. The fee, the VAT and daytime only are set per period under Price per period.",
+  "tot en met {datum}": "up to and including {datum}",
+  "geldt nu": "applies now",
+  "Vanaf {datum}": "From {datum}",
+  "Periode weghalen": "Remove period",
   "De vergoeding hierboven krijg je alleen van zonsopkomst tot zonsondergang, uitgerekend voor waar het huis staat.":
     "You only get the fee above from sunrise to sunset, worked out for where the house is.",
-  "Zoals ervoor": "As before",
   "Aangevuld tot de helft van marktprijs plus {opslag}":
     "Topped up to half of market price plus {opslag}",
   "Salderen is gestopt, en hier staat nog niets. De coach rekent nu met de bedragen hierboven. Vul de vergoeding en de kosten van je tariefblad voor 2027 in.":
