@@ -65,6 +65,23 @@ export function periodStart(period, offset, startMaand = 1) {
   }
 }
 
+/**
+ * Alleen de vakken die vóór `tot` beginnen (v0.310.0). `recorder/statistics_during_period` met `day`
+ * of `month` geeft ook het vak dat precies op `end_time` begint: een week had er acht dagen, december
+ * telde 1 januari mee en een jaar had een dertiende maand. In een klantwoning op 02-01-2027 stond er
+ * daardoor € 473 bij december, waar de leverancier € 399,72 zei (met de prijs per uur, zie history.js).
+ *
+ * @param {Record<string, object[]>|null|undefined} result het antwoord van Home Assistant
+ * @param {Date} tot het eerste moment na wat er gevraagd werd, in de tijd van het huis
+ */
+export function voorEinde(result, tot) {
+  const grens = new Date(tot).getTime();
+  if (!result || !Number.isFinite(grens)) return result ?? {};
+  return Object.fromEntries(
+    Object.entries(result).map(([id, rows]) => [id, (rows ?? []).filter((row) => alsHuis(row.start).getTime() < grens)])
+  );
+}
+
 /** The first moment after the period that starts at `start`. */
 export function periodEnd(period, start) {
   const at = new Date(start);
@@ -146,19 +163,20 @@ export async function fetchPeriod(hass, ids, period, start, bereik = null) {
   // `bereik` vraagt een ander stuk tijd in een andere korrel (v0.144.0): de uren
   // van de herkomst in de batterij, met een aanloop vóór de periode.
   const bucket = bereik?.vak ?? PERIODS.find((item) => item.id === period)?.bucket ?? "day";
+  const tot = bereik?.tot ?? periodEnd(period, start);
 
   try {
-    const result = await hass.callWS({
+    const result = voorEinde(await hass.callWS({
       type: "recorder/statistics_during_period",
       start_time: vanHuis(bereik?.van ?? start).toISOString(),
-      end_time: vanHuis(bereik?.tot ?? periodEnd(period, start)).toISOString(),
+      end_time: vanHuis(tot).toISOString(),
       statistic_ids: wanted,
       period: bucket,
       types: ["change"],
       // Converted by Home Assistant, because one customer's meter counts in Wh
       // and the next in MWh.
       units: { energy: "kWh", volume: "m³" },
-    });
+    }), tot);
 
     for (const [id, rows] of Object.entries(result ?? {})) {
       out.set(
@@ -198,16 +216,17 @@ export async function fetchPrices(hass, entityId, period, start, bereik = null) 
   // `bereik` zoals bij `fetchPeriod` (v0.147.0): de prijs per uur over de aanloop en de
   // periode, voor wat de batterij bespaarde (`herkomst` in history.js).
   const bucket = bereik?.vak ?? PERIODS.find((item) => item.id === period)?.bucket ?? "day";
+  const tot = bereik?.tot ?? periodEnd(period, start);
 
   try {
-    const result = await hass.callWS({
+    const result = voorEinde(await hass.callWS({
       type: "recorder/statistics_during_period",
       start_time: vanHuis(bereik?.van ?? start).toISOString(),
-      end_time: vanHuis(bereik?.tot ?? periodEnd(period, start)).toISOString(),
+      end_time: vanHuis(tot).toISOString(),
       statistic_ids: [entityId],
       period: bucket,
       types: ["mean"],
-    });
+    }), tot);
 
     for (const row of result?.[entityId] ?? []) {
       if (row.mean === null || row.mean === undefined) continue;
@@ -232,8 +251,9 @@ export async function fetchPrices(hass, entityId, period, start, bereik = null) 
  * enough to say what a dishwasher costs in a month, not a meter reading, and
  * the report says so.
  *
- * Het gemiddelde komt per uur (over een jaar per dag), net als bij
- * `fetchBattery`, en wordt pas in het paneel per vak opgeteld (v0.121.0). Tot
+ * Het gemiddelde komt per uur, en wordt pas in het paneel per vak opgeteld
+ * (v0.121.0); sinds v0.310.0 ook de tellers en ook over een jaar, zodat elk uur
+ * zijn eigen prijs krijgt (`kostenPerVak` in history.js). Tot
  * dan was het het gemiddelde van een heel vak maal 24 uur of 730: een dag die
  * nog liep telde alsof hij al om was, en een maand had altijd 730 uur. Het
  * rapport zag daardoor apparaten die samen meer verbruikten dan het huis.
@@ -246,8 +266,9 @@ export async function fetchDevices(hass, devices, period, start) {
   const out = new Map();
   if (!hass || !devices.length) return out;
 
-  const bucket = PERIODS.find((item) => item.id === period)?.bucket ?? "day";
-  const fijn = period === "year" ? "day" : "hour";
+  // Per uur, ook de tellers en ook over een jaar (v0.310.0): wat een apparaat kost is elk uur
+  // tegen de prijs van dat uur, en een auto die 's nachts laadt kost minder dan het daggemiddelde.
+  const tot = periodEnd(period, start);
 
   const counters = devices.filter((device) => device.energy);
   const meters = devices.filter((device) => !device.energy && device.power);
@@ -255,16 +276,17 @@ export async function fetchDevices(hass, devices, period, start) {
   const ask = async (ids, types, vak) => {
     if (!ids.length) return {};
     try {
-      return (
-        (await hass.callWS({
+      return voorEinde(
+        await hass.callWS({
           type: "recorder/statistics_during_period",
           start_time: vanHuis(start).toISOString(),
-          end_time: vanHuis(periodEnd(period, start)).toISOString(),
+          end_time: vanHuis(tot).toISOString(),
           statistic_ids: ids,
           period: vak,
           types,
           units: { energy: "kWh", power: "W" },
-        })) ?? {}
+        }),
+        tot
       );
     } catch (error) {
       console.warn("[COACH] kon het verbruik per apparaat niet ophalen", error);
@@ -273,18 +295,9 @@ export async function fetchDevices(hass, devices, period, start) {
   };
 
   const [sums, means] = await Promise.all([
-    ask(counters.map((device) => device.energy), ["change"], bucket),
-    ask(meters.map((device) => device.power), ["mean"], fijn),
+    ask(counters.map((device) => device.energy), ["change"], "hour"),
+    ask(meters.map((device) => device.power), ["mean"], "hour"),
   ]);
-
-  const middernacht = huisNu();
-  middernacht.setHours(0, 0, 0, 0);
-  const uren = (tijd) => {
-    if (fijn === "hour") return 1;
-    // Het gemiddelde van vandaag gaat alleen over de uren die er al zijn.
-    if (tijd >= middernacht.getTime()) return Math.max(0, Math.floor((huisNu().getTime() - tijd) / 3600000));
-    return 24;
-  };
 
   for (const device of counters) {
     const rows = new Map();
@@ -299,9 +312,8 @@ export async function fetchDevices(hass, devices, period, start) {
     const rows = new Map();
     for (const row of means[device.power] ?? []) {
       if (row.mean === null || row.mean === undefined) continue;
-      // Gemiddeld vermogen maal de uren van het uur of de dag, van watt naar kWh.
-      const tijd = alsHuis(row.start).getTime();
-      rows.set(tijd, (Number(row.mean) * uren(tijd)) / 1000);
+      // Gemiddeld vermogen over het uur, van watt naar kWh.
+      rows.set(alsHuis(row.start).getTime(), Number(row.mean) / 1000);
     }
     if (rows.size) out.set(device.id, { rows, exact: false });
   }
@@ -375,8 +387,8 @@ export async function fetchBattery(hass, batteries, period, start, bereik = null
   const ask = async (ids, types, vak = fijn) => {
     if (!ids.length) return {};
     try {
-      return (
-        (await hass.callWS({
+      return voorEinde(
+        await hass.callWS({
           type: "recorder/statistics_during_period",
           start_time: vanHuis(van).toISOString(),
           end_time: vanHuis(tot).toISOString(),
@@ -384,7 +396,8 @@ export async function fetchBattery(hass, batteries, period, start, bereik = null
           period: vak,
           types,
           units: { energy: "kWh", power: "W" },
-        })) ?? {}
+        }),
+        tot
       );
     } catch (error) {
       console.warn("[COACH] kon de thuisbatterij niet ophalen", error);

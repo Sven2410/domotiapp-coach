@@ -985,3 +985,32 @@ en zonder teken; Gas, Water zonder blokjes en een dag ouder dan tien dagen in de
 volgorde, een nieuwe kaart in een oude indeling, wat er niet is, en het rapport. In test_archive.py (14): de blokjes,
 288 per dag, na een herstart vanaf het laatste blok, een maand later nog, een recorder die er nog niet is, en
 opruimen na twee jaar.
+
+## In geld per uur, en de dag na de periode telt niet mee (v0.310.0)
+
+Een bewoner van een klantwoning op 02-01-2027: "Bij afname net zie ik 473€ staan in december. De app van de leverancier zelf zegt
+€399,72". Twee fouten, gemeten in zijn recorder (Europe/Amsterdam, december 2026):
+
+| som | € |
+|---|---|
+| per uur: 1.273,8 kWh, elk uur tegen zijn prijs | 399,75 (de leverancier: 399,72) |
+| per dag: kWh van de dag maal het daggemiddelde (Maand tot nu) | 469,62 |
+| per maand: alles maal het maandgemiddelde (Jaar tot nu) | 454,38 |
+| per dag, met 1 januari erbij | 473,23 (wat hij zag) |
+
+- **Per uur.** Bij Week, Maand en Jaar is een vak van de grafiek een dag of een maand, en In geld rekende de kWh van het
+  vak maal het gemiddelde van de prijs van het vak. Wie in de goedkope uren laadt betaalt per kWh veel minder dan dat
+  gemiddelde (bij hem gewogen € 0,314 tegen € 0,357). Nu haalt Historie bij Week, Maand en Jaar ook de uren en de prijs
+  per uur (`laadUren_`), maakt daar rijen van zoals `buckets_` (`uurRijen_`), en rekent `balans` daarmee; de grafiek
+  blijft per dag of maand. Bij Dag zijn de vakken al uren. Dezelfde uren voor de kosten per apparaat (`fetchDevices`
+  haalt sinds nu ook de tellers per uur, en over een jaar ook per uur; `kostenPerVak`, `reeksKosten`) en voor de tabel
+  per tijdvak in het rapport: Kosten is de som van de uren, Prijs wat een kWh in dat vak gemiddeld kostte. Komen de
+  uren niet binnen, dan per vak zoals ervoor. De bonus of vergoeding alleen overdag valt zo ook per uur goed.
+- **Het vak op de eindtijd.** `recorder/statistics_during_period` met `day` of `month` geeft ook het vak dat precies op
+  `end_time` begint: een week had acht dagen, december 32 en een jaar een dertiende maand. Dat raakte ook de kWh op het
+  scherm, bij elke klant. `voorEinde` in statistics.js gooit het weg in `fetchPeriod`, `fetchPrices`, `fetchDevices` en
+  `fetchBattery`. Met `hour` gebeurde het niet.
+
+`buckets_` zoekt sinds nu met een Map in plaats van `find` per vak: een jaar heeft 8760 uren. Proef: "In geld per uur bij
+Week, Maand en Jaar" in test_rapport.mjs, met een december waarin alle afname om 03:00 valt, een recorder die het vak op
+de eindtijd meegeeft, de auto in Per apparaat en het rapport.
