@@ -5229,6 +5229,24 @@ def programma_bronnen(
     return None if som is None else som[1]
 
 
+def programma_zon(start: datetime, programma: Programma, forecast: Forecast) -> float:
+    """Hoeveel verwachte zon er samenvalt met het verbruik van dit programma als het op `start` begint, in kWh (v0.311.0).
+
+    Per stuk de zon van dat uur (`_zon_uur`, bijgesteld met wat het dak vandaag waarmaakte) naar het deel van het uur,
+    tot wat het stuk verbruikt; het huis gaat er niet af. Alleen om te kiezen tussen momenten die even veel kosten: bij de eigenaar
+    op 02-01-2027 lag de verwachting (0,47 en 0,54 kWh per uur) onder het huis (0,8 kWh), dus elk moment kostte even veel
+    en de vaatwasser startte om 11:39 meteen na de vrijgave. Om 12:00 en 13:00 kwam er 0,55 en 0,95 kWh zon. Zonder
+    verbruik (een gewicht) de zon over de hele duur.
+    """
+    einde = echt_verder(start, timedelta(minutes=programma.minutes))
+    som = 0.0
+    for moment, volgend, kwh in _programma_stukken(start, einde, programma):
+        uur = moment.replace(minute=0, second=0, microsecond=0)
+        zon = _zon_uur(forecast, uur) * echte_uren(moment, volgend)
+        som += min(kwh, zon) if programma.kwh_bekend else zon
+    return som
+
+
 def _programma_som(
     start: datetime,
     programma: Programma,
@@ -5618,6 +5636,16 @@ def plan_programma(
     # `piek_dicht`.
     keuze = (buiten or kandidaten) if piek_dicht(prices) else kandidaten
     goedkoopst, start = min(keuze, key=lambda k: (round(k[0], 4), _echt(k[1])))
+    # Kosten meerdere momenten even veel, dan het moment met de meeste verwachte zon in het programma (v0.311.0,
+    # `programma_zon`); bij even veel zon het eerste. Met een dynamisch contract kost een ander uur bijna altijd iets
+    # anders, en dan blijft het goedkoopste winnen.
+    gelijk = [k for k in keuze if round(k[0], 4) == round(goedkoopst, 4)]
+    zon_gekozen = False
+    if len(gelijk) > 1:
+        zonnigst = max(gelijk, key=lambda k: (round(programma_zon(k[1], programma, forecast), 3), -_echt(k[1]).timestamp()))
+        if zonnigst[1] != start and programma_zon(zonnigst[1], programma, forecast) >= 0.0005:
+            goedkoopst, start = zonnigst
+            zon_gekozen = True
     kosten_nu = next((k for k, m in kandidaten if m == eerste), None)
     # Laat de meter genoeg zon zien om het hele programma nu op eigen zon te
     # draaien, en is dat op geen enkel later moment goedkoper, dan nu. Het
@@ -5705,10 +5733,12 @@ def plan_programma(
             nu=_euro(kosten_echt_nu),
             dan=_euro(goedkoopst),
         )
-    # Even duur als nu en toch later: dan is het de avondpiek die nu dichtzit.
+    # Even duur als nu en toch later: dan is het de avondpiek die nu dichtzit, of de zon (v0.311.0).
     waarom = (
         t("na de avondpiek")
         if kosten_nu is not None and kosten_nu - goedkoopst < 0.005 and _in_avondpiek(eerste, echt_verder(eerste, duur))
+        else t("alle momenten kosten volgens de verwachting ongeveer even veel, en dan is er de meeste zon")
+        if zon_gekozen
         else t("dan is {programma} het goedkoopst", programma=t(programma.label))
     )
     # Na de klaar-tijd van vandaag schuift hij een dag op; dat hoort er dan

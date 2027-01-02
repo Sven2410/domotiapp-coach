@@ -1027,6 +1027,17 @@ if (vl := v("vaatwasser-zon")):
     controle("vaatwasser zon: klaar voor 18:00", vl.vw_klaar is not None and vl.vw_klaar.hour < 18, f"{vw_klok(vl.vw_klaar)}")
     controle("vaatwasser zon: een verslag", len(meldingen(vl, "Vaatwasser is klaar")) == 1, "")
 
+if (vl := v("vaatwasser-winter")):
+    # Vast contract, de zon (0,6 kW op zijn hoogst) onder het huis (0,8 kW): elk moment kost even veel. Tot v0.311.0 startte
+    # hij dan meteen om 11:30; nu bij de meeste zon, in het venster tot 12:15 (16:30 min Eco 50 en een half uur).
+    controle("vaatwasser winter: bij gelijke kosten start hij bij de meeste zon, om 12:00, niet meteen om 11:30, ook na een herstart om 11:45",
+             vl.vw_gestart is not None and virtueel.dt.time(11, 59) <= vl.vw_gestart.time() <= virtueel.dt.time(12, 2),
+             f"gestart {vw_klok(vl.vw_gestart)}")
+    controle("vaatwasser winter: tot de start wacht hij op 12:00 (wait-for-start)",
+             any(r == "wait-for-start" for _, r in vl.vw_regels), f"{vl.vw_regels}")
+    controle("vaatwasser winter: klaar voor 16:30", vl.vw_klaar is not None and vl.vw_klaar.time() <= virtueel.dt.time(16, 30),
+             f"{vw_klok(vl.vw_klaar)}")
+
 if (vl := v("vaatwasser-krap")):
     controle("vaatwasser krap: om 03:00 vrijgegeven met klaar om 07:00 start hij meteen",
              vl.vw_gestart is not None and vl.vw_gestart.hour == 3 and vl.vw_gestart.minute <= 2,

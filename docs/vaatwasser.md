@@ -842,3 +842,22 @@ machine ging aan en startte. Elke keer gaf de WARNING een alarm van de wachter m
 
 Proef 327 in test_coach.py: aanzetten en dan één druk; de knop even weg na aanzetten; iemand zette hem zelf uit; een
 herstart tussen aanzetten en drukken (wachten, en na drie minuten toch drukken); en INFO dan WARNING.
+
+## Bij gelijke kosten de meeste zon, niet het eerste moment (v0.311.0)
+
+De eigenaar op 02-01-2027, vast contract, winter: Express 60 °C, niet eerder dan 08:00, klaar om 16:30. De zonverwachting
+(0,47 kWh voor 11:00 en 0,54 voor 12:00) lag onder het huis (0,75 tot 0,85 kWh per uur), dus volgens de verwachting was
+er op geen moment zon over en kostte elke start even veel. `plan_programma` koos bij gelijke kosten het eerste moment, en
+om 11:39 vrijgegeven startte hij meteen. In het echt kwam er 0,55 en 0,95 kWh zon, en het verslag zei 0,2 kWh zon en
+0,8 kWh net.
+
+Nu kiest hij bij gelijke kosten (op 0,0001 euro) het moment met de meeste verwachte zon die samenvalt met het verbruik van
+het programma (`programma_zon`: per stuk van `_programma_stukken` de zon van dat uur, bijgesteld met `zon_factor`, tot wat
+het stuk verbruikt; het huis gaat er niet af). Bij even veel zon (op 1 Wh) het eerste, dus zonder zon ('s avonds, 's
+nachts) en met zon genoeg op elk moment verandert er niets. Met een dynamisch contract kost een ander uur bijna altijd iets
+anders, en dan blijft het goedkoopste winnen. De meting van nu (`surplus_w`) blijft zoals hij was. De zin: "Hij start om
+12:00: alle momenten kosten volgens de verwachting ongeveer even veel, en dan is er de meeste zon."
+
+`plan_programma` onthoudt niets, dus na een herstart komt dezelfde keuze. Proef 96 in test_planner.py (de winterdag, de
+avond, dynamisch met een goedkoper uur, genoeg zon overal) en `vaatwasser-winter` in het virtuele huis (om 11:30
+vrijgegeven, herstart om 11:45, start om 12:00, klaar om 15:45).

@@ -4607,5 +4607,49 @@ vlak95 = planner.plan_boiler(N95, [], planner.Tariff(buy=0.28, feed_in=0.0193), 
 controle("een vast contract zonder prijslijst (vlakke blokken): ook afmaken", vlak95.charge and vlak95.rule == "cheapest-hour",
          f"{vlak95}")
 
+print("=== 96. de vaatwasser: bij gelijke kosten het moment met de meeste zon, niet het eerste (v0.311.0) ===")
+# De eigenaar op 02-01-2027: vast contract, de zonverwachting (0,47 en 0,54 kWh per uur) onder het huis (0,8 kWh), dus elk
+# moment kostte even veel, en om 11:39 vrijgegeven startte hij meteen. Om 12:00 en 13:00 kwam er 0,55 en 0,95 kWh zon.
+kort96 = planner.programma_van("dishcare_dishwasher_program_kurz_60")
+dag96 = dt.date(2027, 1, 2)
+F96 = planner.Forecast(
+    solar_kwh={dt.datetime(2027, 1, 2, u): z for u, z in {9: 0.1, 10: 0.3, 11: 0.47, 12: 0.54, 13: 0.5, 14: 0.35, 15: 0.15}.items()},
+    house_kwh={u: 0.8 for u in range(24)})
+V96 = planner.Window(enabled=True, opens=dt.datetime(2027, 1, 2, 8, 0), deadline=dt.datetime(2027, 1, 2, 16, 30))
+A96 = planner.Apparaat(status="ready", released=True, program=kort96)
+T96 = Tariff(buy=0.25, feed_in=0.07)
+def vaat96(nu, prijzen=(), forecast=F96, surplus_w=0.0, venster=V96):
+    return planner.plan_programma(nu, list(prijzen), T96, forecast, venster, A96, surplus_w=surplus_w)
+k1130 = planner.programma_kosten(dt.datetime(2027, 1, 2, 11, 30), kort96, [], T96, F96)
+k1200 = planner.programma_kosten(dt.datetime(2027, 1, 2, 12, 0), kort96, [], T96, F96)
+controle("volgens de verwachting kost 11:30 even veel als 12:00: de zon blijft onder het huis", abs(k1130 - k1200) < 1e-9,
+         f"{k1130} {k1200}")
+controle("12:00 heeft meer zon in het programma dan 11:30",
+         planner.programma_zon(dt.datetime(2027, 1, 2, 12), kort96, F96) > planner.programma_zon(dt.datetime(2027, 1, 2, 11, 30), kort96, F96),
+         "")
+b96 = vaat96(dt.datetime(2027, 1, 2, 11, 30))
+print(f"  11:30: {b96.rule} {b96.starts_at} | {b96.reason}")
+controle("om 11:30 vrijgegeven: hij start om 12:00, in het uur met de meeste zon, niet meteen",
+         b96.rule == "wait-for-start" and not b96.charge and b96.starts_at == "2027-01-02T12:00:00", f"{b96}")
+controle("de zin zegt waarom", "alle momenten kosten volgens de verwachting ongeveer even veel, en dan is er de meeste zon" in b96.reason,
+         b96.reason)
+controle("en hij is ruim voor 16:30 klaar", "16:30" in b96.plan, b96.plan)
+controle("na een herstart om 11:45 dezelfde keuze", vaat96(dt.datetime(2027, 1, 2, 11, 45)).starts_at == "2027-01-02T12:00:00", "")
+controle("om 12:00 start hij", vaat96(dt.datetime(2027, 1, 2, 12, 0)).rule == "cheapest-start", "")
+# Zonder zon (de avond) blijft het het eerste moment.
+avond96 = vaat96(dt.datetime(2027, 1, 2, 21, 0), venster=planner.Window(enabled=True, deadline=dt.datetime(2027, 1, 3, 7, 0)))
+controle("'s avonds zonder zon: meteen, zoals het was", avond96.rule == "cheapest-start" and avond96.charge, f"{avond96}")
+# Met dynamische prijzen wint het goedkopere uur, ook zonder zon.
+P96 = [{"start": dt.datetime(2027, 1, 2, u), "end": dt.datetime(2027, 1, 2, u) + dt.timedelta(hours=1),
+        "price": 0.20 if u == 14 else 0.25, "feed_in": 0.07} for u in range(0, 24)]
+dyn96 = vaat96(dt.datetime(2027, 1, 2, 11, 30), prijzen=P96)
+controle("dynamisch met een goedkoper uur om 14:00: dat uur, niet de zon", dyn96.starts_at == "2027-01-02T14:00:00", f"{dyn96}")
+controle("en dan de gewone zin", "het goedkoopst" in dyn96.reason and "meeste zon" not in dyn96.reason, dyn96.reason)
+# Is de zon zo groot dat twee momenten helemaal op zon kunnen, dan het eerste (zoals vaatwasser-zon om 09:00).
+F96z = dataclasses.replace(F96, house_kwh={u: 0.0 for u in range(24)}, solar_kwh={k: 3.0 for k in F96.solar_kwh})
+# Het lopende uur telt de meter: die ziet hier de zon ook (5 kW).
+controle("genoeg zon op elk moment: het eerste", vaat96(dt.datetime(2027, 1, 2, 11, 30), forecast=F96z, surplus_w=5000.0).rule
+         == "cheapest-start", "")
+
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)
