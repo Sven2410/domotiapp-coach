@@ -791,6 +791,16 @@ vaatwasser_afstand_uit = vaatwasser_avond.kopie(
     naam="vaatwasser-afstand-uit", uitleg="hetzelfde, maar starten op afstand staat uit op het apparaat: de coach drukt, er gebeurt niets, en hij zegt dat",
     vaatwasser=Vaatwasser(afstand_aan=False),
 )
+# Een winterdag met een vast contract (v0.311.0): bij de eigenaar op 02-01-2027 bleef de zonverwachting onder het huis, dus
+# elk moment kostte even veel, en de vaatwasser startte meteen na de vrijgave om 11:39 terwijl de zon pas rond 12:30
+# kwam. Bij gelijke kosten kiest hij nu het moment met de meeste verwachte zon, ook na een herstart.
+vaatwasser_winter = vaatwasser_zon.kopie(
+    naam="vaatwasser-winter", uitleg="vast contract, winter, zon onder het huis: om 11:30 vrijgegeven, klaar om 16:30, herstart om 11:45: start bij de meeste zon, niet meteen",
+    zon=Zon(piek_kw=0.6, opkomst=8.75, onder=16.5, wolken="helder"),
+    huis=Huis(basis_w=800.0, ochtend_w=800.0, avond_w=800.0),
+    vaatwasser_klaar_om="16:30", begin="2027-01-02 11:25", duur_uren=6,
+    gebeurtenissen=[("11:30", "vaatwasser_vrijgeven", None), ("11:45", "herstart", None)],
+)
 # Home Connect Local (thuis sinds 23-09-2026): de startknop is er alleen als
 # de machine een start aanneemt, het programma zit in twee entiteiten die
 # elkaar afwisselen, en de resterende tijd staat in uren. Met de spelling
@@ -3008,7 +3018,7 @@ ALLE = [
     vaatwasser_dom_zon, vaatwasser_dom_leert, vaatwasser_dom_negeert, vaatwasser_dom_zelf,
     vaatwasser_eigen_tabel, vaatwasser_gemeten, vaatwasser_meter_wint, vaatwasser_vroeg, vaatwasser_vroeg_verwacht, vaatwasser_herstart,
     vaatwasser_zonpiek, vaatwasser_eindtijd, vaatwasser_eindtijd_bijstellen, vaatwasser_na_klaartijd, vaatwasser_na_klaartijd_nu,
-    vaatwasser_lokaal, vaatwasser_lokaal_deur, vaatwasser_lokaal_afstand_uit, vaatwasser_klep_dicht,
+    vaatwasser_winter, vaatwasser_lokaal, vaatwasser_lokaal_deur, vaatwasser_lokaal_afstand_uit, vaatwasser_klep_dicht,
     wasmachine_miele, wasmachine_miele_gemeten, wasmachine_miele_onderbroken,
     forecast_solar_vast, forecast_solar_vaatwasser, forecast_solar_sensoren,
     boiler_leert, boiler_nacht, boiler_zon, boiler_zon_wolken, boiler_fase_meten, boiler_stekker_stuk, boiler_schema_uit, boiler_twee_tijden,
