@@ -391,6 +391,26 @@ controle("het vinkje uit verandert de vingerafdruk niet, aan wel",
          == po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02, "fee_daytime": False}})
          != po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02, "fee_daytime": True}}))
 
+
+# v0.308.0: het wettelijke minimum per uur of kwartier, max(marktprijs, 50% x (marktprijs + opslag)), zonder btw, zoals
+# Vattenfall, DELTA, Powerpeers, Shave en Live Energy het bij dynamisch rekenen (werkbon leverancierslijst-2027).
+print("\nv0.308.0, minstens de helft van marktprijs plus opslag:")
+HELFT = {"vat_percent": 21, "supplier_markup": 0.02, "feed_in_half": True, "feed_in_vat": False, "feed_in_costs": 0}
+h308 = {m: po.terug(m, None, HELFT, False, True) for m in (0.10, 0.01, -0.10, -0.01)}
+print("  " + ", ".join(f"{m}: {t['bedrag']:.4f}" for m, t in h308.items()))
+controle("markt 0,10: de marktprijs, want de helft van 0,12 is minder", abs(h308[0.10]["bedrag"] - 0.10) < 1e-12
+         and not h308[0.10]["minimum"])
+controle("markt 0,01: de helft van 0,03 is 0,015", abs(h308[0.01]["bedrag"] - 0.015) < 1e-12 and h308[0.01]["minimum"])
+controle("markt -0,10: hooguit de helft, -0,04", abs(h308[-0.10]["bedrag"] - -0.04) < 1e-12 and h308[-0.10]["minimum"])
+controle("markt -0,01: het hoogste van de twee, 0,005", abs(h308[-0.01]["bedrag"] - 0.005) < 1e-12)
+controle("zonder het vinkje de marktprijs", po.terug(0.01, None, {**HELFT, "feed_in_half": False}, False, True)["bedrag"] == 0.01
+         and po.helft_minimum(0.01, {**HELFT, "feed_in_half": False}) is None)
+controle("met btw op teruglevering gaat de btw er ook over", abs(po.helft_minimum(0.01, {**HELFT, "feed_in_vat": True}) - 0.015 * 1.21) < 1e-12)
+controle("met salderen telt het minimum niet", po.terug(0.01, 0.30, {**HELFT, "netting_full": True}, True, True)["bedrag"] == 0.30)
+controle("de vingerafdruk verandert niet met de twee vinkjes uit",
+         po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02}})
+         == po.vingerafdruk({"type": "dynamic", "dynamic": {"feed_in_bonus": 0.02, "feed_in_half": False, "feed_in_month_floor": False}}))
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

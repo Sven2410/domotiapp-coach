@@ -118,8 +118,6 @@ export const LEVERANCIERS = {
     "Size of the selling fee with dynamic: only in MijnDELTA, and according to the terms it can also be zero.",
   "De inkoopvergoeding bij dynamisch komt van het prijsblad van 23 april 2026; of die in 2027 nog geldt, staat er niet.":
     "The purchasing fee for dynamic comes from the price sheet of 23 April 2026; whether it still applies in 2027 is not stated.",
-  "Het minimum per uur (50% van beursprijs plus inkoopvergoeding) en de maandbodem van € 0 bij dynamisch rekent de coach niet; de verkoopvergoeding staat niet in de velden omdat het bedrag niet openbaar is.":
-    "The coach does not count the minimum per hour (50% of exchange price plus purchasing fee) or the monthly floor of € 0 for dynamic; the selling fee is not in the fields because the amount is not public.",
   "Bij vast hangen de bedragen af van de datum van afsluiten en het product; die van je eigen contract staan in je contractbevestiging.":
     "With fixed the amounts depend on the date you signed and the product; those of your own contract are in your contract confirmation.",
 
@@ -168,8 +166,6 @@ export const LEVERANCIERS = {
     "Fixed gas, also alongside Eneco Dynamisch: dynamic electricity with gas fixed for a year.",
   "Verkoopvergoeding bij dynamisch: Eneco publiceert hem niet; vergelijkers noemen € 0,0292 (Keuze.nl) en € 0,0241 met btw.":
     "Selling fee with dynamic: Eneco does not publish it; comparison sites mention € 0.0292 (Keuze.nl) and € 0.0241 including VAT.",
-  "Dynamisch: de maandbodem van € 0 rekent de coach niet, en of de marktprijs bij teruglevering met of zonder btw is, zeggen de voorwaarden niet.":
-    "Dynamic: the coach does not count the monthly floor of € 0, and the terms do not say whether the market price for export includes VAT.",
   "Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd; ze staan in je contract.":
     "Fixed and variable: the amounts for 2027 have not been published; they are in your contract.",
   "Vaste leveringskosten bij dynamisch alleen van vergelijkers, en die verschillen: € 8,99 met btw (Gaslicht.com) tegen € 7 (Keuze.nl).":
@@ -244,8 +240,6 @@ export const LEVERANCIERS = {
     "Fixed and variable: the amounts for 2027 have not been published. Variable according to Selectra (a comparison site), not confirmed on essent.nl: from January 2027 a compensation of € 0.11330 per kWh without VAT and € 0.03117 export costs.",
   "Dynamisch: de verkoopvergoeding voor 2027 is niet gepubliceerd. Ingevuld staat nog de € 0,02089 van 2026, dus de coach rekent de teruglevering iets te laag. De maandbodem van € 0 rekent hij niet.":
     "Dynamic: the selling fee for 2027 has not been published. The € 0.02089 of 2026 is still filled in, so the coach values export slightly too low. It does not count the monthly floor of € 0.",
-  "Dynamisch: de maandbodem van € 0 rekent de coach niet.":
-    "Dynamic: the coach does not count the monthly floor of € 0.",
   "Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd; Energiedirect informeert klanten zelf. Zonder die bedragen rekent de coach met € 0 vergoeding en € 0 kosten.":
     "Fixed and variable: the amounts for 2027 have not been published; Energiedirect informs customers itself. Without those amounts the coach calculates with € 0 compensation and € 0 costs.",
 
@@ -376,8 +370,6 @@ export const LEVERANCIERS = {
     "Not a single tariff published; the offer is tailored.",
   "Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd.":
     "Fixed and variable: the amounts for 2027 have not been published.",
-  "Het minimum per kwartier en de maandbodem van € 0 bij dynamisch rekent de coach niet.":
-    "The coach does not count the minimum per quarter hour or the monthly floor of € 0 for dynamic.",
   "Uur of kwartier: de FAQ zegt uur, de pagina dynamisch-vast kwartierprijzen, en Hezelaer rekent af op de kleinste beschikbare meetgegevens.":
     "Hour or quarter hour: the FAQ says hour, the dynamic-fixed page quarter-hour prices, and Hezelaer bills on the smallest available metering data.",
   "Of de inkoopvergoeding van Hezelaer ook over teruglevering gaat (de voorwaarden zeggen 'verbruikte én/of teruggeleverde hoeveelheid').":
@@ -542,8 +534,6 @@ export const LEVERANCIERS = {
     "Purchasing fee € 0.0242 only from Selectra, without mention of VAT; so not filled in.",
   "Vaste leveringskosten en het bedrag dat bij teruglevering afgaat: niet gepubliceerd.":
     "Fixed supply costs and the amount deducted on export: not published.",
-  "Het minimum per kwartier en de maandbodem van € 0 rekent de coach niet.":
-    "The coach does not count the minimum per quarter hour or the monthly floor of € 0.",
 
   // Mega
   "Verbruiksopslag": "Consumption markup",
@@ -729,8 +719,6 @@ export const LEVERANCIERS = {
     "Export tariff with fixed and variable: Keuze.nl contradicts itself (€ 0.11 against € 0.060).",
   "Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd; vanaf 2027 'een redelijke vergoeding conform de vigerende wet- en regelgeving'. Of een contract van vóór 1 april 2026 met schalen in 2027 per kWh gaat, staat er niet.":
     "Fixed and variable: the amounts for 2027 have not been published; from 2027 'a reasonable compensation in accordance with current laws and regulations'. Whether a contract from before 1 April 2026 with brackets goes per kWh in 2027 is not stated.",
-  "De maandbodem van € 0 bij dynamisch rekent de coach niet.":
-    "The coach does not count the monthly floor of € 0 for dynamic.",
   "De core-integratie Pure Energie is voor hun energiemeter en geeft geen prijzen.":
     "The Pure Energie core integration is for their energy meter and gives no prices.",
 
@@ -825,8 +813,6 @@ export const LEVERANCIERS = {
     "The bands only come from comparison sites; according to Overstappen.nl Vattenfall can change the amounts every week.",
   "Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd, ook het bedrag van de ZonBonus niet. Energievergelijk (een vergelijker, juli 2026) noemt 6,50 cent vergoeding en 4,40 cent kosten.":
     "Fixed and variable: the amounts for 2027 have not been published, nor the amount of the ZonBonus. Energievergelijk (a comparison site, July 2026) mentions 6.50 cents compensation and 4.40 cents costs.",
-  "Het minimum per uur en de maandbodem van € 0 bij dynamisch rekent de coach niet.":
-    "The coach does not count the minimum per hour or the monthly floor of € 0 for dynamic.",
 
   // Ventum
   "Ventum: de kale marktprijs per uur, met daarop energiebelasting en btw. Een opslag per kWh en de vaste kosten staan alleen in je persoonlijke aanbod.":
@@ -869,4 +855,8 @@ export const LEVERANCIERS = {
     "It does not say how Zonopnaam turns four quarter-hour prices into one hourly price.",
   "De HACS-integratie van groninge01 geeft de prijs die je in de app hebt gekozen (all-in, Marktprijs+ of Marktprijs) en heeft geen vaste entiteitnaam; daarom geen sensor.":
     "The HACS integration by groninge01 gives the price you chose in the app (all-in, Marktprijs+ or Marktprijs) and has no fixed entity name; so no sensor.",
+  "De verkoopvergoeding bij dynamisch staat niet in de velden, omdat het bedrag niet openbaar is.":
+    "The sales fee for dynamic is not in the fields, because the amount is not public.",
+  "Dynamisch: of de marktprijs bij teruglevering met of zonder btw is, zeggen de voorwaarden niet.":
+    "Dynamic: the terms do not say whether the market price for feed-in includes VAT.",
 };

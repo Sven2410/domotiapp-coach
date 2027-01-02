@@ -33,10 +33,11 @@ import {
   saveBarHtml,
 } from "./editor-base.js";
 import "../components/entity-picker.js";
-import { SALDEREN_TOT, salderen } from "../geld.js";
+import { SALDEREN_TOT, naSalderenLeeg, salderen } from "../geld.js";
 import { herrekenenKan, salderenTelt } from "../toepassing.js";
 import { datum, locale, nt, t, tn } from "../i18n.js";
 import { bevestigdZin, opbouwCss, opbouwHtml } from "../opbouw.js";
+import { huisNu } from "../format.js";
 import { opDag } from "../vanaf.js";
 import {
   SOORTEN,
@@ -433,6 +434,11 @@ class DacViewContract extends DacEditorElement {
               <div id="fx-na" class="block fields">
                 <div class="block-title">${t("Vanaf 1 januari 2027")}</div>
                 <p class="sub">${t("Dan stopt salderen. Vul in wat je contract voor daarna zegt; leeg is hetzelfde als hierboven.")}</p>
+                <!-- nog niets ingevuld terwijl salderen voorbij is (v0.308.0, naSalderenLeeg in geld.js) -->
+                <div class="notice" id="fx-na-leeg" hidden>
+                  ${icons.warning}
+                  <span>${t("Salderen is gestopt, en hier staat nog niets. De coach rekent nu met de bedragen hierboven. Vul de vergoeding en de kosten van je tariefblad voor 2027 in.")}</span>
+                </div>
                 <div class="two">
                   <div class="row">
                     <label for="fx-feedin-na">${t("Terugleververgoeding (€ per kWh)")}</label>
@@ -547,6 +553,14 @@ class DacViewContract extends DacEditorElement {
               <label class="check alleen-markt" for="dyn-feedag">
                 <input type="checkbox" id="dyn-feedag">
                 <span><strong>${t("Vergoeding alleen overdag")}</strong> ${t("De vergoeding hierboven krijg je alleen van zonsopkomst tot zonsondergang, uitgerekend voor waar het huis staat.")}</span>
+              </label>
+              <label class="check alleen-markt" for="dyn-feedhalf">
+                <input type="checkbox" id="dyn-feedhalf">
+                <span><strong>${t("Minstens de helft van je stroomprijs")}</strong> ${t("Per uur of kwartier het hoogste van de marktprijs en de helft van marktprijs plus opslag, zonder belastingen. Bij een negatieve prijs betaal je dan hooguit de helft.")}</span>
+              </label>
+              <label class="check alleen-markt" for="dyn-maandbodem">
+                <input type="checkbox" id="dyn-maandbodem">
+                <span><strong>${t("Over een maand nooit onder nul")}</strong> ${t("Komt teruglevering over een hele kalendermaand negatief uit, dan zet je leverancier die maand op € 0. Historie rekent dat zo.")}</span>
               </label>
               <label class="check alleen-markt" for="dyn-feedvat">
                 <input type="checkbox" id="dyn-feedvat">
@@ -750,8 +764,10 @@ class DacViewContract extends DacEditorElement {
     bind("fx-price", (v) => (c().fixed.all_in_price = getal(v)));
     bind("fx-feedin", (v) => (c().fixed.feed_in_tariff = getal(v)));
     bind("fx-feedcost", (v) => (c().fixed.feed_in_costs = getal(v)));
-    bind("fx-feedin-na", (v) => (c().fixed.feed_in_tariff_after = leegOfGetal(v)));
-    bind("fx-feedcost-na", (v) => (c().fixed.feed_in_costs_after = leegOfGetal(v)));
+    // De melding bij een leeg blok gaat weg zodra er iets staat (v0.308.0).
+    const naLeeg = () => { this.$("#fx-na-leeg").hidden = !naSalderenLeeg(c(), huisNu()); };
+    bind("fx-feedin-na", (v) => { c().fixed.feed_in_tariff_after = leegOfGetal(v); naLeeg(); });
+    bind("fx-feedcost-na", (v) => { c().fixed.feed_in_costs_after = leegOfGetal(v); naLeeg(); });
     bind("afreken-start", (v) => (c().billing_start = v));
     // Portugal (v0.137.0).
     const pt = () => {
@@ -844,6 +860,8 @@ class DacViewContract extends DacEditorElement {
     bind("dyn-bonusbase", (v) => (c().dynamic.bonus_base = v));
     bind("dyn-bonusdag", (v) => (c().dynamic.bonus_daytime = Boolean(v)));
     bind("dyn-feedag", (v) => (c().dynamic.fee_daytime = Boolean(v)));
+    bind("dyn-feedhalf", (v) => (c().dynamic.feed_in_half = Boolean(v)));
+    bind("dyn-maandbodem", (v) => (c().dynamic.feed_in_month_floor = Boolean(v)));
     bind("dyn-feedfixed", (v) => (c().dynamic.feed_in_fixed = getal(v)));
     bind("netting", (v) => (c().netting = Boolean(v)));
     bind("gas-start", (v) => (this.gas_().start = v));
@@ -1033,7 +1051,8 @@ class DacViewContract extends DacEditorElement {
         .filter((r) => r?.energy_tax !== null && r?.energy_tax !== undefined && r?.energy_tax !== "")
         .map((r) => ({ from: r.from, energy_tax: r.energy_tax, supplier_markup: null }));
       contract.dynamic = { ...opDag(contract.dynamic ?? {}, "dynamic", nu), supplier_markup: 0, feed_in_costs: 0, feed_in_bonus: 0,
-        feed_in_bonus_percent: 0, bonus_daytime: false, fee_daytime: false, feed_in_vat: false,
+        feed_in_bonus_percent: 0, bonus_daytime: false, fee_daytime: false, feed_in_half: false, feed_in_month_floor: false,
+        feed_in_vat: false,
         feed_in_costs_mode: "kwh", feed_in_scales: [], feed_in_scales_until: "",
         prices_from: belasting.filter((r) => r.from > dagTekst(nu)) };
     } else if (bron === "gas") {
@@ -1214,6 +1233,8 @@ class DacViewContract extends DacEditorElement {
     this.$("#dyn-bonusbase").value = d.bonus_base === "market_plus_fee" ? "market_plus_fee" : "market";
     this.$("#dyn-bonusdag").checked = Boolean(d.bonus_daytime);
     this.$("#dyn-feedag").checked = Boolean(d.fee_daytime);
+    this.$("#dyn-feedhalf").checked = Boolean(d.feed_in_half);
+    this.$("#dyn-maandbodem").checked = Boolean(d.feed_in_month_floor);
     this.$("#dyn-feedfixed").value = d.feed_in_fixed || "";
 
     const gas = this.gas_();
@@ -1249,6 +1270,7 @@ class DacViewContract extends DacEditorElement {
     const naSalderen = (!contract.start || contract.start < SALDEREN_TOT)
       && (!vast || !contract.end || contract.end >= SALDEREN_TOT);
     this.$("#fx-na").style.display = naSalderen ? "" : "none";
+    this.$("#fx-na-leeg").hidden = !(naSalderen && naSalderenLeeg(contract, huisNu()));
     this.$("#fx-feedin-label").textContent = naSalderen
       ? t("Terugleververgoeding tot 1 januari 2027 (€ per kWh)") : t("Terugleververgoeding (€ per kWh)");
     this.$("#fx-feedcost-label").textContent = naSalderen

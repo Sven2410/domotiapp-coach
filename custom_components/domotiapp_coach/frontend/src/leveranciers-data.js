@@ -64,6 +64,7 @@ export const LEVERANCIERS_DATA = [
       dynamisch: {
         interval: "hour",
         velden: {
+          feed_in_month_floor: true,
           supplier_markup: 0.013884,
           feed_in_costs: 0,
           feed_in_bonus: 0,
@@ -228,7 +229,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { supplier_markup: 0.01037, feed_in_vat: false },
+        velden: { supplier_markup: 0.01037, feed_in_vat: false, feed_in_half: true, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), kosten: nt("Verkoopvergoeding") },
         uitleg: nt("DELTA: totale prijs = beursprijs (het uurgemiddelde van de kwartierprijzen) + inkoopvergoeding + energiebelasting, alles met 21% btw. Inkoopvergoeding € 0,012548 met btw (prijsblad 23 april 2026). Vaste leveringskosten € 8,49 per maand met btw."),
         terug: nt("Sinds 1 januari 2027 krijg je voor elke kWh de beursprijs van het uur zonder btw, en rekent DELTA per teruggeleverde kWh een verkoopvergoeding met btw; het bedrag staat alleen in MijnDELTA en kan nul zijn. Tot 2030 krijg je per uur het hoogste van de beursprijs en 50% van beursprijs plus inkoopvergoeding, en gemiddeld over een maand minstens € 0."),
@@ -282,7 +283,7 @@ export const LEVERANCIERS_DATA = [
     onzeker: [
       nt("Hoogte van de verkoopvergoeding bij dynamisch: alleen in MijnDELTA, en volgens de voorwaarden kan hij ook nul zijn."),
       nt("De inkoopvergoeding bij dynamisch komt van het prijsblad van 23 april 2026; of die in 2027 nog geldt, staat er niet."),
-      nt("Het minimum per uur (50% van beursprijs plus inkoopvergoeding) en de maandbodem van € 0 bij dynamisch rekent de coach niet; de verkoopvergoeding staat niet in de velden omdat het bedrag niet openbaar is."),
+      nt("De verkoopvergoeding bij dynamisch staat niet in de velden, omdat het bedrag niet openbaar is."),
       nt("Bij vast hangen de bedragen af van de datum van afsluiten en het product; die van je eigen contract staan in je contractbevestiging."),
     ],
   },
@@ -381,7 +382,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { supplier_markup: 0.01898, feed_in_costs: 0, feed_in_vat: false },
+        velden: { supplier_markup: 0.01898, feed_in_costs: 0, feed_in_vat: false, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Eneco: (EPEX-uurprijs + inkoopvergoeding + energiebelasting) × 1,21. Inkoopvergoeding € 0,01898 zonder btw (€ 0,02297 met), uit de prijs-API achter de tarievenpagina van Eneco. De vaste leveringskosten staan niet op de site."),
         terug: nt("Sinds 1 januari 2027 krijg je voor elke kWh de marktprijs van het uur min een vaste verkoopvergoeding per kWh; dat bedrag publiceert Eneco niet. Geen terugleverkosten. Is de gemiddelde prijs over een maand negatief, dan compenseert Eneco die naar € 0."),
@@ -430,7 +431,7 @@ export const LEVERANCIERS_DATA = [
     },
     onzeker: [
       nt("Verkoopvergoeding bij dynamisch: Eneco publiceert hem niet; vergelijkers noemen € 0,0292 (Keuze.nl) en € 0,0241 met btw."),
-      nt("Dynamisch: de maandbodem van € 0 rekent de coach niet, en of de marktprijs bij teruglevering met of zonder btw is, zeggen de voorwaarden niet."),
+      nt("Dynamisch: of de marktprijs bij teruglevering met of zonder btw is, zeggen de voorwaarden niet."),
       nt("Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd; ze staan in je contract."),
       nt("Vaste leveringskosten bij dynamisch alleen van vergelijkers, en die verschillen: € 8,99 met btw (Gaslicht.com) tegen € 7 (Keuze.nl)."),
       nt("De HACS-integratie Dynamic Energy Prices haalt onder 'eneco' de prijzen van EnergyZero op, niet die van Eneco."),
@@ -554,7 +555,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { netting_full: true, supplier_markup: 0.01694, feed_in_costs: 0, feed_in_bonus: 0, feed_in_vat: false },
+        velden: { netting_full: true, supplier_markup: 0.01694, feed_in_costs: 0, feed_in_bonus: 0, feed_in_vat: false, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Energiedirect, een merk van Essent op hetzelfde platform: (beursprijs + inkoopvergoeding + energiebelasting) × 1,21, per uur met het gemiddelde van de vier kwartierprijzen. Inkoopvergoeding € 0,01694 zonder btw (€ 0,0205 met), uit de prijs-API van Energiedirect."),
         terug: nt("Sinds 1 januari 2027 krijg je voor elke kWh de beursprijs van het uur zonder btw; de verkoopvergoeding is sinds 1 januari € 0. Is het gemiddelde kale leveringstarief over een maand negatief, dan wordt de terugleververgoeding € 0. Geen terugleverkosten."),
@@ -600,7 +601,6 @@ export const LEVERANCIERS_DATA = [
     onzeker: [
       nt("Vaste leveringskosten bij dynamisch: niet gevonden."),
       nt("De schalen voor terugleverkosten staan er als 'geldig per 1 januari 2025'; of ze in 2026 gelijk zijn, staat er niet."),
-      nt("Dynamisch: de maandbodem van € 0 rekent de coach niet."),
       nt("Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd; Energiedirect informeert klanten zelf. Zonder die bedragen rekent de coach met € 0 vergoeding en € 0 kosten."),
     ],
   },
@@ -766,7 +766,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { netting_full: true, supplier_markup: 0.02089, feed_in_costs: 0, feed_in_bonus: -0.02089, feed_in_vat: false },
+        velden: { netting_full: true, supplier_markup: 0.02089, feed_in_costs: 0, feed_in_bonus: -0.02089, feed_in_vat: false, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Essent: (beursprijs + inkoopvergoeding + energiebelasting) × 1,21, per uur met het gemiddelde van de vier kwartierprijzen. Inkoopvergoeding € 0,02089 zonder btw (€ 0,02528 met), uit de prijs-API van Essent."),
         terug: nt("Sinds 1 januari 2027 krijg je voor elke kWh de beursprijs van het uur zonder btw, min een verkoopvergoeding. Essent zegt dat die vanaf 1 januari lager wordt dan de € 0,02089 van 2026. Is het gemiddelde kale leveringstarief over een maand negatief, dan wordt de terugleververgoeding € 0. Geen terugleverkosten."),
@@ -1274,7 +1274,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: {},
+        velden: { feed_in_month_floor: true },
         namen: { opslag: nt("Opslag"), vergoeding: nt("Afslag") },
         uitleg: nt("Innova: de spotprijs per uur (EPEX Day Ahead) plus een opslag per kWh, daarover btw en daarna de energiebelasting. Volgens de voorwaarden staat de opslag op de website, maar daar is hij niet te vinden; vergelijkers noemen € 0,01243 en € 0,018."),
         terug: nt("Voor teruglevering krijg je de gewogen gemiddelde spotprijs min een afslag per kWh (bedrag niet gevonden). Sinds 2027 betaal je bij dynamisch geen terugleverkosten, en de vergoeding over een maand mag niet negatief zijn. De site noemt een 'hoge terugleverbonus' zonder bedrag of voorwaarden."),
@@ -1362,7 +1362,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "quarter",
-        velden: {},
+        velden: { feed_in_half: true, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Inkoopvergoeding, bij teruglevering") },
         uitleg: nt("Live Energy, een handelsnaam van OpenSource Energie: leveringstarief zonder btw = EPEX-kwartierprijs + inkoopvergoeding (bij groene stroom ook de kosten van garanties van oorsprong), vermeerderd met energiebelasting en btw. Het bedrag staat in je klantportaal; volgens Selectra € 0,0242 per kWh."),
         terug: nt("Je krijgt de prijs van het kwartier min de inkoopvergoeding, en geen terugleverkosten. Tot en met 2029 per kwartier minstens de helft van je stroomprijs zonder energiebelasting en btw; is de prijs onder nul, dan betaal je hooguit de helft. Over een hele maand is de vergoeding nooit lager dan nul."),
@@ -1381,7 +1381,6 @@ export const LEVERANCIERS_DATA = [
     onzeker: [
       nt("Inkoopvergoeding € 0,0242 alleen van Selectra, zonder btw-vermelding; daarom niet ingevuld."),
       nt("Vaste leveringskosten en het bedrag dat bij teruglevering afgaat: niet gepubliceerd."),
-      nt("Het minimum per kwartier en de maandbodem van € 0 rekent de coach niet."),
     ],
   },
   {
@@ -1667,7 +1666,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { netting_full: true, feed_in_costs: 0, feed_in_vat: false },
+        velden: { netting_full: true, feed_in_costs: 0, feed_in_vat: false, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Oxxio (op het platform van Eneco Group): de marktprijs per uur (EPEX Spot Power NL Hourly) + een kleine inkoopvergoeding + energiebelasting en btw. Oxxio publiceert de inkoopvergoeding niet; Gaslicht.com noemt 2,30 cent met btw, Keuze.nl € 0,02237."),
         terug: nt("Sinds 1 januari 2027 krijg je voor elke kWh het actuele uurtarief zonder btw, en betaal je een vaste verkoopvergoeding per kWh met btw (volgens Keuze.nl € 0,02237). Geen terugleverkosten. Is de gemiddelde marktprijs over een maand negatief, dan compenseert Oxxio die naar € 0."),
@@ -1717,7 +1716,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "quarter",
-        velden: { feed_in_costs: 0, feed_in_vat: false },
+        velden: { feed_in_costs: 0, feed_in_vat: false, feed_in_half: true, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Powerpeers Helemaal Dynamisch: de kwartierprijs op de beurs (EPEX NL Day Ahead) plus een inkoopvergoeding, daarbovenop energiebelasting en btw. Powerpeers noemt € 0,01 inkoopvergoeding, zonder te zeggen of dat met of zonder btw is."),
         terug: nt("Je krijgt de beursprijs per kwartier zonder btw, min een verkoopvergoeding met btw over elke teruggeleverde kWh; volgens Keuze.nl € 0,01. Geen terugleverkosten. Van 2027 tot 2030 per kwartier het hoogste van de beursprijs en 50% van beursprijs plus inkoopvergoeding; het maandtotaal gaat niet onder € 0."),
@@ -1765,7 +1764,6 @@ export const LEVERANCIERS_DATA = [
       nt("Verkoopvergoeding (€ 0,01) alleen van Keuze.nl; daarom niet ingevuld."),
       nt("Vaste kosten stroom alleen van Gaslicht.com (€ 6,26 per maand met btw)."),
       nt("Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd."),
-      nt("Het minimum per kwartier en de maandbodem van € 0 bij dynamisch rekent de coach niet."),
     ],
   },
   {
@@ -1776,7 +1774,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { feed_in_costs: 0, feed_in_vat: false },
+        velden: { feed_in_costs: 0, feed_in_vat: false, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Pure Energie: bij netto levering in een tariefperiode betaal je de beursprijs plus inkoopvergoeding, met btw; de energiebelasting komt erbovenop. Pure Energie noemt geen bedrag; volgens Keuze.nl € 0,01799 per kWh."),
         terug: nt("Per tariefperiode (nu per uur) verrekend: bij teruglevering de beursprijs zonder energiebelasting, min een verkoopvergoeding per kWh (volgens Keuze.nl € 0,01499), met 0% btw. Sinds 2027 telt alle teruglevering per tariefperiode als netto teruglevering. Geen terugleverbijdrage bij dynamisch. Gemiddeld over een maand mag de vergoeding niet negatief zijn."),
@@ -1830,7 +1828,6 @@ export const LEVERANCIERS_DATA = [
       nt("Terugleverkosten per kWh voor contracten na 1 april 2026: Keuze.nl noemt € 0,139, niet bevestigd."),
       nt("Terugleververgoeding bij vast en variabel: Keuze.nl spreekt zichzelf tegen (€ 0,11 tegenover € 0,060)."),
       nt("Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd; vanaf 2027 'een redelijke vergoeding conform de vigerende wet- en regelgeving'. Of een contract van vóór 1 april 2026 met schalen in 2027 per kWh gaat, staat er niet."),
-      nt("De maandbodem van € 0 bij dynamisch rekent de coach niet."),
       nt("De core-integratie Pure Energie is voor hun energiemeter en geeft geen prijzen."),
     ],
   },
@@ -1876,7 +1873,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "quarter",
-        velden: {},
+        velden: { feed_in_half: true, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Vergoeding voor afhandeling") },
         uitleg: nt("Shave Energy is een handelsnaam van OpenSource Energie en levert op diens vergunning. Leveringstarief zonder btw = EPEX-kwartierprijs + inkoopvergoeding (bij groene stroom ook garanties van oorsprong), vermeerderd met energiebelasting en btw. De prijswidget op de site rekent met € 0,02 zonder btw. Wie een batterij of laadpaal laat sturen, moet dat vooraf melden (SMART-contract)."),
         terug: nt("Bij dynamisch betaal je geen terugleverkosten. Per kwartier krijg je tot en met 2029 minstens de helft van je stroomprijs, zonder energiebelasting en btw; is de prijs onder nul, dan betaal je hooguit de helft. Over een hele maand is de vergoeding nooit lager dan nul."),
@@ -1903,7 +1900,6 @@ export const LEVERANCIERS_DATA = [
       nt("Inkoopvergoeding niet ingevuld: de prijswidget geeft € 0,02 zonder btw voor elk merk, dus misschien niet het bedrag van Shave; een vergelijker noemde op 10-12-2025 € 0,0303."),
       nt("Vaste leveringskosten (€ 6,05 per maand) alleen van een vergelijker, zonder btw-vermelding."),
       nt("De productvoorwaarden noemen nog een vergoeding per kWh voor afhandeling bij teruglevering; de pagina over het einde van salderen zegt dat er geen terugleverkosten zijn. Of de kwartierprijs bij teruglevering met of zonder btw is, staat er niet."),
-      nt("Het minimum per kwartier en de maandbodem van € 0 rekent de coach niet."),
     ],
   },
   {
@@ -2053,7 +2049,7 @@ export const LEVERANCIERS_DATA = [
     stroom: {
       dynamisch: {
         interval: "hour",
-        velden: { feed_in_costs: 0, feed_in_vat: false },
+        velden: { feed_in_costs: 0, feed_in_vat: false, feed_in_half: true, feed_in_month_floor: true },
         namen: { opslag: nt("Inkoopvergoeding"), vergoeding: nt("Verkoopvergoeding") },
         uitleg: nt("Vattenfall FlexPrijs: de beursprijs per uur (het gemiddelde van de vier EPEX-kwartierprijzen) plus inkoopvergoeding, daarbovenop energiebelasting en btw. Vattenfall publiceert de inkoopvergoeding niet openbaar; volgens Keuze.nl € 0,0255 per kWh en vaste kosten € 7,95 per maand, zonder btw-vermelding."),
         terug: nt("Je krijgt de beursprijs van het uur zonder btw. De verkoopvergoeding (met btw, over elke teruggeleverde kWh) is volgens Vattenfall nu € 0. Van 2027 tot 2030 krijg je per uur het hoogste van de beursprijs en 50% van beursprijs plus inkoopvergoeding, allebei zonder btw. Is het totaal over een kalendermaand negatief, dan wordt het € 0. Geen vaste terugleverkosten."),
@@ -2103,7 +2099,6 @@ export const LEVERANCIERS_DATA = [
       nt("Verkoopvergoeding niet ingevuld: Vattenfall zegt nu € 0, de leverancierspagina van Keuze.nl noemt € 0,02549."),
       nt("De schalen komen alleen van vergelijkers; volgens Overstappen.nl kan Vattenfall de bedragen per week wijzigen."),
       nt("Vast en variabel: de bedragen voor 2027 zijn niet gepubliceerd, ook het bedrag van de ZonBonus niet. Energievergelijk (een vergelijker, juli 2026) noemt 6,50 cent vergoeding en 4,40 cent kosten."),
-      nt("Het minimum per uur en de maandbodem van € 0 bij dynamisch rekent de coach niet."),
     ],
   },
   {

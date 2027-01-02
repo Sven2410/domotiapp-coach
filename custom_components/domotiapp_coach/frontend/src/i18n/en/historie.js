@@ -287,4 +287,6 @@ export const HISTORIE = {
   "Per vijf minuten: elke trede is wat er in die vijf minuten door de watermeter ging.": "Per five minutes: each step is what went through the water meter in those five minutes.",
   "Per vijf minuten: elke trede is wat er in die vijf minuten door de gasmeter ging.": "Per five minutes: each step is what went through the gas meter in those five minutes.",
   "{hoeveel} om {wanneer}": "{hoeveel} at {wanneer}",
+  "Teruglevering kwam over een hele maand onder nul uit. Je leverancier zet die maand op € 0, dus hier telt {bedrag} minder kosten.":
+    "Feed-in came out below zero over a whole month. Your supplier sets that month to € 0, so {bedrag} less in costs counts here.",
 };
