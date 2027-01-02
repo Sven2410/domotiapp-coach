@@ -403,4 +403,16 @@ export const CONTRACT = {
   "De vergoeding hierboven krijg je alleen van zonsopkomst tot zonsondergang, uitgerekend voor waar het huis staat.":
     "You only get the fee above from sunrise to sunset, worked out for where the house is.",
   "Zoals ervoor": "As before",
+  "Aangevuld tot de helft van marktprijs plus {opslag}":
+    "Topped up to half of market price plus {opslag}",
+  "Salderen is gestopt, en hier staat nog niets. De coach rekent nu met de bedragen hierboven. Vul de vergoeding en de kosten van je tariefblad voor 2027 in.":
+    "Net metering has ended, and nothing is filled in here yet. The coach now uses the amounts above. Enter the fee and costs for 2027 from your tariff sheet.",
+  "Minstens de helft van je stroomprijs":
+    "At least half of your electricity price",
+  "Per uur of kwartier het hoogste van de marktprijs en de helft van marktprijs plus opslag, zonder belastingen. Bij een negatieve prijs betaal je dan hooguit de helft.":
+    "Per hour or quarter hour the higher of the market price and half of market price plus markup, without taxes. With a negative price you then pay at most half.",
+  "Over een maand nooit onder nul":
+    "Never below zero over a month",
+  "Komt teruglevering over een hele kalendermaand negatief uit, dan zet je leverancier die maand op € 0. Historie rekent dat zo.":
+    "If feed-in comes out negative over a whole calendar month, your supplier sets that month to € 0. History calculates it that way.",
 };

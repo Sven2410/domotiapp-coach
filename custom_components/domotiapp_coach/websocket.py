@@ -768,6 +768,9 @@ _SETTINGS = _schema(
                         vol.Optional("bonus_daytime"): bool,
                         # De vergoeding alleen overdag (v0.306.0, `prijsopbouw.vergoeding`).
                         vol.Optional("fee_daytime"): bool,
+                        # Het minimum van de helft en de maandbodem (v0.308.0).
+                        vol.Optional("feed_in_half"): bool,
+                        vol.Optional("feed_in_month_floor"): bool,
                         vol.Optional("bonus_base"): vol.In(
                             [BONUS_OVER_MARKT, BONUS_OVER_MARKT_EN_VERGOEDING]
                         ),

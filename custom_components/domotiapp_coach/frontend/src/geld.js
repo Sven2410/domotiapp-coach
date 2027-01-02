@@ -110,6 +110,22 @@ export function vasteTeruglevering(fixed, when, saldeert = false) {
 }
 
 /**
+ * Of een vast of variabel contract na salderen nog de teruglevering van ervoor gebruikt, zoals
+ * `na_salderen_leeg` in berichten.py (v0.308.0): na `SALDEREN_TOT`, begonnen ervoor en niet ervoor afgelopen,
+ * geen van de twee bedragen voor daarna ingevuld, en er stond wel iets van ervoor.
+ */
+export function naSalderenLeeg(contract, when = huisNu()) {
+  if (!contract || contract.country === "PT" || !["fixed", "variable"].includes(contract.type || "fixed")) return false;
+  if (lokaleDag(when) < SALDEREN_TOT) return false;
+  if (contract.end && contract.end <= SALDEREN_TOT) return false;
+  if (contract.start && contract.start >= SALDEREN_TOT) return false;
+  const vast = contract.fixed ?? {};
+  const ingevuld = (v) => v !== null && v !== undefined && v !== "";
+  if (ingevuld(vast.feed_in_tariff_after) || ingevuld(vast.feed_in_costs_after)) return false;
+  return Boolean(Number(vast.feed_in_tariff) || Number(vast.feed_in_costs) || vast.feed_in_costs_mode === "schalen");
+}
+
+/**
  * Of de coach weet wat teruglevering opbrengt, zoals `_prices` en `_tariff` in
  * coach.py (v0.128.2). Een vast contract heeft een terugleververgoeding, bij
  * salderen volgt hij uit de inkoopprijs, en een zelf opgebouwde prijs heeft de
@@ -194,6 +210,13 @@ export function vergoedingOp(d, isOverdag) {
   return Number(d?.feed_in_bonus) || 0;
 }
 
+/** Het minimum van de helft van (marktprijs + opslag), of null, zoals `helft_minimum` in prijsopbouw.py (v0.308.0). */
+export function helftMinimum(markt, d) {
+  if (!d?.feed_in_half) return null;
+  const helft = 0.5 * (markt + (Number(d?.supplier_markup) || 0));
+  return d?.feed_in_vat ? helft * (1 + (Number(d?.vat_percent) || 0) / 100) : helft;
+}
+
 /** De terugleverbonus in procenten, per kWh, zoals `bonus` in prijsopbouw.py. */
 export function bonusOp(markt, d, isOverdag) {
   const procent = Number(d?.feed_in_bonus_percent) || 0;
@@ -221,7 +244,39 @@ export function terugOp(markt, allIn, d, metSalderen, isOverdag) {
   }
   // Een vaste terugleververgoeding (v0.132.0), zoals `terug` in prijsopbouw.py.
   if (d?.feed_in_mode === "fixed") return (Number(d?.feed_in_fixed) || 0) - kosten;
-  return markt === null || markt === undefined ? null : marktTerug(markt, d) - kosten + vergoeding + extra;
+  if (markt === null || markt === undefined) return null;
+  // Minstens de helft van marktprijs plus opslag (v0.308.0), zoals `terug` in prijsopbouw.py.
+  const helft = helftMinimum(markt, d);
+  const basis = helft !== null ? Math.max(marktTerug(markt, d), helft) : marktTerug(markt, d);
+  return basis - kosten + vergoeding + extra;
+}
+
+/**
+ * De maandbodem (v0.308.0): sommige leveranciers zetten wat teruglevering over een kalendermaand opleverde op € 0
+ * als het negatief uitkomt ("Is de gemiddelde marktprijs over een maand negatief? Dan compenseert Oxxio deze naar
+ * € 0"). Per maand die helemaal voorbij is en helemaal in `rijen` zit: wat er bij moet om op nul te komen, opgeteld.
+ * Een maand die nog loopt of maar voor een deel in beeld is telt niet: dan is het totaal nog niet te zeggen.
+ *
+ * @param {{start: Date|string|number, euro: number}[]} stukken wat elk vak aan teruglevering opleverde, met de maandbodem aan
+ */
+export function maandBodem(stukken, nu = huisNu()) {
+  const maanden = new Map();
+  for (const { start, euro } of stukken) {
+    const d = new Date(start);
+    const sleutel = `${d.getFullYear()}-${d.getMonth()}`;
+    const m = maanden.get(sleutel) ?? { jaar: d.getFullYear(), maand: d.getMonth(), som: 0, eerste: d, laatste: d };
+    m.som += euro;
+    if (d < m.eerste) m.eerste = d;
+    if (d > m.laatste) m.laatste = d;
+    maanden.set(sleutel, m);
+  }
+  let erbij = 0;
+  for (const m of maanden.values()) {
+    const einde = new Date(m.jaar, m.maand + 1, 1);
+    const heel = m.eerste.getDate() === 1 && m.laatste.getDate() === new Date(m.jaar, m.maand + 1, 0).getDate();
+    if (m.som < 0 && heel && einde <= nu) erbij -= m.som;
+  }
+  return erbij;
 }
 
 /**
@@ -432,6 +487,7 @@ export function balans({ rijen, prijs, gas = [], gasPrijzen = null, water = [], 
   let metHerkomst = false;
   let metTerug = false;
   let onbekend = 0;
+  const bodemStukken = [];
   for (const r of rijen ?? []) {
     const p = prijs(r.start);
     if (p.koop === null) {
@@ -443,6 +499,11 @@ export function balans({ rijen, prijs, gas = [], gasPrijzen = null, water = [], 
     if (terugPrijs !== null) {
       terug += r.sold * terugPrijs;
       metTerug = true;
+      // De maandbodem (v0.308.0): alleen bij een dynamisch contract zonder salderen dat hem heeft.
+      if (contract?.type === "dynamic" && !salderen(contract, r.start)
+          && opDag(contract.dynamic ?? {}, "dynamic", r.start)?.feed_in_month_floor) {
+        bodemStukken.push({ start: r.start, euro: r.sold * terugPrijs });
+      }
     }
     if (r.zonEuro !== undefined) {
       zon += r.zonEuro;
@@ -457,6 +518,9 @@ export function balans({ rijen, prijs, gas = [], gasPrijzen = null, water = [], 
   }
   // En daarna uit de telling van de coach (`accuZon`), als er geen herkomst is.
   if (!metHerkomst) zon -= Number(accuZon) || 0;
+  // Een hele maand die negatief uitkwam gaat naar nul (v0.308.0, `maandBodem`).
+  const bodem = bodemStukken.length ? maandBodem(bodemStukken) : 0;
+  terug += bodem;
   // Terugleverkosten in schalen (v0.135.0): een vast bedrag per dag, van wat
   // teruglevering opleverde af (`schaalKosten`).
   const vast = Number(vasteKosten) || 0;
@@ -498,6 +562,8 @@ export function balans({ rijen, prijs, gas = [], gasPrijzen = null, water = [], 
     stroom,
     terug,
     metTerug,
+    // Wat de maandbodem erbij deed (v0.308.0), voor de uitleg.
+    maandBodem: bodem,
     vasteKosten: vast,
     gas: g.euro,
     metGas: g.met,

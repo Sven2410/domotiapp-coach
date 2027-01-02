@@ -204,6 +204,50 @@ def gasprijs_bericht(gasmeter: bool, gas_m3: float | None, dynamisch: bool) -> d
 
 GASPRIJS_SLEUTEL = "gasprijs:ontbreekt"
 
+# Salderen stopt op 1 januari 2027 (`NETTING_ENDS` in const.py; hier zonder de import, zodat berichten.py los draait).
+SALDEREN_TOT = date(2027, 1, 1)
+NA_SALDEREN_SLEUTEL = "na-salderen:leeg"
+
+
+def na_salderen_leeg(vandaag: date, contract: dict) -> bool:
+    """Of een vast of variabel contract na salderen nog de teruglevering van ervoor gebruikt (v0.308.0).
+
+    Zonder `feed_in_tariff_after` en `feed_in_costs_after` rekent de coach na 1-1-2027 door met de vergoeding en de
+    kosten van ervoor (`_teruglevering` in coach.py), en bij de vorm schalen met 0 kosten. In de catalogus van
+    01-01-2027: bij een leverancier kosten van € 0,121 tegen € 0 vergoeding, bij een ander € 0,15 waar het netto
+    € 0,01 werd. Alleen als daar iets stond: een contract zonder teruglevering rekent met 0, en dat verandert niet.
+    Niet in Portugal, en niet voor een contract dat voor die dag afliep: daar is het bericht dat het afliep.
+    """
+    if contract.get("country") == "PT" or (contract.get("type") or "fixed") not in ("fixed", "variable"):
+        return False
+    if vandaag < SALDEREN_TOT:
+        return False
+    einde = _datum(contract.get("end"))
+    if einde is not None and einde <= SALDEREN_TOT:
+        return False
+    # Begon het contract op of na die dag, dan zijn de gewone velden al die van na salderen.
+    begin = _datum(contract.get("start"))
+    if begin is not None and begin >= SALDEREN_TOT:
+        return False
+    vast = contract.get("fixed") or {}
+    if vast.get("feed_in_tariff_after") is not None or vast.get("feed_in_costs_after") is not None:
+        return False
+    return bool(vast.get("feed_in_tariff") or vast.get("feed_in_costs") or vast.get("feed_in_costs_mode") == "schalen")
+
+
+def na_salderen_bericht(vandaag: date, contract: dict) -> dict | None:
+    """Het bericht bij `na_salderen_leeg`: één keer, en weg zodra de bedragen er staan (v0.308.0)."""
+    if not na_salderen_leeg(vandaag, contract):
+        return None
+    return {
+        "sleutel": NA_SALDEREN_SLEUTEL,
+        "soort": "contract",
+        "titel": t("Vul je teruglevering voor 2027 in"),
+        "tekst": t("Salderen is gestopt. Je contract heeft nog geen vergoeding en kosten voor teruglevering vanaf "
+                   "1 januari 2027, dus de coach rekent met die van ervoor. Vul de bedragen van je tariefblad in bij "
+                   "Contract."),
+    }
+
 
 def boiler_grens_berichten(devices: list, gas_m3: float | None, dynamisch: bool,
                            factoren: dict | None = None) -> list[dict]:

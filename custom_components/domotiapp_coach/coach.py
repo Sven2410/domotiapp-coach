@@ -2742,6 +2742,12 @@ class ChargerCoach:
         if meter:
             nieuw.append(meter)
         nieuw.extend(berichten.contract_berichten(vandaag, contract))
+        # Na salderen zonder bedragen (v0.308.0): één bericht, en gelezen zodra ze er staan.
+        na = berichten.na_salderen_bericht(vandaag, contract)
+        if na:
+            nieuw.append(na)
+        elif await async_get_berichten(self.hass).async_read_sleutel(berichten.NA_SALDEREN_SLEUTEL):
+            self.hass.bus.async_fire(EVENT_BERICHTEN, {"items": await async_get_berichten(self.hass).async_list()})
         # De gasprijs (v0.277.0): een herinnering als er een gasmeter is zonder prijs, en per boiler een voorstel voor
         # de grens voor het net als de gasprijs anders is dan toen hij gezet werd.
         gas, dynamisch = self._gas_nu(settings, now)
@@ -5175,6 +5181,8 @@ class ChargerCoach:
             and bevestigd.get("values") == prijsopbouw.vingerafdruk(contract),
             "bevestigd_op": bevestigd.get("at") or None,
             "bevestigd_door": bevestigd.get("by") or None,
+            # Een vast of variabel contract zonder teruglevering voor na salderen (v0.308.0, `berichten.na_salderen_leeg`).
+            "na_salderen_leeg": berichten.na_salderen_leeg(_dag_van(now), contract),
         }
         if contract.get("country") == "PT":
             pt = contract.get("pt") or {}

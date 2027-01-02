@@ -165,6 +165,12 @@ function terugRegels(check, tr, w) {
   const zonder = (bedrag) => (metBtw ? bedrag / factor : bedrag);
   const regels = [rij("", t("Kale marktprijs"), euro4(o.markt))];
   let som = o.markt;
+  // Minstens de helft van marktprijs plus opslag (v0.308.0): het stuk dat erbij komt.
+  if (tr.minimum) {
+    const erbij = zonder(tr.basis) - o.markt;
+    regels.push(rij("+", t("Aangevuld tot de helft van marktprijs plus {opslag}", { opslag: esc(w.opslag) }), euro4(erbij)));
+    som += erbij;
+  }
   if (tr.salderen) {
     regels.push(rij("+", t("Energiebelasting, terug omdat je saldeert"), euro4(o.belasting)));
     som += o.belasting;

@@ -24257,6 +24257,47 @@ controle("de websocket neemt de vergoeding, de btw en overdag aan in een regel, 
          'vol.Optional("feed_in_vat"): vol.Any(None, bool)' in bron329 and 'vol.Optional("fee_daytime"): vol.Any(None, bool)' in bron329
          and 'vol.Optional("fee_daytime"): bool' in bron329, "")
 
+
+# Proef 330 (v0.308.0): een vast of variabel contract na salderen zonder bedragen voor daarna. In de catalogus van
+# 01-01-2027 rekende zo een contract door met kosten van € 0,121 tegen € 0 vergoeding. Eén bericht, gelezen zodra de
+# bedragen er staan, en de vlag in de controle voor Contract.
+print("\nproef 330, een contract zonder teruglevering na salderen (v0.308.0):")
+VAST330 = {"type": "fixed", "netting": True, "start": "2026-01-01", "end": "2027-12-31",
+           "fixed": {"all_in_price": 0.25, "feed_in_tariff": 0.0, "feed_in_costs": 0.121}}
+inst330 = instellingen(contract=_copy267.deepcopy(VAST330))
+hass330, _, coach330 = bouw({}, inst330)
+dag330 = dt.datetime(2027, 1, 2, 8, 0)
+asyncio.run(coach330._async_berichten(inst330, dag330))
+na330 = [b for b in asyncio.run(box170(hass330).async_list()) if b.get("key") == coachmod.berichten.NA_SALDEREN_SLEUTEL]
+print(f"  bericht: {[(b.get('title'), b.get('read')) for b in na330]}")
+controle("één bericht: Vul je teruglevering voor 2027 in", len(na330) == 1 and na330[0]["title"] == "Vul je teruglevering voor 2027 in"
+         and not na330[0]["read"], f"{na330}")
+coach330._berichten_op = None
+asyncio.run(coach330._async_berichten(inst330, dag330 + dt.timedelta(days=1)))
+controle("niet nog eens", len([b for b in asyncio.run(box170(hass330).async_list())
+                               if b.get("key") == coachmod.berichten.NA_SALDEREN_SLEUTEL]) == 1, "")
+check330 = asyncio.run(coach330.async_prijscontrole(inst330, None, dag330))
+controle("de controle voor Contract zegt het ook", check330.get("na_salderen_leeg") is True, f"{check330.get('na_salderen_leeg')}")
+inst330["contract"]["fixed"]["feed_in_tariff_after"] = 0.01
+inst330["contract"]["fixed"]["feed_in_costs_after"] = 0.0
+coach330._berichten_op = None
+asyncio.run(coach330._async_berichten(inst330, dag330 + dt.timedelta(days=2)))
+na330b = [b for b in asyncio.run(box170(hass330).async_list()) if b.get("key") == coachmod.berichten.NA_SALDEREN_SLEUTEL]
+controle("ingevuld: het bericht is gelezen, en de controle zegt niets meer", na330b and all(b["read"] for b in na330b)
+         and asyncio.run(coach330.async_prijscontrole(inst330, None, dag330)).get("na_salderen_leeg") is False, f"{na330b}")
+controle("en de coach rekent in 2027 met netto € 0,01",
+         coachmod.ChargerCoach._teruglevering(inst330["contract"]["fixed"], dag330) == (0.01, 0.0), "")
+leeg330 = coachmod.berichten.na_salderen_leeg
+controle("berichten.na_salderen_leeg: niet voor 1 januari, niet dynamisch, niet na salderen begonnen, niet zonder teruglevering",
+         not leeg330(dt.date(2026, 12, 31), VAST330) and not leeg330(dt.date(2027, 1, 2), {**VAST330, "type": "dynamic"})
+         and not leeg330(dt.date(2027, 1, 2), {**VAST330, "start": "2027-01-01"})
+         and not leeg330(dt.date(2027, 1, 2), {**VAST330, "fixed": {"all_in_price": 0.25}})
+         and leeg330(dt.date(2027, 1, 2), {**VAST330, "type": "variable"})
+         and leeg330(dt.date(2027, 1, 2), {**VAST330, "fixed": {"feed_in_costs_mode": "schalen"}}), "")
+bron330 = pathlib.Path(coachmod.__file__).with_name("websocket.py").read_text(encoding="utf-8")
+controle("de websocket neemt het minimum en de maandbodem aan",
+         'vol.Optional("feed_in_half"): bool' in bron330 and 'vol.Optional("feed_in_month_floor"): bool' in bron330, "")
+
 print()
 print(f"{GOED} goed, {FOUT} fout")
 sys.exit(1 if FOUT else 0)

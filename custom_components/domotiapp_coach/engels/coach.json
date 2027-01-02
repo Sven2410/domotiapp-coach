@@ -387,5 +387,7 @@
   "{naam} laadt zelf door boven zijn laadgrens van {pct}%; de coach laat hem dat afmaken.": "{naam} is charging on its own above its charge limit of {pct}%; the coach lets it finish.",
   "{naam} laadt na het vol laden zelf door; de coach laat hem dat afmaken.": "{naam} keeps charging on its own after the full charge; the coach lets it finish.",
   "drie fasen": "three phases",
-  "{naam} hangt volgens de meting op {fase}. Overnemen kan bij Hangt op fase.": "{naam} is on {fase} according to the measurement. You can apply it under Connected to phase."
+  "{naam} hangt volgens de meting op {fase}. Overnemen kan bij Hangt op fase.": "{naam} is on {fase} according to the measurement. You can apply it under Connected to phase.",
+  "Vul je teruglevering voor 2027 in": "Enter your feed-in for 2027",
+  "Salderen is gestopt. Je contract heeft nog geen vergoeding en kosten voor teruglevering vanaf 1 januari 2027, dus de coach rekent met die van ervoor. Vul de bedragen van je tariefblad in bij Contract.": "Net metering has ended. Your contract has no feed-in fee and costs from 1 January 2027 yet, so the coach uses the ones from before. Enter the amounts from your tariff sheet under Contract."
 }

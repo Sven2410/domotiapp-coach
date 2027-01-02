@@ -629,6 +629,10 @@ DEFAULT_SETTINGS: Final[dict[str, Any]] = {
             # De vergoeding (`feed_in_bonus`) alleen van zonsopkomst tot zonsondergang
             # (v0.306.0): Zonneplan vanaf 1-1-2027. Zie `prijsopbouw.vergoeding`.
             "fee_daytime": False,
+            # Minstens de helft van (marktprijs + opslag) per blok, zonder btw (v0.308.0, `prijsopbouw.helft_minimum`), en
+            # over een kalendermaand nooit onder nul (Historie, `maandBodem` in geld.js).
+            "feed_in_half": False,
+            "feed_in_month_floor": False,
             "bonus_base": BONUS_OVER_MARKT,
             # Of de leverancier de marktprijs voor teruglevering met btw betaalt
             # (v0.129.0). Zonneplan in 2026: ja, de kale prijs maal 1,21.

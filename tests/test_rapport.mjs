@@ -7342,6 +7342,8 @@ proef("de catalogus: elk voorstel rust op een bron en een datum, en vult alleen 
     "feed_in_costs_mode", "feed_in_scales_until",
     // De vergoeding alleen overdag (v0.306.0).
     "fee_daytime",
+    // Het minimum van de helft en de maandbodem (v0.308.0).
+    "feed_in_half", "feed_in_month_floor",
     // De teruglevering van een vast of variabel contract vanaf 1-1-2027 (v0.306.0).
     "feed_in_tariff_after", "feed_in_costs_after"]);
   assert.ok(cat.LEVERANCIERS.length >= 1);
@@ -7561,6 +7563,65 @@ proef("een vergoeding alleen overdag en de teruglevering vanaf een datum, zoals 
   assert.ok(!bonusVeld.includes('min="0"') && h.includes('data-vanaf="dyn:0:feed_in_bonus" value="-0.01"'), "de vergoeding mag negatief");
   const belasting = h.slice(h.lastIndexOf("<input", h.indexOf('data-vanaf="dyn:0:energy_tax"')), h.indexOf('data-vanaf="dyn:0:energy_tax"'));
   assert.ok(belasting.includes('min="0"'), "de belasting niet");
+});
+
+// Na salderen (v0.308.0, werkbon leverancierslijst-2027): het minimum van de helft, de maandbodem, en een vast contract
+// zonder bedragen voor 2027 dat het zegt. Dezelfde gevallen als test_prijsopbouw.py en test_coach.py.
+proef("het minimum van de helft, de maandbodem en een contract zonder teruglevering voor 2027 (v0.308.0)", async () => {
+  const helft = { vat_percent: 21, supplier_markup: 0.02, feed_in_half: true, feed_in_vat: false, feed_in_costs: 0 };
+  const bedrag = (m) => geld.terugOp(m, null, helft, false, true);
+  assert.ok(Math.abs(bedrag(0.10) - 0.10) < 1e-12 && Math.abs(bedrag(0.01) - 0.015) < 1e-12, "0,10 blijft, 0,01 wordt 0,015");
+  assert.ok(Math.abs(bedrag(-0.10) - -0.04) < 1e-12 && Math.abs(bedrag(-0.01) - 0.005) < 1e-12, "negatief: hooguit de helft");
+  assert.equal(geld.helftMinimum(0.01, { ...helft, feed_in_half: false }), null);
+  assert.ok(Math.abs(geld.helftMinimum(0.01, { ...helft, feed_in_vat: true }) - 0.015 * 1.21) < 1e-12);
+  // De maandbodem: november helemaal voorbij en negatief, december nog niet af, oktober maar voor een deel in beeld.
+  const nu = new Date(2027, 0, 15, 12);
+  const stukken = [
+    { start: new Date(2026, 10, 1, 12), euro: -0.30 }, { start: new Date(2026, 10, 30, 12), euro: 0.10 },
+    { start: new Date(2026, 11, 1, 12), euro: -0.50 }, { start: new Date(2026, 11, 14, 12), euro: 0.0 },
+    { start: new Date(2026, 9, 10, 12), euro: -0.40 }, { start: new Date(2026, 9, 31, 12), euro: 0.0 },
+  ];
+  assert.ok(Math.abs(geld.maandBodem(stukken, nu) - 0.20) < 1e-12, `alleen november telt: ${geld.maandBodem(stukken, nu)}`);
+  assert.equal(geld.maandBodem([{ start: new Date(2026, 10, 1), euro: 0.3 }, { start: new Date(2026, 10, 30), euro: -0.1 }], nu), 0,
+    "een positieve maand blijft");
+  // In balans: november, elke dag 1 kWh teruggeleverd tegen -0,01; met de bodem komt de maand op nul.
+  const rijen = Array.from({ length: 30 }, (_, i) => ({ start: new Date(2026, 10, 1 + i, 12), bought: 0, sold: 1, own: 0, used: 0 }));
+  const contract = { type: "dynamic", netting: false, dynamic: { feed_in_month_floor: true } };
+  const met = geld.balans({ rijen, prijs: () => ({ koop: 0.25, terug: -0.01 }), contract });
+  const zonder = geld.balans({ rijen, prijs: () => ({ koop: 0.25, terug: -0.01 }), contract: { ...contract, dynamic: {} } });
+  assert.ok(Math.abs(zonder.terug - -0.30) < 1e-9 && Math.abs(met.terug) < 1e-9 && Math.abs(met.maandBodem - 0.30) < 1e-9,
+    `${zonder.terug} ${met.terug} ${met.maandBodem}`);
+  // Een vast contract zonder bedragen na salderen.
+  const vast = { type: "fixed", start: "2026-01-01", end: "2027-12-31", fixed: { all_in_price: 0.25, feed_in_costs: 0.121 } };
+  assert.equal(geld.naSalderenLeeg(vast, new Date(2027, 0, 2)), true, "kosten van 2026 en niets daarna");
+  assert.equal(geld.naSalderenLeeg(vast, new Date(2026, 11, 31)), false, "voor 1 januari nog niet");
+  assert.equal(geld.naSalderenLeeg({ ...vast, fixed: { ...vast.fixed, feed_in_tariff_after: 0.01 } }, new Date(2027, 0, 2)), false, "ingevuld");
+  assert.equal(geld.naSalderenLeeg({ ...vast, fixed: { ...vast.fixed, feed_in_costs_after: 0 } }, new Date(2027, 0, 2)), false, "nul telt als ingevuld");
+  assert.equal(geld.naSalderenLeeg({ ...vast, end: "2027-01-01" }, new Date(2027, 0, 2)), false, "afgelopen op die dag");
+  assert.equal(geld.naSalderenLeeg({ ...vast, start: "2027-01-01" }, new Date(2027, 0, 2)), false, "begonnen na salderen");
+  assert.equal(geld.naSalderenLeeg({ ...vast, fixed: { all_in_price: 0.25 } }, new Date(2027, 0, 2)), false, "zonder teruglevering");
+  assert.equal(geld.naSalderenLeeg({ ...vast, type: "variable" }, new Date(2027, 0, 2)), true, "ook variabel");
+  assert.equal(geld.naSalderenLeeg({ ...vast, type: "dynamic" }, new Date(2027, 0, 2)), false, "niet dynamisch");
+  assert.equal(geld.naSalderenLeeg({ ...vast, country: "PT" }, new Date(2027, 0, 2)), false, "niet in Portugal");
+  // Contract: de melding, en de twee vinkjes.
+  const Contract = geregistreerd.get("dac-view-contract");
+  const html = Contract.prototype.render.call(Object.create(Contract.prototype));
+  assert.ok(/<div class="notice" id="fx-na-leeg" hidden>/.test(html), "de melding staat er, verborgen");
+  assert.ok(html.includes('id="dyn-feedhalf"') && html.includes('id="dyn-maandbodem"'));
+  // De opbouw: het stuk dat het minimum erbij doet.
+  const { opbouwHtml } = await import("../custom_components/domotiapp_coach/frontend/src/opbouw.js");
+  const ob = opbouwHtml({ soort: "dynamic", salderen: false, inkoop: { markt: 0.01, belasting: 0.08802, opslag: 0.02, subtotaal: 0.11802, btw_procent: 21, btw: 0.0248, totaal: 0.1428 },
+    terug: { bedrag: 0.015, salderen: false, basis: 0.015, kosten: 0, vergoeding: 0, bonus: 0, met_btw: false, minimum: true },
+    controle: { status: "onbekend", blokken: 0 } });
+  assert.ok(ob.includes("Aangevuld tot de helft van marktprijs plus") && ob.includes("0,0050"), ob.slice(ob.indexOf("Teruglevering nu")));
+  // De catalogus: het minimum bij de vijf, de bodem bij de twaalf.
+  const cat = await import("../custom_components/domotiapp_coach/frontend/src/leveranciers.js");
+  for (const id of ["vattenfall", "delta-energie", "powerpeers", "shave-energy", "live-energy"]) {
+    assert.equal(cat.voorstel(id, "dynamic", "stroom", 2027)?.velden.feed_in_half, true, id);
+  }
+  for (const id of ["oxxio", "eneco", "essent", "energiedirect", "pure-energie", "budget-thuis", "innova-energie"]) {
+    assert.equal(cat.voorstel(id, "dynamic", "stroom", 2027)?.velden.feed_in_month_floor, true, id);
+  }
 });
 
 // De eigenaar op 18-10-2026: "ik wil een soort berichtenbox met zo'n 1tje wat optelt en dat

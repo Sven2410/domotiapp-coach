@@ -612,3 +612,34 @@ Proeven: test_prijsopbouw.py (de getallen van 04:00 en 12:00, een negatieve mark
 31-12 en 1-1), test_rapport.mjs (dezelfde gevallen in JS, de catalogus en de regels op Contract) en proef 329 in
 test_coach.py (de prijslijst in januari 2027, `_vergoeding_op`, de opslag). Sinds 01-01-2027 lazen vier proeven de
 echte klok voor salderen; die geven nu zelf het moment mee (`klok_vast` in test_coach.py).
+
+## Na salderen: een contract zonder bedragen zegt het, minstens de helft, en de maandbodem (v0.308.0)
+
+Uit de werkbon over de hele leverancierslijst van 01-01-2027: een vast of variabel contract zonder bedragen voor na
+salderen rekent stil door met die van ervoor (`_teruglevering`), en bij de vorm schalen met € 0 kosten. In de catalogus
+betekende dat bij één leverancier € 0,121 kosten tegen € 0 vergoeding (netto -0,121 per kWh) waar het vanaf 2027 netto
+€ 0,01 is, en bij een ander € 0,15 waar het netto € 0,01 werd.
+
+- **Een contract zonder teruglevering na salderen zegt het** (`na_salderen_leeg` in berichten.py, `naSalderenLeeg` in
+  geld.js): vanaf 1-1-2027, een vast of variabel contract dat ervoor begon en niet ervoor afliep, zonder
+  `feed_in_tariff_after` en `feed_in_costs_after`, terwijl er van ervoor wel een vergoeding, kosten of schalen stonden.
+  Dan een bericht in de berichtenbox ("Vul je teruglevering voor 2027 in", één keer, gelezen zodra er een bedrag staat),
+  `na_salderen_leeg` in `contract/check`, en op Contract een melding in het blok Vanaf 1 januari 2027, die weggaat zodra
+  er iets staat. Een nul telt als ingevuld.
+- **Minstens de helft van je stroomprijs** (`feed_in_half`, `helft_minimum` in prijsopbouw.py, `helftMinimum` in
+  geld.js): tot 2030 per uur of kwartier het hoogste van de marktprijs en 50% van (marktprijs + opslag), zonder btw
+  (met `feed_in_vat` met btw). Art. 2.34 lid 8: "niet minder dan 50% van de voor de te leveren elektriciteit
+  overeengekomen prijs". Bij een negatieve prijs betaal je dan hooguit de helft: markt -0,10 met een opslag van 0,02
+  geeft -0,04. Alleen zonder salderen. In de catalogus bij Vattenfall, DELTA, Powerpeers, Shave en Live Energy. De
+  opbouw zegt "Aangevuld tot de helft van marktprijs plus ...".
+- **Over een maand nooit onder nul** (`feed_in_month_floor`, `maandBodem` in geld.js): komt teruglevering over een hele
+  kalendermaand negatief uit, dan zet de leverancier die maand op € 0. Historie (In geld) telt dat per maand die
+  helemaal voorbij is en helemaal in beeld staat; een maand die nog loopt, of een dag of week, niet, want dan is het
+  totaal nog niet te zeggen. De planning rekent per uur gewoon met de prijs van dat uur: zolang de maand positief staat is
+  een kWh in een negatief uur echt minder waard, en de bodem telt pas als de hele maand negatief uitkomt. In de
+  catalogus bij Oxxio, Powerpeers, Pure, DELTA, Budget, Eneco, Essent, Energiedirect, Live, Innova, Shave en Vattenfall.
+  Sommigen kappen het gemiddelde van de kale prijs af, anderen de vergoeding; Historie kapt het bedrag af.
+
+Niet gebouwd: geen bonus over wat de thuisbatterij teruglevert (Budget, NextEnergy, de thuisbatterij van Zonneplan).
+Daarvoor moet de som van de batterij zon en batterij bij teruglevering uit elkaar houden: een eigen uitgave. Proeven:
+test_prijsopbouw.py, test_rapport.mjs en proef 330 in test_coach.py.

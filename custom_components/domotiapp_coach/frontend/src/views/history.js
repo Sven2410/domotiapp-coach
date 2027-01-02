@@ -3189,6 +3189,11 @@ class DacViewHistory extends DacElement {
         { van: dag(periode.van), tot: dag(periode.tot), procent: Math.round(periode.gesaldeerd * 100) }
       ));
     }
+    // De maandbodem van de leverancier (v0.308.0, `maandBodem` in geld.js).
+    if (g.maandBodem > 0.005) {
+      zinnen.push(t("Teruglevering kwam over een hele maand onder nul uit. Je leverancier zet die maand op € 0, dus hier telt {bedrag} minder kosten.",
+        { bedrag: euro(g.maandBodem) }));
+    }
     if (g.vasteKosten > 0.005 && this.afrekening_?.schaal) {
       const s = this.afrekening_.schaal;
       zinnen.push(t(

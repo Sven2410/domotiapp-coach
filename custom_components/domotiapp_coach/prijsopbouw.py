@@ -158,6 +158,21 @@ def markt_terug(markt: float, d: dict) -> float:
     return markt * btw_factor(d) if d.get("feed_in_vat") else markt
 
 
+def helft_minimum(markt: float, d: dict) -> float | None:
+    """Het wettelijke minimum voor teruglevering, per blok, of None als het contract het niet zegt (v0.308.0).
+
+    Tot 2030 minstens de helft van wat de stroom kost zonder belastingen: "niet minder dan 50% van de voor de te
+    leveren elektriciteit overeengekomen prijs" (art. 2.34 lid 8). Bij een dynamisch contract maken Vattenfall,
+    DELTA, Powerpeers, Shave en Live Energy daar per uur of kwartier "het hoogste van de twee" van: de marktprijs, of
+    50% van (marktprijs + inkoopvergoeding), zonder btw. Bij een negatieve prijs betaal je dan hooguit de helft. Met
+    `feed_in_half`; met `feed_in_vat` komt de btw er net zo bij als over de marktprijs.
+    """
+    if not d.get("feed_in_half"):
+        return None
+    helft = 0.5 * (markt + _getal(d.get("supplier_markup")))
+    return helft * btw_factor(d) if d.get("feed_in_vat") else helft
+
+
 def vergoeding(d: dict, overdag: bool) -> float:
     """Wat de leverancier per teruggeleverde kWh bovenop de marktprijs betaalt, nu (v0.306.0).
 
@@ -289,10 +304,15 @@ def terug(markt: float | None, all_in: float | None, d: dict, salderen: bool, ov
     if markt is None:
         return {"bedrag": None, "salderen": False}
     basis = markt_terug(markt, d)
+    # Minstens de helft van marktprijs plus opslag (v0.308.0, `helft_minimum`).
+    helft = helft_minimum(markt, d)
+    minimum = helft is not None and helft > basis
+    if minimum:
+        basis = helft
     bedrag = basis - kosten + erbij + extra
     return {"bedrag": bedrag, "salderen": False, "basis": basis, "opslag": 0.0,
             "kosten": kosten, "vergoeding": erbij, "bonus": extra,
-            "met_btw": bool(d.get("feed_in_vat"))}
+            "met_btw": bool(d.get("feed_in_vat")), "minimum": minimum}
 
 
 Blokken = dict[datetime, tuple[datetime, float]]
@@ -441,7 +461,9 @@ LATER = {"feed_in_mode": "market", "feed_in_fixed": 0.0, "feed_in_costs_mode": "
          # Een prijs vanaf een datum (v0.272.0): telt pas mee als er een regel staat.
          "prices_from": [],
          # De vergoeding alleen overdag (v0.306.0): pas als hij aan staat.
-         "fee_daytime": False}
+         "fee_daytime": False,
+         # Het minimum van de helft en de maandbodem (v0.308.0): pas als ze aan staan.
+         "feed_in_half": False, "feed_in_month_floor": False}
 # En van een vast contract: wat er na salderen geldt (v0.134.0). Leeg is hetzelfde
 # als ervoor, dus telt pas mee als het is ingevuld.
 LATER_VAST = {"feed_in_tariff_after": None, "feed_in_costs_after": None,
