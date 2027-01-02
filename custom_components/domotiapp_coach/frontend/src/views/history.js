@@ -335,12 +335,47 @@ const APP_KLEUREN = 6;
 export function perVak(rijen, tijden, einde) {
   const uit = tijden.map(() => 0);
   for (const [tijd, kwh] of rijen ?? []) {
-    let i = tijden.length - 1;
-    while (i >= 0 && tijden[i] > tijd) i -= 1;
-    if (i < 0 || tijd >= (tijden[i + 1] ?? einde)) continue;
+    const i = vakVan(tijden, tijd, einde);
+    if (i < 0) continue;
     uit[i] += Number(kwh) || 0;
   }
   return uit;
+}
+
+/** In welk vak een tijd valt, of -1 als hij ervoor of na het einde valt. */
+export function vakVan(tijden, tijd, einde) {
+  let i = tijden.length - 1;
+  while (i >= 0 && tijden[i] > tijd) i -= 1;
+  if (i < 0 || tijd >= (tijden[i + 1] ?? einde)) return -1;
+  return i;
+}
+
+/**
+ * Wat een reeks uren kostte, elk uur tegen zijn eigen prijs (v0.310.0), per vak van de grafiek.
+ * Een bewoner van een klantwoning op 02-01-2027 laadt in de goedkope uren; per dag gerekend kostte
+ * zijn december € 469,62, per uur € 399,75, en zijn leverancier zei € 399,72. `compleet` per vak is
+ * false als een uur met verbruik geen prijs heeft.
+ *
+ * @param {Iterable<[number, number]>} rijen tijd en kWh per uur
+ * @param {number[]} tijden het begin van elk vak
+ * @param {number} einde het einde van het laatste vak
+ * @param {(tijd: number) => number|null} prijsVan de inkoopprijs van dat uur
+ */
+export function kostenPerVak(rijen, tijden, einde, prijsVan) {
+  const euro = tijden.map(() => 0);
+  const compleet = tijden.map(() => true);
+  for (const [tijd, kwh] of rijen ?? []) {
+    if (!(Number(kwh) > 0)) continue;
+    const i = vakVan(tijden, tijd, einde);
+    if (i < 0) continue;
+    const prijs = prijsVan(tijd);
+    if (prijs === null || prijs === undefined || !Number.isFinite(Number(prijs))) {
+      compleet[i] = false;
+      continue;
+    }
+    euro[i] += Number(kwh) * Number(prijs);
+  }
+  return { euro, compleet };
 }
 
 /**
@@ -363,10 +398,12 @@ export function perVak(rijen, tijden, einde) {
  * @returns {{id: string, label: string, kleur: number|"rest", vakken: number[],
  *   totaal: number, exact: boolean, entity?: string, leden?: object[]}[]} op de volgorde van Apparaten
  */
-export function apparaatReeksen(devices, stats, tijden, einde) {
+export function apparaatReeksen(devices, stats, tijden, einde, prijsVan = null) {
   const labels = deviceLabelMap(devices ?? []);
   const reeksen = [];
   const overig = { id: "__overig__", label: t("Overige apparaten"), kleur: "rest", vakken: tijden.map(() => 0), totaal: 0, exact: true, leden: [] };
+  // De kosten per uur (v0.310.0): met `prijsVan` krijgt elke reeks `euro` en `compleet` per vak.
+  if (prijsVan) Object.assign(overig, { euro: tijden.map(() => 0), compleet: tijden.map(() => true) });
   let plek = 0;
   for (const device of devices ?? []) {
     if (!device || device.type === "thuisbatterij" || (!device.entity && !device.energy_entity)) continue;
@@ -384,9 +421,14 @@ export function apparaatReeksen(devices, stats, tijden, einde) {
       totaal,
       exact: gevonden.exact !== false,
       entity: device.entity || null,
+      ...(prijsVan ? kostenPerVak(gevonden.rows, tijden, einde, prijsVan) : {}),
     };
     if (plek > APP_KLEUREN) {
       vakken.forEach((kwh, i) => { overig.vakken[i] += kwh; });
+      if (prijsVan) {
+        reeks.euro.forEach((e, i) => { overig.euro[i] += e; });
+        reeks.compleet.forEach((c, i) => { overig.compleet[i] &&= c; });
+      }
       overig.totaal += totaal;
       overig.exact &&= reeks.exact;
       overig.leden.push(reeks);
@@ -423,6 +465,20 @@ export function vakKosten(kwhs, tijden, prijsVan) {
     euro += kwh * Number(prijs);
   });
   return { euro, compleet };
+}
+
+/**
+ * Wat een reeks van Per apparaat kostte (v0.310.0): over alles of over één vak. Met de kosten per
+ * uur (`euro` uit `apparaatReeksen`) die; anders elk vak tegen de prijs van dat vak (`vakKosten`).
+ */
+export function reeksKosten(reeks, tijden, prijsVan, index = null) {
+  if (Array.isArray(reeks?.euro)) {
+    if (index !== null) return { euro: reeks.euro[index] ?? 0, compleet: reeks.compleet?.[index] !== false };
+    return { euro: reeks.euro.reduce((a, b) => a + b, 0), compleet: (reeks.compleet ?? []).every(Boolean) };
+  }
+  return index === null
+    ? vakKosten(reeks.vakken, tijden, prijsVan)
+    : vakKosten([reeks.vakken[index]], [tijden[index]], prijsVan);
 }
 
 /** How one bucket is named in the read-out above the chart. */
@@ -1222,7 +1278,7 @@ class DacViewHistory extends DacElement {
     }));
 
     const batterijen = (this.settings_?.devices ?? []).filter((device) => device.type === "thuisbatterij");
-    const [series, prices, reservePrijzen, devices, accu, , gasPrijzen, afrekening, herk] = await Promise.all([
+    const [series, prices, reservePrijzen, devices, accu, , gasPrijzen, afrekening, herk, uren] = await Promise.all([
       fetchPeriod(this.hass_, ids, this.period_, start),
       fetchPrices(this.hass_, this.priceEntity_(), this.period_, start),
       fetchPrices(this.hass_, this.reserveEntity_(), this.period_, start),
@@ -1232,8 +1288,13 @@ class DacViewHistory extends DacElement {
       fetchPrices(this.hass_, this.gasEntity_(), this.period_, start),
       this.laadAfrekening_(start, periodEnd(this.period_, start)),
       this.laadHerkomst_(roles, batterijen, start),
+      this.laadUren_(roles, start),
     ]);
     if (run !== this.run_) return;
+    // In geld per uur (v0.310.0): de uren van de periode en hun prijs.
+    this.uren_ = uren?.uren ?? null;
+    this.uurPrijzen_ = uren?.uurPrijzen ?? null;
+    this.uurRijenVan_ = null;
     this.afrekening_ = afrekening;
     this.prices_ = allInPrijzen(prices, reservePrijzen, this.settings_?.contract);
     this.gasPrijzen_ = gasPrijzen;
@@ -1253,6 +1314,50 @@ class DacViewHistory extends DacElement {
       water: combine(series, roles.water),
     };
     this.paint_();
+  }
+
+  /**
+   * De uren van de periode bij Week, Maand en Jaar, met de prijs van elk uur (v0.310.0), voor In geld,
+   * de kosten per apparaat en het rapport. Een dag in de grafiek is een vak, maar wie in de goedkope
+   * uren laadt betaalt per kWh minder dan het daggemiddelde: in een klantwoning op 02-01-2027 kostte
+   * december per dag gerekend € 469,62 en per uur € 399,75, en de leverancier zei € 399,72. Bij Dag
+   * zijn de vakken al uren, en dan null.
+   */
+  async laadUren_(roles, start) {
+    if (this.period_ === "day" || !this.hass_) return null;
+    const tot = periodEnd(this.period_, start);
+    const bereik = { van: start, tot, vak: "hour" };
+    const [reeks, uurPrijs, uurReserve] = await Promise.all([
+      fetchPeriod(this.hass_, [...roles.solar, ...roles.import, ...roles.export], this.period_, start, bereik),
+      fetchPrices(this.hass_, this.priceEntity_(), this.period_, start, bereik),
+      fetchPrices(this.hass_, this.reserveEntity_(), this.period_, start, bereik),
+    ]);
+    const uren = { solar: combine(reeks, roles.solar), import: combine(reeks, roles.import), export: combine(reeks, roles.export) };
+    if (!uren.solar.length && !uren.import.length && !uren.export.length) return null;
+    return { uren, uurPrijzen: allInPrijzen(uurPrijs, uurReserve, this.settings_?.contract) };
+  }
+
+  /** De uren van `laadUren_` als rijen zoals `buckets_`, of null bij Dag of zonder uren. */
+  uurRijen_() {
+    if (!this.uren_) return null;
+    if (this.uurRijenVan_ !== this.uren_) {
+      this.uurRijenVan_ = this.uren_;
+      this.uurRijenCache_ = this.buckets_(this.uren_);
+    }
+    return this.uurRijenCache_.length ? this.uurRijenCache_ : null;
+  }
+
+  /**
+   * De inkoopprijs van een uur (v0.310.0), zoals In geld hem neemt (`prijsOp`), voor de kosten per
+   * apparaat. Null als er bij Week, Maand of Jaar geen uren zijn: dan per vak (`koopPrijs_`).
+   */
+  uurKoopPrijs_() {
+    const uurPrijzen = this.period_ === "day" ? this.prices_ : this.uurPrijzen_;
+    if (!uurPrijzen) return null;
+    const contract = this.settings_?.contract;
+    const rate = tariff(this.feed_, contract);
+    const ligging = this.ligging_();
+    return (tijd) => prijsOp(contract, rate, uurPrijzen, tijd, ligging, 3600000).koop ?? null;
   }
 
   /**
@@ -1636,13 +1741,20 @@ class DacViewHistory extends DacElement {
   }
 
   /** The buckets of this period, in order, with everything that belongs to one. */
-  buckets_() {
+  buckets_(bron = this.rows_) {
     const keys = new Set();
+    // Per sleutel de waarde per tijd (v0.310.0): de uren van een jaar zoeken met `find` duurt te lang.
+    const waarden = {};
     for (const key of ["solar", "import", "export"]) {
-      for (const row of this.rows_[key]) keys.add(row.start.getTime());
+      const per = (waarden[key] = new Map());
+      for (const row of bron[key] ?? []) {
+        const tijd = row.start.getTime();
+        keys.add(tijd);
+        per.set(tijd, (per.get(tijd) ?? 0) + row.value);
+      }
     }
 
-    const at = (key, time) => this.rows_[key].find((row) => row.start.getTime() === time)?.value ?? 0;
+    const at = (key, time) => waarden[key].get(time) ?? 0;
     const tijden = [...keys].sort((a, b) => a - b);
     const einde = periodEnd(this.period_, this.periodeStart_()).getTime();
     const vakEinde = (index) => tijden[index + 1] ?? einde;
@@ -1978,8 +2090,16 @@ class DacViewHistory extends DacElement {
       return prices.get(row.start.getTime()) ?? vast ?? rate.buy;
     };
     const water = new Map((this.rows_?.water ?? []).map((row) => [row.start.getTime(), row.value]));
-    const waarde = (key) =>
-      rows.reduce((total, row) => total + row[key] * (prijsBij(row) ?? 0), 0);
+    // Bij Week, Maand en Jaar de kosten per vak uit de uren (v0.310.0), zoals In geld; de prijs is dan
+    // wat een kWh in dat vak gemiddeld kostte.
+    const uren = this.uurRijen_();
+    const prijsUur = uren ? this.uurKoopPrijs_() : null;
+    const uurKosten = prijsUur
+      ? kostenPerVak(uren.map((u) => [u.start.getTime(), u.bought]), rows.map((row) => row.start.getTime()),
+        periodEnd(this.period_, this.periodeStart_()).getTime(), prijsUur).euro
+      : null;
+    const kostenVak = (row, i) => (uurKosten ? uurKosten[i] : row.bought * (prijsBij(row) ?? 0));
+    const waarde = () => rows.reduce((total, row, i) => total + kostenVak(row, i), 0);
 
     // ---- de tabel per tijdvak ----
     const kop = [t("Periode")];
@@ -1990,8 +2110,8 @@ class DacViewHistory extends DacElement {
     if (water.size) kop.push(t("Water"));
     if (rate.buy !== null) kop.push(t("Prijs"), t("Kosten"));
 
-    const regels = rows.map((row) => {
-      const prijs = prijsBij(row);
+    const regels = rows.map((row, i) => {
+      const prijs = uurKosten && row.bought > 0 ? uurKosten[i] / row.bought : prijsBij(row);
       const cellen = [bucketTitle(this.period_, row.start)];
       if (hasSolar) cellen.push(kwh(row.solar), kwh(row.used), kwh(row.zonZelf));
       else if (alleenVerbruik) cellen.push(kwh(row.used));
@@ -1999,7 +2119,7 @@ class DacViewHistory extends DacElement {
       if (gas.size) cellen.push(`${aantal(gas.get(row.start.getTime()) ?? 0, 2)} m³`);
       if (water.size) cellen.push(volume("water", water.get(row.start.getTime()) ?? 0));
       if (rate.buy !== null) {
-        cellen.push(prijs === null ? "" : euro(prijs), euro(row.bought * (prijs ?? 0)));
+        cellen.push(prijs === null ? "" : euro(prijs), euro(kostenVak(row, i)));
       }
       return cellen;
     });
@@ -2015,7 +2135,7 @@ class DacViewHistory extends DacElement {
     if (water.size) {
       totaalCellen.push(volume("water", [...water.values()].reduce((a, b) => a + b, 0)));
     }
-    if (rate.buy !== null) totaalCellen.push("", euro(waarde("bought")));
+    if (rate.buy !== null) totaalCellen.push("", euro(waarde()));
 
     // ---- de tabel per apparaat ----
     const apparaten = this.deviceRows_();
@@ -2592,8 +2712,10 @@ class DacViewHistory extends DacElement {
     // schatting uit het vermogen komt sinds v0.121.0 per uur (`fetchDevices`).
     const tijden = this.rows_ ? this.buckets_().map((row) => row.start.getTime()) : [];
     const einde = periodEnd(this.period_, this.periodeStart_()).getTime();
-    // Dezelfde prijs per vak en dezelfde som als de lijst in Historie (v0.268.0, `vakKosten`).
+    // Dezelfde prijs per vak en dezelfde som als de lijst in Historie (v0.268.0, `vakKosten`),
+    // en sinds v0.310.0 per uur (`kostenPerVak`) als de uren er zijn.
     const prijsVan = this.koopPrijs_();
+    const prijsUur = tijden.length ? this.uurKoopPrijs_() : null;
 
     return (this.settings_?.devices ?? [])
       .map((device) => {
@@ -2604,7 +2726,9 @@ class DacViewHistory extends DacElement {
           ? perVak(found.rows, tijden, einde).map((value, i) => [tijden[i], Math.max(0, value)])
           : [...found.rows].map(([time, value]) => [time, Math.max(0, value)]);
         const kwh = paren.reduce((som, [, value]) => som + value, 0);
-        const { euro: cost } = vakKosten(paren.map(([, value]) => value), paren.map(([time]) => time), prijsVan);
+        const { euro: cost } = prijsUur
+          ? reeksKosten(kostenPerVak(found.rows, tijden, einde, prijsUur), tijden, prijsVan)
+          : vakKosten(paren.map(([, value]) => value), paren.map(([time]) => time), prijsVan);
         return { label: labels.get(device.id) ?? deviceLabel(device), kwh, euro: cost, exact: found.exact };
       })
       .filter((row) => row && row.kwh > 0.01)
@@ -2960,6 +3084,10 @@ class DacViewHistory extends DacElement {
     const prices = this.prices_ ?? new Map();
     const start = this.periodeStart_();
     const end = periodEnd(this.period_, start);
+    // Bij Week, Maand en Jaar elk uur tegen zijn eigen prijs (v0.310.0, `laadUren_`).
+    const uren = this.uurRijen_();
+    const prijsLijst = uren ? (this.uurPrijzen_ ?? new Map()) : prices;
+    const lengte = uren ? 3600000 : this.vakLengte_();
     const beurten = Array.isArray(this.beurten_) ? beurtenIn(this.beurten_, start, end) : [];
     const accu = accuVerdiend(this.settings_, start, end);
     const zonInAccu = accuZon(this.settings_, start, end);
@@ -2974,8 +3102,8 @@ class DacViewHistory extends DacElement {
       accuGestuurd: (this.settings_?.devices ?? []).some((d) => d.controllable && d.type === "thuisbatterij"),
       beurtenGeladen: Array.isArray(this.beurten_),
       ...balans({
-        rijen: rows,
-        prijs: (when) => prijsOp(contract, rate, prices, when, this.ligging_(), this.vakLengte_(), aandeelOp(this.afrekening_, when)),
+        rijen: uren ?? rows,
+        prijs: (when) => prijsOp(contract, rate, prijsLijst, when, this.ligging_(), lengte, aandeelOp(this.afrekening_, when)),
         gas: this.rows_?.gas ?? [],
         gasPrijzen: this.gasPrijzen_ ?? null,
         water: this.rows_?.water ?? [],
@@ -3247,7 +3375,7 @@ class DacViewHistory extends DacElement {
     const vakken = this.buckets_();
     const tijden = vakken.map((row) => row.start.getTime());
     const einde = periodEnd(this.period_, this.periodeStart_()).getTime();
-    const reeksen = apparaatReeksen(this.settings_?.devices, this.devices_, tijden, einde);
+    const reeksen = apparaatReeksen(this.settings_?.devices, this.devices_, tijden, einde, this.uurKoopPrijs_());
     card.hidden = !tijden.length || !reeksen.length;
     if (card.hidden) return;
 
@@ -3368,9 +3496,7 @@ class DacViewHistory extends DacElement {
     const tijden = this.appTijden_ ?? [];
     const prijsVan = this.appPrijs_ ?? (() => null);
     const kosten = (reeks) => {
-      const { euro: bedrag, compleet } = index === null
-        ? vakKosten(reeks.vakken, tijden, prijsVan)
-        : vakKosten([reeks.vakken[index]], [tijden[index]], prijsVan);
+      const { euro: bedrag, compleet } = reeksKosten(reeks, tijden, prijsVan, index);
       return compleet ? bedrag : null;
     };
 
@@ -3500,7 +3626,7 @@ class DacViewHistory extends DacElement {
     if (!reeks) return;
 
     const tijden = this.appTijden_ ?? [];
-    const { euro: bedrag, compleet } = vakKosten(reeks.vakken, tijden, this.appPrijs_ ?? (() => null));
+    const { euro: bedrag, compleet } = reeksKosten(reeks, tijden, this.appPrijs_ ?? (() => null));
     const rijen = this.appVerloop_.rijen;
     const vat = rijen ? samenvatting(rijen) : null;
     const cijfers = [`${reeks.exact ? "" : "≈ "}${getal(reeks.totaal, reeks.totaal < 10 ? 2 : 1)} kWh`];
@@ -3622,7 +3748,7 @@ class DacViewHistory extends DacElement {
       const px = ((event.clientX - box.left) / box.width) * W;
       const i = Math.min(tijden.length - 1, Math.max(0, Math.floor((px - inset) / colW)));
       const kwh = reeks.vakken[i];
-      const { euro: bedrag, compleet } = vakKosten([kwh], [tijden[i]], this.appPrijs_ ?? (() => null));
+      const { euro: bedrag, compleet } = reeksKosten(reeks, tijden, this.appPrijs_ ?? (() => null), i);
       const delen = [`${getal(kwh, kwh < 10 ? 2 : 1)} kWh`];
       if (compleet && kwh > 0) delen.push(euro(bedrag));
       this.$("#app-verloop-waarde").textContent = `${bucketTitle(this.period_, new Date(tijden[i]))}: ${delen.join(", ")}`;

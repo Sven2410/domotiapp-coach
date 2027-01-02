@@ -5854,7 +5854,7 @@ proef("de afschrijving in Instellen van de batterij: per kWh, of met de hulp uit
 // historie zoals het HA energy dashboard snap je? En dat per dag per jaar etc moet op die
 // pagina's er bij komen."
 
-proef("per apparaat: een schatting uit het vermogen komt per uur, en een dag die loopt telt alleen zijn uren", async () => {
+proef("per apparaat: een teller en een schatting uit het vermogen komen per uur, ook over een jaar (v0.310.0)", async () => {
   const { fetchDevices, periodStart } = await import("../custom_components/domotiapp_coach/frontend/src/statistics.js");
   const vragen = [];
   const nu = new Date();
@@ -5870,18 +5870,16 @@ proef("per apparaat: een schatting uit het vermogen komt per uur, en een dag die
   const apparaten = [{ id: "v", energy: "sensor.vriezer_kwh", power: "sensor.v_w" }, { id: "w", energy: "", power: "sensor.was_w" }];
 
   await fetchDevices(hass, apparaten, "month", periodStart("month", 0));
-  assert.equal(vragen.find((v) => v.types[0] === "change").period, "day", "een teller per vak van de grafiek");
+  assert.equal(vragen.find((v) => v.types[0] === "change").period, "hour", "een teller per uur, voor de prijs van dat uur");
   assert.equal(vragen.find((v) => v.types[0] === "mean").period, "hour", "een vermogen per uur");
 
   vragen.length = 0;
   const jaar = await fetchDevices(hass, apparaten, "year", periodStart("year", 0));
-  assert.equal(vragen.find((v) => v.types[0] === "change").period, "month");
-  assert.equal(vragen.find((v) => v.types[0] === "mean").period, "day", "over een jaar per dag");
+  assert.equal(vragen.find((v) => v.types[0] === "change").period, "hour");
+  assert.equal(vragen.find((v) => v.types[0] === "mean").period, "hour", "ook over een jaar per uur");
   const was = jaar.get("w");
   assert.equal(was.exact, false);
-  assert.equal(was.rows.get(gisteren.getTime()), 2.4, "een hele dag: 100 W maal 24 uur");
-  const uren = Math.max(0, Math.floor((Date.now() - vandaag.getTime()) / 3600000));
-  assert.ok(Math.abs(was.rows.get(vandaag.getTime()) - (100 * uren) / 1000) < 1e-9, "vandaag alleen de uren die voorbij zijn, geen 24");
+  assert.equal(was.rows.get(gisteren.getTime()), 0.1, "een uur: 100 W is 0,1 kWh");
   assert.equal(jaar.get("v").exact, true);
   assert.equal(jaar.get("v").rows.get(gisteren.getTime()), 1.2);
 });
@@ -7687,6 +7685,122 @@ proef("Contract: een blok per periode, het lopende open, alle bedragen ingevuld 
   assert.equal(g.delen["#gas-periode-0-kop"].textContent, "Vanaf 1 juli 2026");
   assert.deepEqual(g.el.nieuwePeriode_("gas"), { from: "2028-01-01", price: 1.559545 });
   assert.equal(vanaf.opDag(gas, "gas", "2026-12-31").price, 1.540645);
+});
+
+// In geld per uur, en de dag na de periode telt niet mee (v0.310.0, werkbon historie-geld-per-uur). Een bewoner van een
+// klantwoning op 02-01-2027: "Bij afname net zie ik 473€ staan in december. De app van de leverancier zelf zegt €399,72". Per dag
+// gerekend kostte december € 469,62, per uur € 399,75; de rest was 1 januari, dat de recorder bij `day` meegaf.
+proef("In geld per uur bij Week, Maand en Jaar, en het vak op de eindtijd telt niet mee (v0.310.0)", async () => {
+  const st = await import("../custom_components/domotiapp_coach/frontend/src/statistics.js");
+  const hist = await import("../custom_components/domotiapp_coach/frontend/src/views/history.js");
+  const dec = new Date(2026, 11, 1);
+  const jan = new Date(2027, 0, 1);
+  // De recorder zoals in de klantwoning: bij `day` ook het vak dat op end_time begint.
+  const vragen = [];
+  const hass = {
+    callWS: async (msg) => {
+      vragen.push(msg);
+      const rijen = [];
+      const stap = msg.period === "hour" ? 3600000 : 86400000;
+      for (let t = new Date(msg.start_time).getTime(); t <= new Date(msg.end_time).getTime(); t += stap) {
+        rijen.push({ start: t, change: 1, mean: 0.3 });
+      }
+      return Object.fromEntries(msg.statistic_ids.map((id) => [id, rijen]));
+    },
+  };
+  const reeks = await st.fetchPeriod(hass, ["sensor.af"], "month", dec);
+  assert.equal(reeks.get("sensor.af").length, 31, "december heeft 31 dagen, niet 32");
+  assert.ok(reeks.get("sensor.af").every((r) => r.start < jan), "1 januari telt niet mee");
+  assert.equal((await st.fetchPeriod(hass, ["sensor.af"], "week", new Date(2026, 11, 7))).get("sensor.af").length, 7, "een week heeft 7 dagen");
+  assert.equal((await st.fetchPrices(hass, "sensor.prijs", "month", dec)).size, 31);
+  const uren = await st.fetchPeriod(hass, ["sensor.af"], "month", dec, { van: dec, tot: jan, vak: "hour" });
+  assert.equal(uren.get("sensor.af").length, 31 * 24, "per uur tot de eindtijd");
+  const app = await st.fetchDevices(hass, [{ id: "a", energy: "sensor.a_kwh" }, { id: "b", power: "sensor.b_w" }], "month", dec);
+  assert.equal(app.get("a").rows.size, 31 * 24);
+  assert.ok([...app.get("a").rows.keys()].every((t) => t < jan.getTime()) && [...app.get("b").rows.keys()].every((t) => t < jan.getTime()));
+  const accu = await st.fetchBattery(hass, [{ id: "bat", entities: { accu_in: "sensor.in", accu_out: "sensor.uit" } }], "year", new Date(2026, 0, 1));
+  assert.equal(accu.get("bat")?.length, 365, "de batterij over een jaar per dag, zonder 1 januari erna");
+  assert.ok(accu.get("bat").every((r) => r.start < jan.getTime()));
+  assert.deepEqual(st.voorEinde({ x: [{ start: jan.getTime() - 1 }, { start: jan.getTime() }] }, jan), { x: [{ start: jan.getTime() - 1 }] });
+
+  // Een december waarin alle afname in het goedkoopste uur valt: 03:00 kost € 0,10, de rest € 0,40.
+  const Historie = geregistreerd.get("dac-view-history");
+  const prijsVan = (t) => (new Date(t).getHours() === 3 ? 0.1 : 0.4);
+  const dagGemiddeld = (0.1 + 23 * 0.4) / 24;
+  const dagen = Array.from({ length: 31 }, (_, i) => new Date(2026, 11, 1 + i));
+  const uurTijden = dagen.flatMap((d) => Array.from({ length: 24 }, (_, h) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), h)));
+  // Met een vergoeding alleen overdag (v0.306.0): een uur om 03:00 krijgt hem niet, een dag als vak wel.
+  const contract = { type: "dynamic", netting: false, dynamic: { source: "all_in", all_in_entity: "sensor.prijs", market_entity: "sensor.markt",
+    vat_percent: 21, feed_in_bonus: 0.02, fee_daytime: true } };
+  const maak = (period) => {
+    const el = Object.create(Historie.prototype);
+    el.period_ = period;
+    el.offset_ = -1;
+    el.settings_ = { contract, sources: { meters: { import_low: "sensor.af" } }, devices: [{ id: "auto", type: "laadpaal", name: "Auto", entity: "sensor.auto_w" }] };
+    const nu = new Date();
+    el.feed_ = { get: (id) => (id === "sensor.prijs" ? { state: "0.3", attributes: { prices: [{ from: nu.toISOString(), till: new Date(nu.getTime() + 3600000).toISOString(), price: 0.3 }] } } : null) };
+    el.beurten_ = [];
+    el.ligging_ = () => ({ lat: 52.1, lon: 5.2 });
+    return el;
+  };
+  const maand = maak("month");
+  maand.periodeStart_ = () => dec;
+  maand.rows_ = { solar: [], import: dagen.map((d) => ({ start: d, value: 5 })), export: dagen.map((d) => ({ start: d, value: 1 })), gas: [], water: [] };
+  maand.prices_ = new Map(dagen.map((d) => [d.getTime(), dagGemiddeld]));
+  const om3 = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 3);
+  maand.uren_ = { solar: [], import: dagen.map((d) => ({ start: om3(d), value: 5 })), export: dagen.map((d) => ({ start: om3(d), value: 1 })) };
+  maand.uurPrijzen_ = new Map(uurTijden.map((u) => [u.getTime(), prijsVan(u.getTime())]));
+  maand.rowsShown_ = maand.buckets_();
+  assert.equal(maand.rowsShown_.length, 31);
+  // `laadUren_` haalt de uren en de prijs per uur, tot de eindtijd; bij Dag niets.
+  const ophaler = Object.assign(maak("month"), { hass_: hass, priceEntity_: () => "sensor.prijs", reserveEntity_: () => "" });
+  ophaler.period_ = "month";
+  const opgehaald = await ophaler.laadUren_({ solar: [], import: ["sensor.af"], export: [] }, dec);
+  assert.equal(opgehaald.uren.import.length, 31 * 24);
+  assert.equal(opgehaald.uurPrijzen.size, 31 * 24);
+  assert.ok(vragen.slice(-2).every((v) => v.period === "hour"));
+  ophaler.period_ = "day";
+  assert.equal(await ophaler.laadUren_({ solar: [], import: ["sensor.af"], export: [] }, dec), null);
+  const g = maand.geld_();
+  assert.ok(Math.abs(g.stroom - 31 * 5 * 0.1) < 1e-9, `Maand per uur: ${g.stroom}`);
+  assert.ok(Math.abs(g.terug - (31 * 0.1) / 1.21) < 1e-9, `teruglevering om 03:00 zonder de vergoeding van overdag: ${g.terug}`);
+  // Een dag van die maand, zoals Dag hem rekent: de uren zijn de vakken.
+  const dag = maak("day");
+  dag.periodeStart_ = () => dagen[4];
+  const dagUren = uurTijden.slice(4 * 24, 5 * 24);
+  dag.rows_ = { solar: [], import: [{ start: dagUren[3], value: 5 }], export: [], gas: [], water: [] };
+  dag.prices_ = new Map(dagUren.map((u) => [u.getTime(), prijsVan(u.getTime())]));
+  dag.rowsShown_ = dag.buckets_();
+  assert.ok(Math.abs(dag.geld_().stroom - 0.5) < 1e-9, "een dag: 5 kWh om 03:00");
+  assert.ok(Math.abs(g.stroom - 31 * dag.geld_().stroom) < 1e-9, "Maand is de som van de dagen, en die van de uren");
+  // Zonder uren (Dag, of als ze niet binnenkwamen) per vak, zoals het was: het daggemiddelde.
+  const zonder = Object.assign(maak("month"), { periodeStart_: () => dec, rows_: maand.rows_, prices_: maand.prices_, rowsShown_: maand.rowsShown_ });
+  assert.ok(Math.abs(zonder.geld_().stroom - 31 * 5 * dagGemiddeld) < 1e-9);
+
+  // Per apparaat: de auto laadt elke nacht 2 kWh om 03:00.
+  const autoRijen = new Map(dagen.map((d) => [new Date(d.getFullYear(), d.getMonth(), d.getDate(), 3).getTime(), 2]));
+  maand.devices_ = new Map([["auto", { rows: autoRijen, exact: false }]]);
+  const tijden = dagen.map((d) => d.getTime());
+  const [reeksAuto] = hist.apparaatReeksen(maand.settings_.devices, maand.devices_, tijden, jan.getTime(), maand.uurKoopPrijs_());
+  assert.ok(Math.abs(hist.reeksKosten(reeksAuto, tijden, () => null).euro - 31 * 2 * 0.1) < 1e-9, "de auto per uur");
+  assert.ok(Math.abs(hist.reeksKosten(reeksAuto, tijden, () => null, 4).euro - 0.2) < 1e-9, "één dag van de auto");
+  assert.ok(Math.abs(maand.deviceRows_()[0].euro - 31 * 2 * 0.1) < 1e-9, "het rapport rekent het apparaat net zo");
+  const perVakAuto = hist.apparaatReeksen(maand.settings_.devices, maand.devices_, tijden, jan.getTime());
+  assert.ok(Math.abs(hist.reeksKosten(perVakAuto[0], tijden, (t) => maand.prices_.get(t)).euro - 31 * 2 * dagGemiddeld) < 1e-9, "zonder uren per vak");
+  // Het rapport: de kosten per dag uit de uren, en de prijs is wat een kWh die dag kostte.
+  maand.vermogen_ = async () => ({ samenvatting: null, detail: null });
+  maand.totals_ = {};
+  maand.meters_ = () => ({ solar: [], import: ["sensor.af"], export: [] });
+  maand.geenPanelen_ = () => false;
+  const rap = await maand.reportData_(false);
+  const kolom = rap.cijfers.kop.indexOf("Kosten");
+  assert.ok(kolom > 0, rap.cijfers.kop.join(", "));
+  assert.equal(rap.cijfers.rijen[0][kolom], "€ 0,50", "een dag: 5 kWh om 03:00");
+  assert.equal(rap.cijfers.rijen[0][kolom - 1], "€ 0,10", "de prijs die een kWh die dag kostte");
+  assert.equal(rap.cijfers.totaal[kolom], "€ 15,50", "de maand");
+  // Een uur zonder prijs met verbruik: dat vak is niet compleet.
+  const kort = hist.kostenPerVak([[tijden[0] + 3 * 3600000, 1], [tijden[1] + 3600000, 1]], tijden.slice(0, 2), tijden[2], (t) => (t < tijden[1] ? 0.2 : null));
+  assert.deepEqual(kort, { euro: [0.2, 0], compleet: [true, false] });
 });
 
 // Na salderen (v0.308.0, werkbon leverancierslijst-2027): het minimum van de helft, de maandbodem, en een vast contract
